@@ -140,8 +140,7 @@ def binarize(
     upper_thresh: int | tuple[int, int, int]
         inclusive upper boundary array or a scalar.
     """
-    dst = np.zeros_like(src)
-    cv2.inRange(src, lower_thresh, upper_thresh, dst=dst)
+    dst = cv2.inRange(src, lower_thresh, upper_thresh)
     return dst
 
 
