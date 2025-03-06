@@ -12,7 +12,7 @@ from typing import Optional, Dict
 
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
-from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg, NavigationToolbar2QT
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 import numpy as np
 import pandas as pd
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QToolBar, QApplication
@@ -38,6 +38,10 @@ class GraphData:
     observers : list[GraphViewer]
         List of GraphViewer instances observing this data.
     """
+    def __init__(self, data: Optional[pd.DataFrame] = None, observers : Optional[list[GraphViewer]] = None)->None:
+        self.data = pd.DataFrame([]) if data is None else data
+        self.observers = [] if observers is None else observers
+
 
     def add_observer(self, observer: GraphViewer) -> None:
         """
