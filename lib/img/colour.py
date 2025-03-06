@@ -1,3 +1,5 @@
+import typing
+
 import cv2
 import numpy as np
 import numpy.typing as npt
@@ -99,7 +101,11 @@ def reduce_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int) 
     return low_cont_img 
 
 
-def clahe(img: npt.NDArray[np.uint8], clip_limit=2.0, tile_grid_size=(8, 8)) -> npt.NDArray[np.uint8]:
+def clahe(
+        img: npt.NDArray[np.uint8],
+        clip_limit: float=2.0,
+        tile_grid_size: tuple[int, int]=(8, 8)
+) -> npt.NDArray[np.uint8]:
     """
     Apply CLAHE (Contrast Limited Adaptive Histogram Equalization) to a given image.
     
@@ -139,6 +145,11 @@ def binarize(
         inclusive lower boundary array or a scalar.
     upper_thresh: int | tuple[int, int, int]
         inclusive upper boundary array or a scalar.
+
+    Returns
+    -------
+    dst: npt.NDArray[np.uint8]
+        Binary mask where pixels within threshold are 255 and others are 0
     """
     dst = cv2.inRange(src, lower_thresh, upper_thresh)
     return dst
