@@ -8,13 +8,13 @@ console, files (CSV, TSV, Excel), and GUI display.
 
 from __future__ import annotations
 from abc import ABC, abstractmethod
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 import pandas as pd
-from PySide6.QtCore import QObject, Signal
 
+from ...ui.utils import cli_utils
+from ...ui.widgets import graph_viewer
 
 class TrainingProgressManager:
     """
@@ -33,40 +33,15 @@ class TrainingProgressManager:
     ----------
     data : pd.DataFrame
         DataFrame containing training progress data.
-    observers : List[ProgressObserver]
-        List of observers to be notified of data updates.
     realtime_visitors : Set[TrainingProgressVisitor]
         Set of visitors that will be called automatically on data updates.
     """
 
     def __init__(self, columns: List[str]):
         self.data = pd.DataFrame(columns=columns)
-        self.observers: List[ProgressObserver] = []
-        self.realtime_visitors: Set[TrainingProgressVisitor] = set()
+        self.realtime_visitors: Set[OutputFormatter] = set()
 
-    def add_observer(self, observer: ProgressObserver) -> None:
-        """
-        Add an observer to be notified of data updates.
-
-        Parameters
-        ----------
-        observer : ProgressObserver
-            Observer to be added.
-        """
-        self.observers.append(observer)
-
-    def remove_observer(self, observer: ProgressObserver) -> None:
-        """
-        Remove an observer from the notification list.
-
-        Parameters
-        ----------
-        observer : ProgressObserver
-            Observer to be removed.
-        """
-        self.observers.remove(observer)
-
-    def add_realtime_visitor(self, visitor: TrainingProgressVisitor) -> None:
+    def add_realtime_visitor(self, visitor: OutputFormatter) -> None:
         """
         Add a visitor for real-time output.
 
@@ -79,7 +54,7 @@ class TrainingProgressManager:
         """
         self.realtime_visitors.add(visitor)
 
-    def remove_realtime_visitor(self, visitor: TrainingProgressVisitor) -> None:
+    def remove_realtime_visitor(self, visitor: OutputFormatter) -> None:
         """
         Remove a visitor from real-time output.
 
@@ -99,36 +74,31 @@ class TrainingProgressManager:
         progress_data : Dict[str, Any]
             Dictionary containing progress data matching DataFrame columns.
         """
-        self.data = pd.concat([
-            self.data,
-            pd.DataFrame([progress_data])
-        ], ignore_index=True)
-        self._notify_observers()
+        self.data.loc[len(self.data)] = progress_data
+        #pd.concat([
+            # self.data,
+            # pd.DataFrame([progress_data])
+        #], ignore_index=True)
         self._notify_realtime_visitors()
 
-    def accept(self, visitor: TrainingProgressVisitor) -> None:
+    def output_all(self, formatter: OutputFormatter) -> None:
         """
         Accept a visitor to output the progress data.
 
         Parameters
         ----------
-        visitor : TrainingProgressVisitor
+        formatter : OutputFormatter
             Visitor that implements the output method.
         """
-        visitor.visit(self)
-
-    def _notify_observers(self) -> None:
-        """Notify all registered observers of data updates."""
-        for observer in self.observers:
-            observer.on_progress_updated(self.data)
+        formatter.output(self.data, mode="w")
 
     def _notify_realtime_visitors(self) -> None:
         """Notify all real-time visitors to output updated data."""
         for visitor in self.realtime_visitors:
-            visitor.visit(self)
+            visitor.output(self.data[-1:len(self.data)], mode="a")
 
 
-class TrainingProgressVisitor(ABC):
+class OutputFormatter(ABC):
     """
     Abstract base class for training progress output visitors.
 
@@ -137,19 +107,22 @@ class TrainingProgressVisitor(ABC):
     """
 
     @abstractmethod
-    def visit(self, progress: TrainingProgressManager) -> None:
+    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
         """
         Visit the progress manager and output its data.
 
         Parameters
         ----------
-        progress : TrainingProgressManager
-            The progress manager containing data to be output.
+        data : pd.DataFrame
+            Data to output
+        mode : str
+            'a': Add new data to existing output
+            'w': Replace existing output with new data
         """
         pass
 
 
-class ConsoleProgressVisitor(TrainingProgressVisitor):
+class ConsoleOutput(OutputFormatter):
     """
     Visitor that outputs progress to the console.
 
@@ -160,25 +133,31 @@ class ConsoleProgressVisitor(TrainingProgressVisitor):
     """
 
     def __init__(self, show_last_n: Optional[int] = 1):
-        self.show_last_n = show_last_n
+        self.show_last_n: int = show_last_n
 
-    def visit(self, progress: TrainingProgressManager) -> None:
+    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
         """
         Output progress data to console.
 
         Parameters
         ----------
-        progress : TrainingProgressManager
-            The progress manager containing data to be output.
+        data : pd.DataFrame
+            Data to output
+        mode : str
+            'a': Add new data to existing output
+            'w': Replace existing output with new data
         """
-        data = progress.data
-        if self.show_last_n is not None:
-            data = data.tail(self.show_last_n)
-        print("\033[2J\033[H")  # Clear console
-        print(data.to_string())
+        if mode == "w":
+            cli_utils.clear_cli()
+            if self.show_last_n is not None:
+                data = data.tail(self.show_last_n)
+            print(data.to_string())
+        else:
+            # output last record
+            print(data.to_string(header=False))
 
 
-class CSVProgressVisitor(TrainingProgressVisitor):
+class CSVOutput(OutputFormatter):
     """
     Visitor that outputs progress to a CSV file.
 
@@ -191,19 +170,32 @@ class CSVProgressVisitor(TrainingProgressVisitor):
     def __init__(self, output_path: Path):
         self.output_path = output_path
 
-    def visit(self, progress: TrainingProgressManager) -> None:
+    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
         """
-        Output progress data to CSV file.
+        Output progress data to csv.
 
         Parameters
         ----------
-        progress : TrainingProgressManager
-            The progress manager containing data to be output.
+        data : pd.DataFrame
+            Data to output
+        mode : str
+            'a': Add new data to existing output
+            'w': Replace existing output with new data
         """
-        progress.data.to_csv(self.output_path, index=False)
+        if mode == "a":
+            # append
+            data.to_csv(
+                self.output_path,
+                mode="a",
+                header = not Path(self.output_path).exists(),
+                index=False
+            )
+        else:
+            # overwrite
+            data.to_csv(self.output_path, index = False)
 
 
-class TSVProgressVisitor(TrainingProgressVisitor):
+class TSVOutput(OutputFormatter):
     """
     Visitor that outputs progress to a TSV file.
 
@@ -216,19 +208,33 @@ class TSVProgressVisitor(TrainingProgressVisitor):
     def __init__(self, output_path: Path):
         self.output_path = output_path
 
-    def visit(self, progress: TrainingProgressManager) -> None:
+    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
         """
-        Output progress data to TSV file.
+        Output progress data to tsv.
 
         Parameters
         ----------
-        progress : TrainingProgressManager
-            The progress manager containing data to be output.
+        data : pd.DataFrame
+            Data to output
+        mode : str
+            'a': Add new data to existing output
+            'w': Replace existing output with new data
         """
-        progress.data.to_csv(self.output_path, sep='\t', index=False)
+        if mode == "a":
+            # append
+            data.to_csv(
+                self.output_path,
+                mode="a",
+                sep="\t",
+                header = not Path(self.output_path).exists(),
+                index=False
+            )
+        else:
+            # overwrite
+            data.to_csv(self.output_path, sep = "\t", index = False)
 
 
-class ExcelProgressVisitor(TrainingProgressVisitor):
+class ExcelOutput(OutputFormatter):
     """
     Visitor that outputs progress to an Excel file.
 
@@ -244,71 +250,58 @@ class ExcelProgressVisitor(TrainingProgressVisitor):
         self.output_path = output_path
         self.sheet_name = sheet_name
 
-    def visit(self, progress: TrainingProgressManager) -> None:
+    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
         """
-        Output progress data to Excel file.
-
-        Parameters
-        ----------
-        progress : TrainingProgressManager
-            The progress manager containing data to be output.
-        """
-        progress.data.to_excel(
-            self.output_path,
-            sheet_name=self.sheet_name,
-            index=False
-        )
-
-
-class ProgressObserver:
-    """
-    Abstract base class for progress observers.
-
-    This class defines the interface for objects that want to be notified
-    of progress updates.
-    """
-
-    def __init__(self):
-        super().__init__()
-
-    @abstractmethod
-    def on_progress_updated(self, data: pd.DataFrame) -> None:
-        """
-        Handle progress data updates.
+        Output progress data to excel.
 
         Parameters
         ----------
         data : pd.DataFrame
-            Updated progress data.
+            Data to output
+        mode : str
+            'a': Add new data to existing output
+            'w': Replace existing output with new data
         """
-        pass
+        # if mode == "a":
+        #     # append
+        #     data.to_excel(
+        #         self.output_path,
+        #         sheet_name=self.sheet_name,
+        #         mode="a",
+        #         header = not Path(self.output_path).exists(),
+        #         index=False
+        #     )
+        # else:
+        #     # overwrite
+        data.to_excel(self.output_path, sheet_name = self.sheet_name, index = False)
 
 
-class GUIProgressObserver(QObject, ProgressObserver):
+class GUIOutput(OutputFormatter):
     """
-    Observer that updates GUI components when progress data changes.
+    Visitor that outputs progress to registered GUI
 
-    This class bridges the TrainingProgressManager and GUI components
-    by converting progress updates into Qt signals.
-
-    Attributes
+    Parameters
     ----------
-    progress_updated : Signal
-        Qt signal emitted when progress data is updated.
+    graph_data: GraphData
+        data bound to graph viewer
     """
 
-    progress_updated = Signal(pd.DataFrame)
+    def __init__(self, graph_data: graph_viewer.GraphData):
+        self.graph_data = graph_data
 
-    def __init__(self):
-        super().__init__()
-
-    def on_progress_updated(self, data: pd.DataFrame) -> None:
+    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
         """
-        Handle progress data updates by emitting a Qt signal.
+        Output progress data to tsv.
 
         Parameters
         ----------
         data : pd.DataFrame
-            Updated progress data.
+            Data to output
+        mode : str
+            'a': Add new data to existing output
+            'w': Replace existing output with new data
         """
-        self.progress_updated.emit(data)
+        if mode == "w":
+            self.graph_data.update_data(data)
+        else:
+            self.graph_data.append_data(data)

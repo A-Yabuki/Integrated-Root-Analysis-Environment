@@ -7,15 +7,14 @@ It implements the Observer pattern for real-time data updates and supports multi
 
 from __future__ import annotations
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta
 from typing import Optional, Dict
 
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
-import numpy as np
+
 import pandas as pd
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QToolBar, QApplication
+from PySide6.QtWidgets import QWidget, QVBoxLayout
 from PySide6.QtCore import Signal, Slot, QTimer
 
 
@@ -42,7 +41,6 @@ class GraphData:
         self.data = pd.DataFrame([]) if data is None else data
         self.observers = [] if observers is None else observers
 
-
     def add_observer(self, observer: GraphViewer) -> None:
         """
         Register a GraphViewer as an observer.
@@ -65,6 +63,18 @@ class GraphData:
         """
         self.observers.remove(observer)
 
+    def append_data(self, new_data: pd.DataFrame) -> None:
+        """
+        Append new data and notify all registered observers.
+
+        Parameters
+        ----------
+        new_data : pd.DataFrame
+            New data to be displayed.
+        """
+        pd.concat([self.data, new_data], ignore_index=True)
+        self._notify_observers()
+
     def update_data(self, new_data: pd.DataFrame) -> None:
         """
         Update the data and notify all registered observers.
@@ -84,7 +94,7 @@ class GraphData:
         This method emits the data_updated signal of each observer.
         """
         for observer in self.observers:
-            observer.data_updated.emit()
+            observer.data_updated.emit(self.data)
 
 
 class AbstractGraphRenderer(ABC):
@@ -130,7 +140,7 @@ class LineGraphRenderer(AbstractGraphRenderer):
         **kwargs
             Additional keyword arguments passed to ax.plot().
         """
-        ax.plot(data.index, data.values, **kwargs)
+        ax.plot(data.index, data.values, label=data.columns, **kwargs)
 
 
 class HistogramRenderer(AbstractGraphRenderer):
@@ -152,7 +162,7 @@ class HistogramRenderer(AbstractGraphRenderer):
         **kwargs
             Additional keyword arguments passed to ax.hist().
         """
-        ax.hist(data.values, **kwargs)
+        ax.hist(data.values, label=data.columns, **kwargs)
 
 
 class GraphViewer(QWidget):
@@ -178,7 +188,7 @@ class GraphViewer(QWidget):
     renderers : Dict[str, AbstractGraphRenderer]
         Available graph renderers.
     """
-    data_updated = Signal()
+    data_updated = Signal(pd.DataFrame)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -190,7 +200,7 @@ class GraphViewer(QWidget):
         }
         self._setup_ui()
         self._setup_mouse_events()
-        self.data_updated.connect(self.update_graph)
+        self.data_updated.connect(self._update_graph)
 
     def _setup_ui(self):
         """
@@ -257,16 +267,21 @@ class GraphViewer(QWidget):
             # Redraw the canvas
             self.canvas.draw()
 
-    @Slot()
-    def update_graph(self):
+    @Slot(pd.DataFrame)
+    def _update_graph(self, data: pd.DataFrame):
         """
         Update graph display.
 
         Clears the current figure and redraws the graph using the current
         renderer and data. This method is called automatically when the
         data_updated signal is emitted.
+
+        Parameters
+        ----------
+        data : pd.DataFrame
+            Updated progress data.
         """
-        if not self.graph_data:
+        if data is None or data.empty:
             return
 
         self.figure.clear()
@@ -274,7 +289,7 @@ class GraphViewer(QWidget):
 
         # Use appropriate renderer based on data type
         renderer = self.renderers.get(self.current_graph_type, 'line')
-        renderer.render(ax, self.graph_data.data)
+        renderer.render(ax, data)
 
         ax.grid(True)
         ax.legend()
@@ -300,7 +315,7 @@ class GraphViewer(QWidget):
                 self.graph_data.add_observer(self)
             else:
                 self.graph_data.update_data(data)
-        self.update_graph()
+        self._update_graph(self.graph_data.data)
 
     def export_graph(self, filename: str, format: str = 'png'):
         """
@@ -327,79 +342,3 @@ class GraphViewer(QWidget):
             Renderer instance to add.
         """
         self.renderers[name] = renderer
-
-
-class RealTimeGraphDemo(QWidget):
-    """
-    Demo widget showing real-time graph updates.
-
-    This widget demonstrates the real-time update capabilities of the GraphViewer
-    by displaying a continuously updating sine wave.
-
-    Attributes
-    ----------
-    viewer : GraphViewer
-        The graph viewer instance.
-    timer : QTimer
-        Timer for triggering data updates.
-    start_time : datetime
-        Reference time for calculating sine wave values.
-    data_points : int
-        Number of data points to display.
-    update_interval : int
-        Update interval in milliseconds.
-    graph_data : GraphData
-        The data model for the sine wave.
-    """
-
-    def __init__(self):
-        """Initialize the demo widget with a real-time updating sine wave."""
-        super().__init__()
-        self.viewer = GraphViewer(self)
-        self.timer = QTimer()
-        self.start_time = datetime.now()
-        
-        # Initialize data
-        self.data_points = 100
-        self.update_interval = 50  # milliseconds
-        times = [self.start_time + timedelta(seconds=i/10) for i in range(self.data_points)]
-        values = [0] * self.data_points
-        self.graph_data = GraphData(pd.DataFrame({'sin(t)': values}, index=times))
-        
-        # Setup UI
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.viewer)
-        self.setMinimumSize(800, 600)
-        
-        # Setup timer for updates
-        self.timer.timeout.connect(self._update_data)
-        self.timer.start(self.update_interval)
-        
-        # Initialize graph with GraphData instance
-        self.viewer.set_data(self.graph_data)
-
-    def _update_data(self):
-        """
-        Update data with new values.
-
-        Calculates new sine wave values based on elapsed time and
-        updates the graph data. This method is called automatically
-        by the timer at regular intervals.
-        """
-        current_time = datetime.now()
-        new_times = [current_time - timedelta(seconds=(self.data_points-i-1)/10) for i in range(self.data_points)]
-        
-        # Calculate sin values based on elapsed time
-        elapsed_seconds = [(t - self.start_time).total_seconds() for t in new_times]
-        new_values = np.sin(np.array(elapsed_seconds))
-        
-        # Update data through GraphData
-        self.graph_data.update_data(pd.DataFrame({'sin(t)': new_values}, index=new_times))
-
-
-if __name__ == "__main__":
-    app = QApplication([])
-    demo = RealTimeGraphDemo()
-    demo.show()
-    app.exec()
-
