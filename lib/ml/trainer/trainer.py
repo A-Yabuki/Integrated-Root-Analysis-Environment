@@ -1,0 +1,183 @@
+import gc
+import pathlib
+import typing
+import warnings
+
+import numpy as np
+import torch
+from ..functions import functions, weights
+from . import progress, validator
+
+class Trainer:
+    """
+    Trainer class for training a model.
+
+    Parameters
+    ----------
+    epochs : int
+        Number of epochs to train the model.
+    dataloader : torch.utils.data.DataLoader
+        DataLoader for training data.
+    model : torch.nn.Module
+        Model to train.
+    lossfn : torch.nn.Module
+        Loss function for training. 
+    optimizer : torch.optim.Optimizer
+        Optimizer for training.
+    scheduler : torch.optim.lr_scheduler.LRScheduler
+        Scheduler for training.
+    validator : validator.Validator
+        Validator for training.
+    publisher : progress.TrainingProgressPublisher
+        Publisher for training progress.
+    init_param_filepath : str
+        Path to initialize model parameters.
+    num_gpu : int
+        Number of GPUs to use for training.
+    debug : bool
+        Debug mode for training.
+    """
+    def __init__(
+            self,
+            epochs: int,
+            dataloader: torch.utils.data.DataLoader,
+            model: torch.nn.Module,
+            lossfn: torch.nn.Module,
+            optimizer: torch.optim.Optimizer,
+            scheduler: typing.Optional[torch.optim.lr_scheduler.LRScheduler] = None,
+            validator: typing.Optional[validator.Validator] = None,
+            publisher: typing.Optional[progress.TrainingProgressPublisher] = None,
+            init_param_filepath: typing.Optional[pathlib.Path] = None,
+            num_gpu: int = 1,
+            debug: bool = False
+    ):
+        if num_gpu > 0 and not torch.cuda.is_available():
+            warnings.warn("GPU usage was specified but no GPU is available. Falling back to CPU mode.", RuntimeWarning)
+            num_gpu = 0
+
+        if num_gpu > torch.cuda.device_count():
+            warnings.warn(f"Requested number of GPUs ({num_gpu}) exceeds available GPUs ({torch.cuda.device_count()}). Using maximum available GPUs.", RuntimeWarning)
+            num_gpu = torch.cuda.device_count()
+
+        self.epochs = epochs
+        self.dataloader = dataloader
+        self.model = model
+        self.lossfn = lossfn
+        self.optimizer = optimizer
+        self.scheduler = scheduler
+        self.validator = validator
+        self.publisher = publisher
+        self.init_param_filepath = init_param_filepath
+        self.num_gpu = num_gpu
+        self.debug = debug
+
+    def train(self) -> None:
+        """Train the model"""
+        self._setup()
+
+        for epoch in range(1, self.epochs + 1):
+            loss = self._train()
+            if self.validator is not None:
+                result = self.validator.validate(self.model, self.lossfn)
+                self.publisher.publish_progress(
+                    {
+                        "[training] epoch": epoch,
+                        "[training] loss": loss,
+                        **(result.to_dict())
+                    }
+                )
+            else:
+                self.publisher.publish_progress(
+                    {
+                        "epoch": epoch,
+                        "loss": loss,
+                    }
+                )
+
+            if self.scheduler is not None:
+                self.scheduler.step()
+
+    def free(self) -> None:
+        """
+        Free allocated memory
+        """
+        # Finish worker process of DataLoader
+        # if hasattr(self._dataset, "_iterator"):
+        #     del self._dataset._iterator
+
+        # delete DataLoader to free memory
+        del self.dataloader
+
+        gc.collect()  # garbage collection
+        functions.release_gpu_cache() # free GPU memory
+
+    def _setup(self) -> None:
+        if self.num_gpu > 0:
+            self.model = functions.try_gpu(self.model)
+
+        if self.init_param_filepath is not None and self.init_param_filepath.exists():
+            weights.load_weight(self.model, str(self.init_param_filepath))
+
+        # sets the module in training mode
+        self.model.train(True)
+
+        # pytorch official documentation:
+        #   [https://pytorch.org/docs/stable/backends.html#torch.backends.cudnn.benchmark]
+        #     > A bool that, if True, causes cuDNN to benchmark
+        #     > multiple convolution algorithms and select the fastest.
+        torch.backends.cudnn.benchmark = True
+
+        if self.debug:
+            # Context-manager that sets the anomaly detection for the autograd engine on or off.
+            torch.autograd.set_detect_anomaly(True)
+
+    def _train(self) -> np.floating:
+        # pytorch official documentation:
+        #  [https://pytorch.org/docs/stable/amp.html#torch.cuda.amp.GradScaler]
+        # > Gradient Scaling
+        #   > If the forward pass for a particular op has float16 inputs,
+        #   > the backward pass for that op will produce float16 gradients.
+        #   > Gradient values with small magnitudes may not be representable in float16.
+        #   > These values will flush to zero ("underflow"),
+        #   > so the update for the corresponding parameters will be lost.
+        #   >
+        #   > To prevent underflow,
+        #   > "gradient scaling" multiplies the network's loss(es)
+        #   > by a scale factor and invokes a backward pass on the scaled loss(es).
+        #   > Gradients flowing backward through the network are then scaled by the same factor.
+        #   > In other words, gradient values have a larger magnitude, so they don't flush to zero.
+        scaler = torch.amp.GradScaler()
+        losses = np.zeros((len(self.dataloader),))
+
+        for idx, data in enumerate(self.dataloader, 0):
+            self.optimizer.zero_grad()
+            image = torch.autograd.Variable(data[0])
+            label = torch.autograd.Variable((data[1]))
+
+            if self.num_gpu > 0:
+                image = functions.try_gpu(image)
+                label = functions.try_gpu(label)
+
+            # Instances of autocast serve as context managers or decorators
+            # that allow regions of your script to run in mixed precision.
+            with torch.autocast(device_type="cuda"):
+                res = self.model(image)
+                loss = self.lossfn(res, label)
+
+            # Calls backward() on scaled loss to create scaled gradients.
+            scaler.scale(loss).backward()
+
+            # > step() carries out the following two operations:
+            # > 1. Internally invokes unscale_(optimizer)
+            # >    (unless unscale_() was explicitly called for optimizer earlier in the iteration).
+            # >    As part of the unscale_(), gradients are checked for infs/NaNs.
+            # > 2. If no inf/NaN gradients are found, invokes optimizer.step() using the unscaled gradients.
+            #      Otherwise, optimizer.step() is skipped to avoid corrupting the params.
+            scaler.step(self.optimizer)
+
+            # Updates the scale for next iteration.
+            scaler.update()
+
+            losses[idx] = loss.data.to('cpu').numpy()
+
+        return np.mean(losses)

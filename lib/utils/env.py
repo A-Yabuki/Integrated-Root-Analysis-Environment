@@ -14,7 +14,6 @@ class _PlatformEnum(enum.StrEnum):
 
 
 def _get_platform() -> _PlatformEnum:
-    
     sys_name = platform.system()
     return _PlatformEnum(sys_name)
 
@@ -28,6 +27,31 @@ def is_supported_platform() -> bool:
     supported : bool
         your platform is supported by this app or not.
     """
-
     system = _get_platform()
     return system in (_PlatformEnum.WINDOWS, _PlatformEnum.LINUX)
+
+
+def is_windows() -> bool:
+    """
+    return os is windows or not.
+
+    Returns
+    -------
+    is_windows: bool
+        true: windows, false: not windows.
+    """
+    system = _get_platform()
+    return system == _PlatformEnum.WINDOWS
+
+
+def is_linux() -> bool:
+    """
+    return os belongs to linux family or not.
+
+    Returns
+    -------
+    is_linux: bool
+        true: linux, false: not linux.
+    """
+    system = _get_platform()
+    return system == _PlatformEnum.LINUX
