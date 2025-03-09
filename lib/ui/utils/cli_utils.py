@@ -32,6 +32,26 @@ def clear_cli() -> None:
         print("\033[2J\033[H", end='')
 
 
+
+def print_bold(text: str, end: str = "\n") -> None:
+    """
+    Print bold text
+
+    Parameters
+    ----------
+    text: str
+        Text to print
+    end: str
+        End character
+    """
+    if env.is_windows() and not is_windows_terminal():
+        # Windows cmd does not support ANSI escape sequence
+        print(text, end=end)
+    else:
+        # Linux/macOS/Unix family environment
+        print("\033[1m" + text + "\033[0m", end=end)
+
+
 def is_windows_terminal() -> bool:
     """
     check stdout is windows terminal or not

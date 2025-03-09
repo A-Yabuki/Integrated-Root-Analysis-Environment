@@ -7,22 +7,25 @@ console, files (CSV, TSV, Excel), and GUI display.
 """
 
 from __future__ import annotations
+
+import numbers
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 import pandas as pd
 
+from ...logic.metrics import MultiClassConfusionMatrix
 from ...ui.utils import cli_utils
 from ...ui.widgets import graph_viewer
 
-class TrainingProgressManager:
+
+class TrainingProgressPublisher:
     """
-    Manages training progress data and handles output through visitors.
+    Manages training progress data and handles output through subscribers.
 
     This class maintains training progress data in a DataFrame and supports
-    various output methods through the Visitor pattern. It also implements
-    the Subject role in the Observer pattern for GUI updates.
+    various output methods through the Visitor pattern.
 
     Parameters
     ----------
@@ -33,69 +36,78 @@ class TrainingProgressManager:
     ----------
     data : pd.DataFrame
         DataFrame containing training progress data.
-    realtime_visitors : Set[TrainingProgressVisitor]
-        Set of visitors that will be called automatically on data updates.
+    subscribers : Set[OutputFormatter]
+        Set of subscribers that will be called automatically on data updates.
     """
 
-    def __init__(self, columns: List[str]):
-        self.data = pd.DataFrame(columns=columns)
-        self.realtime_visitors: Set[OutputFormatter] = set()
+    def __init__(self, columns: Optional[List[str]] = None):
+        if columns is not None:
+            self.data = pd.DataFrame(columns=columns)
+        else:
+            self.data = None
 
-    def add_realtime_visitor(self, visitor: OutputFormatter) -> None:
+        self.subscribers: Set[OutputFormatter] = set()
+
+    def subscribe(self, subscriber: OutputFormatter) -> None:
         """
-        Add a visitor for real-time output.
+        Add a subscriber for real-time output.
 
-        The visitor will be called automatically whenever new data is added.
+        The subscriber will be called automatically whenever new data is added.
 
         Parameters
         ----------
-        visitor : TrainingProgressVisitor
+        subscriber: OutputFormatter
             Visitor to be added for real-time output.
         """
-        self.realtime_visitors.add(visitor)
+        self.subscribers.add(subscriber)
 
-    def remove_realtime_visitor(self, visitor: OutputFormatter) -> None:
+    def unsubscribe(self, subscriber: OutputFormatter) -> None:
         """
-        Remove a visitor from real-time output.
+        Remove a subscriber from real-time output.
 
         Parameters
         ----------
-        visitor : TrainingProgressVisitor
+        subscriber: OutputFormatter
             Visitor to be removed from real-time output.
         """
-        self.realtime_visitors.remove(visitor)
+        self.subscribers.remove(subscriber)
 
-    def add_progress(self, progress_data: Dict[str, Any]) -> None:
+    def publish_progress(self, progress_data: Dict[str, Any]) -> None:
         """
-        Add new progress data and notify observers and real-time visitors.
+        Publish new progress data to subscribers.
 
         Parameters
         ----------
         progress_data : Dict[str, Any]
             Dictionary containing progress data matching DataFrame columns.
         """
+        if self.data is None:
+            self.data = pd.DataFrame(columns = list(progress_data.keys()))
         self.data.loc[len(self.data)] = progress_data
-        #pd.concat([
-            # self.data,
-            # pd.DataFrame([progress_data])
-        #], ignore_index=True)
-        self._notify_realtime_visitors()
+        self._publish(pd.DataFrame([progress_data]))
 
-    def output_all(self, formatter: OutputFormatter) -> None:
+    def publish_all(self, formatter: OutputFormatter) -> None:
         """
-        Accept a visitor to output the progress data.
+        Publish all stored data to subscribers.
 
         Parameters
         ----------
         formatter : OutputFormatter
             Visitor that implements the output method.
         """
-        formatter.output(self.data, mode="w")
+        formatter.output(self.data, self.data)
 
-    def _notify_realtime_visitors(self) -> None:
-        """Notify all real-time visitors to output updated data."""
-        for visitor in self.realtime_visitors:
-            visitor.output(self.data[-1:len(self.data)], mode="a")
+    def _publish(self, new_data: pd.DataFrame) -> None:
+        """
+        Publish updated data to all subscribers.
+
+        Parameters
+        ----------
+        new_data : pd.DataFrame
+            Newly added data to be published
+        """
+        for subscriber in self.subscribers:
+            subscriber.output(existing_data=self.data, new_data=new_data)
 
 
 class OutputFormatter(ABC):
@@ -103,21 +115,20 @@ class OutputFormatter(ABC):
     Abstract base class for training progress output visitors.
 
     This class defines the interface for different output methods.
-    Concrete visitors should implement the visit method.
+    Concrete visitors should implement the output method.
     """
 
     @abstractmethod
-    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
+    def output(self, existing_data: pd.DataFrame, new_data: pd.DataFrame) -> None:
         """
-        Visit the progress manager and output its data.
+        Output progress data with context.
 
         Parameters
         ----------
-        data : pd.DataFrame
-            Data to output
-        mode : str
-            'a': Add new data to existing output
-            'w': Replace existing output with new data
+        existing_data : pd.DataFrame
+            All accumulated data up to this point
+        new_data : pd.DataFrame
+            Newly added data in this update
         """
         pass
 
@@ -135,26 +146,32 @@ class ConsoleOutput(OutputFormatter):
     def __init__(self, show_last_n: Optional[int] = 1):
         self.show_last_n: int = show_last_n
 
-    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
+    def output(self, existing_data: pd.DataFrame, new_data: pd.DataFrame) -> None:
         """
-        Output progress data to console.
+        Output progress data to console with fixed header and streaming data.
 
         Parameters
         ----------
-        data : pd.DataFrame
-            Data to output
-        mode : str
-            'a': Add new data to existing output
-            'w': Replace existing output with new data
+        existing_data : pd.DataFrame
+            All accumulated data up to this point
+        new_data : pd.DataFrame
+            Newly added data in this update
         """
-        if mode == "w":
-            cli_utils.clear_cli()
-            if self.show_last_n is not None:
-                data = data.tail(self.show_last_n)
-            print(data.to_string())
+        cli_utils.clear_cli()
+
+        # Determine what data to display
+        if self.show_last_n is not None:
+            display_data = existing_data.tail(self.show_last_n)
         else:
-            # output last record
-            print(data.to_string(header=False))
+            display_data = existing_data
+
+        # Print header
+        header = str.join(",", display_data.columns)
+        cli_utils.print_bold(header)  # Bold header
+        cli_utils.print_bold("-" * len(header))  # Separator line
+        
+        # Print data rows
+        print(display_data.to_string(header=False))
 
 
 class CSVOutput(OutputFormatter):
@@ -170,29 +187,23 @@ class CSVOutput(OutputFormatter):
     def __init__(self, output_path: Path):
         self.output_path = output_path
 
-    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
+    def output(self, existing_data: pd.DataFrame, new_data: pd.DataFrame) -> None:
         """
-        Output progress data to csv.
+        Output progress data to csv, appending only new data.
 
         Parameters
         ----------
-        data : pd.DataFrame
-            Data to output
-        mode : str
-            'a': Add new data to existing output
-            'w': Replace existing output with new data
+        existing_data : pd.DataFrame
+            All accumulated data up to this point
+        new_data : pd.DataFrame
+            Newly added data in this update
         """
-        if mode == "a":
-            # append
-            data.to_csv(
-                self.output_path,
-                mode="a",
-                header = not Path(self.output_path).exists(),
-                index=False
-            )
+        # Write header if file doesn't exist
+        if not self.output_path.exists():
+            new_data.to_csv(self.output_path, index=False)
         else:
-            # overwrite
-            data.to_csv(self.output_path, index = False)
+            # Append only new data without header
+            new_data.to_csv(self.output_path, mode="a", header=False, index=False)
 
 
 class TSVOutput(OutputFormatter):
@@ -208,30 +219,23 @@ class TSVOutput(OutputFormatter):
     def __init__(self, output_path: Path):
         self.output_path = output_path
 
-    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
+    def output(self, existing_data: pd.DataFrame, new_data: pd.DataFrame) -> None:
         """
-        Output progress data to tsv.
+        Output progress data to tsv, appending only new data.
 
         Parameters
         ----------
-        data : pd.DataFrame
-            Data to output
-        mode : str
-            'a': Add new data to existing output
-            'w': Replace existing output with new data
+        existing_data : pd.DataFrame
+            All accumulated data up to this point
+        new_data : pd.DataFrame
+            Newly added data in this update
         """
-        if mode == "a":
-            # append
-            data.to_csv(
-                self.output_path,
-                mode="a",
-                sep="\t",
-                header = not Path(self.output_path).exists(),
-                index=False
-            )
+        # Write header if file doesn't exist
+        if not self.output_path.exists():
+            new_data.to_csv(self.output_path, sep="\t", index=False)
         else:
-            # overwrite
-            data.to_csv(self.output_path, sep = "\t", index = False)
+            # Append only new data without header
+            new_data.to_csv(self.output_path, sep="\t", mode="a", header=False, index=False)
 
 
 class ExcelOutput(OutputFormatter):
@@ -250,30 +254,19 @@ class ExcelOutput(OutputFormatter):
         self.output_path = output_path
         self.sheet_name = sheet_name
 
-    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
+    def output(self, existing_data: pd.DataFrame, new_data: pd.DataFrame) -> None:
         """
-        Output progress data to excel.
+        Output all progress data to excel.
 
         Parameters
         ----------
-        data : pd.DataFrame
-            Data to output
-        mode : str
-            'a': Add new data to existing output
-            'w': Replace existing output with new data
+        existing_data : pd.DataFrame
+            All accumulated data up to this point
+        new_data : pd.DataFrame
+            Newly added data in this update
         """
-        # if mode == "a":
-        #     # append
-        #     data.to_excel(
-        #         self.output_path,
-        #         sheet_name=self.sheet_name,
-        #         mode="a",
-        #         header = not Path(self.output_path).exists(),
-        #         index=False
-        #     )
-        # else:
-        #     # overwrite
-        data.to_excel(self.output_path, sheet_name = self.sheet_name, index = False)
+        # Excel requires writing the entire dataset each time
+        existing_data.to_excel(self.output_path, sheet_name=self.sheet_name, index=False)
 
 
 class GUIOutput(OutputFormatter):
@@ -289,19 +282,15 @@ class GUIOutput(OutputFormatter):
     def __init__(self, graph_data: graph_viewer.GraphData):
         self.graph_data = graph_data
 
-    def output(self, data: pd.DataFrame, mode: str = "a") -> None:
+    def output(self, existing_data: pd.DataFrame, new_data: pd.DataFrame) -> None:
         """
-        Output progress data to tsv.
+        Output progress data to GUI, efficiently updating only new data.
 
         Parameters
         ----------
-        data : pd.DataFrame
-            Data to output
-        mode : str
-            'a': Add new data to existing output
-            'w': Replace existing output with new data
+        existing_data : pd.DataFrame
+            All accumulated data up to this point
+        new_data : pd.DataFrame
+            Newly added data in this update
         """
-        if mode == "w":
-            self.graph_data.update_data(data)
-        else:
-            self.graph_data.append_data(data)
+        self.graph_data.append_data(new_data)
