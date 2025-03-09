@@ -86,7 +86,11 @@ def accuracy(matrix: ConfusionMatrix) -> float:
     tn = matrix.true_negative
     fp = matrix.false_positive
     fn = matrix.false_negative
-    return (tp + tn) / (tp + tn + fp + fn)
+    denom = tp + tn + fp + fn
+    num = tp + tn
+    if denom == 0:
+        return float('nan')
+    return num / denom
 
 
 def recall(matrix: ConfusionMatrix) -> float:
@@ -105,7 +109,10 @@ def recall(matrix: ConfusionMatrix) -> float:
     """
     tp = matrix.true_positive
     fn = matrix.false_negative
-    return tp / (tp + fn)
+    denom = tp + fn
+    if denom == 0:
+        return float('nan')
+    return tp / denom
 
 
 def precision(matrix: ConfusionMatrix) -> float:
@@ -124,7 +131,10 @@ def precision(matrix: ConfusionMatrix) -> float:
     """
     tp = matrix.true_positive
     fp = matrix.false_positive
-    return tp / (tp + fp)
+    denom = tp + fp
+    if denom == 0:
+        return float('nan')
+    return tp / denom
 
 
 def specificity(matrix: ConfusionMatrix) -> float:
@@ -143,7 +153,10 @@ def specificity(matrix: ConfusionMatrix) -> float:
     """
     tn = matrix.true_negative
     fp = matrix.false_positive
-    return tn / (tn + fp)
+    denom = tn + fp
+    if denom == 0:
+        return float('nan')
+    return tn / denom
 
 
 def dice_coef(matrix: ConfusionMatrix) -> float:
@@ -163,7 +176,11 @@ def dice_coef(matrix: ConfusionMatrix) -> float:
     tp = matrix.true_positive
     fp = matrix.false_positive
     fn = matrix.false_negative
-    return tp / (2 * tp + fp + fn)
+    denom = 2 * tp + fp + fn
+    num = 2 * tp
+    if denom == 0:
+        return float('nan')
+    return num / denom
 
 
 def jaccard_coef(matrix: ConfusionMatrix) -> float:
@@ -183,7 +200,10 @@ def jaccard_coef(matrix: ConfusionMatrix) -> float:
     tp = matrix.true_positive
     fp = matrix.false_positive
     fn = matrix.false_negative
-    return tp / (tp + fp + fn)  
+    denom = tp + fp + fn
+    if denom == 0:
+        return float('nan')
+    return tp / denom
 
 
 def matthews_correlation_coef(matrix: ConfusionMatrix) -> float:
@@ -204,7 +224,11 @@ def matthews_correlation_coef(matrix: ConfusionMatrix) -> float:
     tn = matrix.true_negative
     fp = matrix.false_positive
     fn = matrix.false_negative
-    return (tp * tn - fp * fn) / np.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
+    denom = (tp + fp) * (tp + fn) * (tn + fp) * (tn + fn)
+    num = tp * tn - fp * fn
+    if denom == 0:
+        return float('nan')
+    return num / np.sqrt(denom)
 
 
 def f1_score(matrix: ConfusionMatrix) -> float:
@@ -223,7 +247,11 @@ def f1_score(matrix: ConfusionMatrix) -> float:
     """
     rec = recall(matrix)
     prec = precision(matrix)
-    return (2 * rec * prec) / (rec + prec)
+    denom = rec + prec
+    num = 2 * rec * prec
+    if denom == 0:
+        return float('nan')
+    return num / denom
 
 
 class ConfusionMatrix:
@@ -323,6 +351,10 @@ class ConfusionMatrix:
         return bool(np.all(self._matrix == 0))
     
     @property
+    def total(self) -> float:
+        return np.sum(self._matrix)
+    
+    @property
     def true_positive(self) -> float:
         return self._matrix[self._idx_true_positive]
     
@@ -396,8 +428,8 @@ class MultiClassConfusionMatrix:
         """
         self._class_ids = class_ids
         self._class_confusion_matrices: dict[int, ConfusionMatrix] = dict()
-        func = lambda x: self._class_confusion_matrices.setdefault(x, ConfusionMatrix.empty())
-        map(func, self._class_ids)
+        for class_id in self._class_ids:
+            self._class_confusion_matrices[class_id] = ConfusionMatrix.empty()
     
     def add(self, actual: npt.NDArray[np.uint8], predicted: npt.NDArray[np.uint8]) -> None:
         for class_id in self._class_ids:
@@ -405,11 +437,16 @@ class MultiClassConfusionMatrix:
                 ConfusionMatrix.evaluate(actual==class_id, predicted==class_id)
     
     def get_micro_confusion_matrix(self) -> ConfusionMatrix:
-        return np.sum(np.array(self._class_confusion_matrices.values()))
+        ret = ConfusionMatrix.empty()
+        for matrix in self._class_confusion_matrices.values():
+            ret += matrix
+        return ret
     
     def get_macro_confusion_matrix(self) -> ConfusionMatrix:
-        matrices = np.array(self._class_confusion_matrices.values())
-        return np.sum(matrices) / len(matrices)
+        ret = ConfusionMatrix.empty()
+        for matrix in self._class_confusion_matrices.values():
+            ret += (matrix / matrix.total)
+        return ret
     
     def get_class_confusion_matrix(self, class_id: int) -> ConfusionMatrix:
         return self._class_confusion_matrices.get(class_id, ConfusionMatrix.empty())
