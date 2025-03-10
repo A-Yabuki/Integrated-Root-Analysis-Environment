@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 from PySide6.QtCore import Slot, QTimer
 
 from lib.ml.trainer.progress import (
-    TrainingProgressManager,
+    TrainingProgressPublisher,
     OutputFormatter,
     ConsoleOutput,
     CSVOutput,
@@ -49,7 +49,7 @@ class TrainingMonitorWindow(QMainWindow):
 
         # Setup progress manager
         columns = ['epoch', 'train_loss', 'val_loss', 'accuracy', 'timestamp']
-        progress_manager = TrainingProgressManager(columns)
+        progress_manager = TrainingProgressPublisher(columns)
         self.graph_data = GraphData(progress_manager.data)
 
         # Create output paths
@@ -65,11 +65,11 @@ class TrainingMonitorWindow(QMainWindow):
 
         # Add observers and real-time visitors
         # progress_manager.add_observer(window.progress_observer)
-        progress_manager.add_realtime_visitor(console_visitor)
-        progress_manager.add_realtime_visitor(csv_visitor)
-        progress_manager.add_realtime_visitor(tsv_visitor)
-        progress_manager.add_realtime_visitor(excel_visitor)
-        progress_manager.add_realtime_visitor(gui_visitor)
+        progress_manager.subscribe(console_visitor)
+        progress_manager.subscribe(csv_visitor)
+        progress_manager.subscribe(tsv_visitor)
+        progress_manager.subscribe(excel_visitor)
+        progress_manager.subscribe(gui_visitor)
 
         # Start training simulation in a separate thread
         from threading import Thread
@@ -100,7 +100,7 @@ class TrainingMonitorWindow(QMainWindow):
         self.graph_viewer.set_data(self.graph_data)
 
 
-def simulate_training(progress_manager: TrainingProgressManager, epochs: int = 10):
+def simulate_training(progress_manager: TrainingProgressPublisher, epochs: int = 10):
     """
     Simulate a training process and record progress.
 
@@ -118,7 +118,7 @@ def simulate_training(progress_manager: TrainingProgressManager, epochs: int = 1
         accuracy = 0.7 + np.random.rand() * 0.2
 
         # Record progress
-        progress_manager.add_progress({
+        progress_manager.publish_progress({
             'epoch': epoch + 1,
             'train_loss': train_loss,
             'val_loss': val_loss,
