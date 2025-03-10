@@ -13,7 +13,7 @@ import warnings
 
 import numpy as np
 import torch
-from torch import nn
+import torch.nn as nn
 from ..functions import functions, weights
 from . import progress, validator
 
@@ -30,8 +30,6 @@ class Trainer(abc.ABC):
     ----------
     epochs : int
         Number of epochs to train the model.
-    dataloader : torch.utils.data.DataLoader
-        DataLoader for training data.
     model : torch.nn.Module
         Model to train.
     lossfn : torch.nn.Module
@@ -55,7 +53,6 @@ class Trainer(abc.ABC):
     def __init__(
             self,
             epochs: int,
-            dataloader: torch.utils.data.DataLoader,
             model: nn.Module,
             lossfn: nn.Module,
             optimizer: torch.optim.Optimizer,
@@ -75,7 +72,6 @@ class Trainer(abc.ABC):
             num_gpu = torch.cuda.device_count()
 
         self.epochs = epochs
-        self.dataloader = dataloader
         self.model = model
         self.lossfn = lossfn
         self.optimizer = optimizer
@@ -86,7 +82,7 @@ class Trainer(abc.ABC):
         self.num_gpu = num_gpu
         self.debug = debug
 
-    def train(self) -> None:
+    def train(self, dataloader: torch.utils.data.DataLoader) -> None:
         """
         Train the model for the specified number of epochs.
         
@@ -96,35 +92,30 @@ class Trainer(abc.ABC):
         - Validation (if validator is provided)
         - Progress publishing
         - Learning rate scheduling
+        - Resource cleanup
+
+        Parameters
+        ----------
+        dataloader : torch.utils.data.DataLoader
+            DataLoader for training data
         """
         self._setup()
 
-        for epoch in range(1, self.epochs + 1):
-            loss = self._train()
-            if self.validator is not None:
-                result = self.validator.validate(self.model, self.lossfn)
-                self._publish_progress(epoch, loss, result)
-            else:
-                self._publish_progress(epoch, loss)
+        try:
+            for epoch in range(1, self.epochs + 1):
+                loss = self._train(dataloader)
+                if self.validator is not None:
+                    result = self.validator.validate(self.model, self.lossfn)
+                    self._publish_progress(epoch, loss, result)
+                else:
+                    self._publish_progress(epoch, loss)
 
-            if self.scheduler is not None:
-                self.scheduler.step()
-
-    def free(self) -> None:
-        """
-        Free allocated memory and resources.
-        
-        This method should be called after training to clean up resources.
-        """
-        # Finish worker process of DataLoader
-        # if hasattr(self._dataset, "_iterator"):
-        #     del self._dataset._iterator
-
-        # delete DataLoader to free memory
-        del self.dataloader
-
-        gc.collect()  # garbage collection
-        functions.release_gpu_cache() # free GPU memory
+                if self.scheduler is not None:
+                    self.scheduler.step()
+        finally:
+            # Clean up resources
+            gc.collect()  # garbage collection
+            functions.release_gpu_cache()  # free GPU memory
 
     def _setup(self) -> None:
         """
@@ -156,13 +147,18 @@ class Trainer(abc.ABC):
             torch.autograd.set_detect_anomaly(True)
 
     @abc.abstractmethod
-    def _train(self) -> np.floating:
+    def _train(self, dataloader: torch.utils.data.DataLoader) -> np.floating:
         """
         Perform one epoch of training.
         
         This method should be implemented by derived classes to define
         the specific training logic for different types of models.
         
+        Parameters
+        ----------
+        dataloader : torch.utils.data.DataLoader
+            DataLoader for training data
+            
         Returns
         -------
         np.floating
@@ -202,8 +198,6 @@ class SemanticSegmentationTrainer(Trainer):
     ----------
     epochs : int
         Number of epochs to train the model.
-    dataloader : torch.utils.data.DataLoader
-        DataLoader for training data.
     model : torch.nn.Module
         Semantic segmentation model to train.
     lossfn : torch.nn.Module
@@ -225,7 +219,7 @@ class SemanticSegmentationTrainer(Trainer):
     """
 
     @typing.override
-    def _train(self) -> np.floating:
+    def _train(self, dataloader: torch.utils.data.DataLoader) -> np.floating:
         """
         Perform one epoch of semantic segmentation training.
         
@@ -234,6 +228,11 @@ class SemanticSegmentationTrainer(Trainer):
         - Gradient scaling
         - Proper handling of image and label data
         
+        Parameters
+        ----------
+        dataloader : torch.utils.data.DataLoader
+            DataLoader for training data
+            
         Returns
         -------
         np.floating
@@ -254,9 +253,9 @@ class SemanticSegmentationTrainer(Trainer):
         #   > Gradients flowing backward through the network are then scaled by the same factor.
         #   > In other words, gradient values have a larger magnitude, so they don't flush to zero.
         scaler = torch.amp.GradScaler()
-        losses = np.zeros((len(self.dataloader),))
+        losses = np.zeros((len(dataloader),))
 
-        for idx, data in enumerate(self.dataloader, 0):
+        for idx, data in enumerate(dataloader, 0):
             self.optimizer.zero_grad()
             image = torch.autograd.Variable(data[0])
             label = torch.autograd.Variable(data[1])
@@ -332,8 +331,6 @@ class ImageClassificationTrainer(Trainer):
     ----------
     epochs : int
         Number of epochs to train the model.
-    dataloader : torch.utils.data.DataLoader
-        DataLoader for training data.
     model : torch.nn.Module
         Image classification model to train.
     lossfn : torch.nn.Module
@@ -355,7 +352,7 @@ class ImageClassificationTrainer(Trainer):
     """
 
     @typing.override
-    def _train(self) -> np.floating:
+    def _train(self, dataloader: torch.utils.data.DataLoader) -> np.floating:
         """
         Perform one epoch of image classification training.
         
@@ -364,17 +361,22 @@ class ImageClassificationTrainer(Trainer):
         - Gradient scaling
         - Proper handling of image and label data
         
+        Parameters
+        ----------
+        dataloader : torch.utils.data.DataLoader
+            DataLoader for training data
+            
         Returns
         -------
         np.floating
             Average loss for the epoch
         """
         scaler = torch.amp.GradScaler()
-        losses = np.zeros((len(self.dataloader),))
+        losses = np.zeros((len(dataloader),))
         correct = 0
         total = 0
 
-        for idx, data in enumerate(self.dataloader, 0):
+        for idx, data in enumerate(dataloader, 0):
             self.optimizer.zero_grad()
             images, labels = data
 
