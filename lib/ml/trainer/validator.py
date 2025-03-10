@@ -89,6 +89,53 @@ class SemanticSegmentationValidationResult(ValidationResult):
         }
 
 
+class ImageClassificationValidationResult(ValidationResult):
+    """
+    Validation result for image classification tasks.
+    
+    This class stores and provides access to various metrics specific to
+    image classification evaluation.
+
+    Parameters
+    ----------
+    loss : float
+        Validation loss value
+    accuracy : float
+        Classification accuracy (percentage)
+    matrix : MultiClassConfusionMatrix
+        Confusion matrix containing per-class metrics
+    """
+
+    def __init__(self, loss: float, accuracy: float, matrix: MultiClassConfusionMatrix):
+        super().__init__()
+        self.loss = loss
+        self.accuracy = accuracy
+        self.matrix = matrix
+
+    @typing.override
+    def to_dict(self) -> typing.Dict[str, object]:
+        """
+        Convert image classification validation results to a dictionary.
+        
+        Calculates various metrics from the confusion matrix and returns them
+        in a dictionary format.
+
+        Returns
+        -------
+        Dict[str, object]
+            Dictionary containing validation metrics including loss, accuracy,
+            per-class precision, recall, and F1 score.
+        """
+        matrix = self.matrix.get_macro_confusion_matrix()
+        return {
+            "[validation] loss": self.loss,
+            "[validation] accuracy": self.accuracy,
+            "[validation] precision": matrix.precision,
+            "[validation] recall": matrix.recall,
+            "[validation] f1": matrix.f1_score,
+        }
+
+
 class Validator(abc.ABC):
     """
     Abstract base class for model validators.
@@ -185,12 +232,93 @@ class SemanticSegmentationValidator(Validator):
                 outputs = model(inputs).detach()
                 loss = lossfn(outputs, labels).detach()
 
-                loss_val = loss.data.to('cpu').numpy()
+                loss_val = loss.data.cpu().numpy()
                 losses[idx] = loss_val
 
-                prediction = outputs.argmax(1).squeeze().data.to('cpu').numpy()
-                actual = labels.squeeze().data.to('cpu').numpy()
+                prediction = outputs.argmax(1).squeeze().data.cpu().numpy()
+                actual = labels.squeeze().data.cpu().numpy()
                 matrix.add(prediction, actual)
 
         mean_loss = np.mean(losses)
         return SemanticSegmentationValidationResult(mean_loss, matrix)
+
+
+class ImageClassificationValidator(Validator):
+    """
+    Validator for image classification models.
+    
+    This class implements validation logic specific to image classification tasks,
+    including accuracy calculation and confusion matrix generation.
+
+    Parameters
+    ----------
+    dataloader : torch.utils.data.DataLoader
+        DataLoader containing validation dataset
+    class_indices : Iterable[int]
+        Indices of classes to validate
+    """
+
+    def __init__(self, dataloader: torch.utils.data.DataLoader, class_indices: typing.Iterable[int]) -> None:
+        super().__init__(dataloader)
+        self.class_indices = class_indices
+
+    @typing.override
+    def validate(self, model: nn.Module, lossfn: nn.Module) -> ImageClassificationValidationResult:
+        """
+        Validate image classification model performance.
+        
+        Performs forward pass on validation data and calculates various metrics
+        including accuracy and confusion matrix.
+
+        Parameters
+        ----------
+        model : nn.Module
+            Image classification model to validate
+        lossfn : nn.Module
+            Loss function to use for validation
+            
+        Returns
+        -------
+        ImageClassificationValidationResult
+            Validation results including loss, accuracy, and confusion matrix
+            
+        Raises
+        ------
+        ValueError
+            If validation dataloader is empty
+        """
+        if len(self._data) == 0:
+            raise ValueError("Dataloader has no data.")
+
+        matrix: MultiClassConfusionMatrix = MultiClassConfusionMatrix(self.class_indices)
+        losses = np.zeros((len(self._data),))
+        correct = 0
+        total = 0
+        model.eval()
+
+        with torch.no_grad():
+            for idx, data in enumerate(self._data, 0):
+                inputs, labels = data
+                inputs = functions.try_gpu(inputs).requires_grad_(False)
+                labels = functions.try_gpu(labels).requires_grad_(False)
+
+                outputs = model(inputs).detach()
+                loss = lossfn(outputs, labels).detach()
+
+                loss_val = loss.data.cpu().numpy()
+                losses[idx] = loss_val
+
+                # Calculate accuracy
+                _, predicted = torch.max(outputs.data, 1)
+                total += labels.size(0)
+                correct += (predicted == labels).sum().item()
+
+                # Update confusion matrix
+                prediction = predicted.cpu().numpy()
+                actual = labels.cpu().numpy()
+                matrix.add(prediction, actual)
+
+        mean_loss = np.mean(losses)
+        accuracy = 100 * correct / total
+
+        return ImageClassificationValidationResult(mean_loss, accuracy, matrix)

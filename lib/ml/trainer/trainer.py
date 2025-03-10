@@ -285,7 +285,7 @@ class SemanticSegmentationTrainer(Trainer):
             # Updates the scale for next iteration.
             scaler.update()
 
-            losses[idx] = loss.data.to('cpu').numpy()
+            losses[idx] = loss.data.cpu().numpy()
 
         return np.mean(losses)
 
@@ -318,3 +318,115 @@ class SemanticSegmentationTrainer(Trainer):
                     "loss": loss,
                 }
             )
+
+
+class ImageClassificationTrainer(Trainer):
+    """
+    Trainer class specifically for image classification models.
+    
+    This class implements the training logic specific to image
+    classification tasks, including proper handling of image and label
+    data, and appropriate progress reporting.
+
+    Parameters
+    ----------
+    epochs : int
+        Number of epochs to train the model.
+    dataloader : torch.utils.data.DataLoader
+        DataLoader for training data.
+    model : torch.nn.Module
+        Image classification model to train.
+    lossfn : torch.nn.Module
+        Loss function for training. 
+    optimizer : torch.optim.Optimizer
+        Optimizer for training.
+    scheduler : torch.optim.lr_scheduler.LRScheduler, optional
+        Scheduler for learning rate adjustment.
+    validator : validator.Validator, optional
+        Validator for model evaluation during training.
+    publisher : progress.TrainingProgressPublisher, optional
+        Publisher for training progress.
+    init_param_filepath : pathlib.Path, optional
+        Path to initialize model parameters.
+    num_gpu : int, optional
+        Number of GPUs to use for training, by default 1.
+    debug : bool, optional
+        Debug mode for training, by default False.
+    """
+
+    @typing.override
+    def _train(self) -> np.floating:
+        """
+        Perform one epoch of image classification training.
+        
+        This implementation includes:
+        - Mixed precision training
+        - Gradient scaling
+        - Proper handling of image and label data
+        
+        Returns
+        -------
+        np.floating
+            Average loss for the epoch
+        """
+        scaler = torch.amp.GradScaler()
+        losses = np.zeros((len(self.dataloader),))
+        correct = 0
+        total = 0
+
+        for idx, data in enumerate(self.dataloader, 0):
+            self.optimizer.zero_grad()
+            images, labels = data
+
+            if self.num_gpu > 0:
+                images = functions.try_gpu(images)
+                labels = functions.try_gpu(labels)
+
+            with torch.autocast(device_type="cuda"):
+                outputs = self.model(images)
+                loss = self.lossfn(outputs, labels)
+
+            scaler.scale(loss).backward()
+            scaler.step(self.optimizer)
+            scaler.update()
+
+            # Calculate accuracy
+            _, predicted = torch.max(outputs.data, 1)
+            total += labels.size(0)
+            correct += (predicted == labels).sum().item()
+
+            losses[idx] = loss.data.cpu().numpy()
+
+        # Calculate average loss and accuracy
+        avg_loss = np.mean(losses)
+        accuracy = 100 * correct / total
+
+        # Store accuracy for progress reporting
+        self._last_accuracy = accuracy
+
+        return avg_loss
+
+    @typing.override
+    def _publish_progress(self, epoch: int, loss: float, validation_result: typing.Optional[validator.ValidationResult] = None) -> None:
+        """
+        Publish training progress for image classification.
+        
+        Parameters
+        ----------
+        epoch : int
+            Current epoch number
+        loss : float
+            Training loss for the current epoch
+        validation_result : ValidationResult, optional
+            Results from validation if available
+        """
+        progress_data = {
+            "[training] epoch": epoch,
+            "[training] loss": loss,
+            "[training] accuracy": self._last_accuracy,
+        }
+
+        if validation_result is not None:
+            progress_data.update(validation_result.to_dict())
+
+        self.publisher.publish_progress(progress_data)
