@@ -1,3 +1,11 @@
+"""
+Training module for model training.
+
+This module provides base classes for model training and specific implementations
+for different types of tasks (e.g., semantic segmentation).
+"""
+
+import abc
 import gc
 import pathlib
 import typing
@@ -5,12 +13,18 @@ import warnings
 
 import numpy as np
 import torch
+from torch import nn
 from ..functions import functions, weights
 from . import progress, validator
 
-class Trainer:
+
+class Trainer(abc.ABC):
     """
-    Trainer class for training a model.
+    Abstract base class for model training.
+
+    This class defines the interface and common functionality for training
+    different types of models. Specific implementations should inherit from
+    this class and override the necessary methods.
 
     Parameters
     ----------
@@ -24,25 +38,26 @@ class Trainer:
         Loss function for training. 
     optimizer : torch.optim.Optimizer
         Optimizer for training.
-    scheduler : torch.optim.lr_scheduler.LRScheduler
-        Scheduler for training.
-    validator : validator.Validator
-        Validator for training.
-    publisher : progress.TrainingProgressPublisher
+    scheduler : torch.optim.lr_scheduler.LRScheduler, optional
+        Scheduler for learning rate adjustment.
+    validator : validator.Validator, optional
+        Validator for model evaluation during training.
+    publisher : progress.TrainingProgressPublisher, optional
         Publisher for training progress.
-    init_param_filepath : str
+    init_param_filepath : pathlib.Path, optional
         Path to initialize model parameters.
-    num_gpu : int
-        Number of GPUs to use for training.
-    debug : bool
-        Debug mode for training.
+    num_gpu : int, optional
+        Number of GPUs to use for training, by default 1.
+    debug : bool, optional
+        Debug mode for training, by default False.
     """
+
     def __init__(
             self,
             epochs: int,
             dataloader: torch.utils.data.DataLoader,
-            model: torch.nn.Module,
-            lossfn: torch.nn.Module,
+            model: nn.Module,
+            lossfn: nn.Module,
             optimizer: torch.optim.Optimizer,
             scheduler: typing.Optional[torch.optim.lr_scheduler.LRScheduler] = None,
             validator: typing.Optional[validator.Validator] = None,
@@ -72,34 +87,34 @@ class Trainer:
         self.debug = debug
 
     def train(self) -> None:
-        """Train the model"""
+        """
+        Train the model for the specified number of epochs.
+        
+        This method implements the main training loop, including:
+        - Model setup
+        - Training iterations
+        - Validation (if validator is provided)
+        - Progress publishing
+        - Learning rate scheduling
+        """
         self._setup()
 
         for epoch in range(1, self.epochs + 1):
             loss = self._train()
             if self.validator is not None:
                 result = self.validator.validate(self.model, self.lossfn)
-                self.publisher.publish_progress(
-                    {
-                        "[training] epoch": epoch,
-                        "[training] loss": loss,
-                        **(result.to_dict())
-                    }
-                )
+                self._publish_progress(epoch, loss, result)
             else:
-                self.publisher.publish_progress(
-                    {
-                        "epoch": epoch,
-                        "loss": loss,
-                    }
-                )
+                self._publish_progress(epoch, loss)
 
             if self.scheduler is not None:
                 self.scheduler.step()
 
     def free(self) -> None:
         """
-        Free allocated memory
+        Free allocated memory and resources.
+        
+        This method should be called after training to clean up resources.
         """
         # Finish worker process of DataLoader
         # if hasattr(self._dataset, "_iterator"):
@@ -112,6 +127,15 @@ class Trainer:
         functions.release_gpu_cache() # free GPU memory
 
     def _setup(self) -> None:
+        """
+        Set up the model and training environment.
+        
+        This method handles:
+        - GPU setup
+        - Model initialization
+        - Training mode setting
+        - Performance optimizations
+        """
         if self.num_gpu > 0:
             self.model = functions.try_gpu(self.model)
 
@@ -131,7 +155,90 @@ class Trainer:
             # Context-manager that sets the anomaly detection for the autograd engine on or off.
             torch.autograd.set_detect_anomaly(True)
 
+    @abc.abstractmethod
     def _train(self) -> np.floating:
+        """
+        Perform one epoch of training.
+        
+        This method should be implemented by derived classes to define
+        the specific training logic for different types of models.
+        
+        Returns
+        -------
+        np.floating
+            Average loss for the epoch
+        """
+        pass
+
+    @abc.abstractmethod
+    def _publish_progress(self, epoch: int, loss: float, validation_result: typing.Optional[validator.ValidationResult] = None) -> None:
+        """
+        Publish training progress.
+        
+        This method should be implemented by derived classes to define
+        how training progress is published for different types of models.
+        
+        Parameters
+        ----------
+        epoch : int
+            Current epoch number
+        loss : float
+            Training loss for the current epoch
+        validation_result : ValidationResult, optional
+            Results from validation if available
+        """
+        pass
+
+
+class SemanticSegmentationTrainer(Trainer):
+    """
+    Trainer class specifically for semantic segmentation models.
+    
+    This class implements the training logic specific to semantic
+    segmentation tasks, including proper handling of image and label
+    data, and appropriate progress reporting.
+
+    Parameters
+    ----------
+    epochs : int
+        Number of epochs to train the model.
+    dataloader : torch.utils.data.DataLoader
+        DataLoader for training data.
+    model : torch.nn.Module
+        Semantic segmentation model to train.
+    lossfn : torch.nn.Module
+        Loss function for training. 
+    optimizer : torch.optim.Optimizer
+        Optimizer for training.
+    scheduler : torch.optim.lr_scheduler.LRScheduler, optional
+        Scheduler for learning rate adjustment.
+    validator : validator.Validator, optional
+        Validator for model evaluation during training.
+    publisher : progress.TrainingProgressPublisher, optional
+        Publisher for training progress.
+    init_param_filepath : pathlib.Path, optional
+        Path to initialize model parameters.
+    num_gpu : int, optional
+        Number of GPUs to use for training, by default 1.
+    debug : bool, optional
+        Debug mode for training, by default False.
+    """
+
+    @typing.override
+    def _train(self) -> np.floating:
+        """
+        Perform one epoch of semantic segmentation training.
+        
+        This implementation includes:
+        - Mixed precision training
+        - Gradient scaling
+        - Proper handling of image and label data
+        
+        Returns
+        -------
+        np.floating
+            Average loss for the epoch
+        """
         # pytorch official documentation:
         #  [https://pytorch.org/docs/stable/amp.html#torch.cuda.amp.GradScaler]
         # > Gradient Scaling
@@ -152,7 +259,7 @@ class Trainer:
         for idx, data in enumerate(self.dataloader, 0):
             self.optimizer.zero_grad()
             image = torch.autograd.Variable(data[0])
-            label = torch.autograd.Variable((data[1]))
+            label = torch.autograd.Variable(data[1])
 
             if self.num_gpu > 0:
                 image = functions.try_gpu(image)
@@ -181,3 +288,33 @@ class Trainer:
             losses[idx] = loss.data.to('cpu').numpy()
 
         return np.mean(losses)
+
+    @typing.override
+    def _publish_progress(self, epoch: int, loss: float, validation_result: typing.Optional[validator.ValidationResult] = None) -> None:
+        """
+        Publish training progress for semantic segmentation.
+        
+        Parameters
+        ----------
+        epoch : int
+            Current epoch number
+        loss : float
+            Training loss for the current epoch
+        validation_result : ValidationResult, optional
+            Results from validation if available
+        """
+        if validation_result is not None:
+            self.publisher.publish_progress(
+                {
+                    "[training] epoch": epoch,
+                    "[training] loss": loss,
+                    **(validation_result.to_dict())
+                }
+            )
+        else:
+            self.publisher.publish_progress(
+                {
+                    "epoch": epoch,
+                    "loss": loss,
+                }
+            )
