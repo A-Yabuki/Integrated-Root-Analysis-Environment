@@ -67,7 +67,7 @@ def skeletonize_skimage(src: npt.NDArray[np.uint8], method: str = 'zhang') -> np
     npt.NDArray[np.uint8]
         Skeletonized binary image.
     """
-    return skimage.morphology.skeletonize(src, method=method)
+    return skimage.morphology.skeletonize(src, method=method).astype(np.uint8) * 255
 
 
 def extract_graph_from_skeleton(skeleton: npt.NDArray[np.uint8]) -> nx.Graph:
@@ -200,7 +200,7 @@ def compute_nearest_edge_distances(G: nx.Graph) -> dict[str, float]:
     }
 
 
-def visualize_components(skeleton: npt.NDArray[np.uint8], components: list[set]) -> npt.NDArray[np.uint8]:
+def visualize_components(skeleton: npt.NDArray[np.uint8], G: nx.Graph) -> npt.NDArray[np.uint8]:
     """
     Visualize connected components by numbering them on the skeleton image.
 
@@ -208,8 +208,8 @@ def visualize_components(skeleton: npt.NDArray[np.uint8], components: list[set])
     ----------
     skeleton : npt.NDArray[np.uint8]
         Skeletonized binary image.
-    components : list[set]
-        List of connected components, where each component is a set of (y, x) coordinates.
+    G : nx.Graph
+        Graph representation of a skeleton.
 
     Returns
     -------
@@ -221,7 +221,7 @@ def visualize_components(skeleton: npt.NDArray[np.uint8], components: list[set])
     vis_img = cv2.cvtColor(skeleton, cv2.COLOR_GRAY2BGR)
     
     # calculate the center of each connected component and draw the number
-    for i, component in enumerate(components, 1):
+    for i, component in enumerate(nx.connected_components(G), 1):
         # get the coordinates of the connected component
         coords = np.array(list(component))
         center_y = int(np.mean([c[0] for c in coords]))
