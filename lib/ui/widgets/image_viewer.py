@@ -5,6 +5,7 @@ This module provides a QGraphicsView-based widget for displaying and manipulatin
 with multiple layers. It supports features like:
 - Layer management (add, select, delete, clear)
 - Image zooming with mouse wheel
+- Panning with middle mouse button or Alt + Left button
 - Image loading and saving
 - Transparent background
 """
@@ -14,7 +15,7 @@ from typing import Optional
 from PySide6 import QtCore as Qtc, QtGui as Qtg, QtWidgets as Qtw
 from PySide6.QtCore import Qt
 
-from ..components.layer import Layer, LayerManager
+from ..components.layer import LayerList
 
 
 class ImageViewer(Qtw.QGraphicsView):
@@ -47,97 +48,81 @@ class ImageViewer(Qtw.QGraphicsView):
 
         # Initialize zoom factor and layer manager
         self._scale_factor: float = 1.15  # Zoom factor for mouse wheel
-        self._layer_manager = LayerManager()
+        self._layerlist = LayerList()
         
-        # Configure scroll bars
+        # Initialize panning state
+        self._is_panning: bool = False
+        self._last_mouse_pos: Optional[Qtc.QPoint] = None
+        
+        # Configure scroll bars and viewport
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setViewportUpdateMode(Qtw.QGraphicsView.FullViewportUpdate)
+        self.setRenderHint(Qtg.QPainter.Antialiasing)
+        self.setRenderHint(Qtg.QPainter.SmoothPixmapTransform)
 
-        # Set mouse position as reference point for transformations
-        self.setTransformationAnchor(Qtw.QGraphicsView.AnchorUnderMouse)
+        # Use custom transformation anchor point
+        self.setTransformationAnchor(Qtw.QGraphicsView.NoAnchor)
+        self.setResizeAnchor(Qtw.QGraphicsView.AnchorViewCenter)
+        self.setDragMode(Qtw.QGraphicsView.NoDrag)
+
+    @property
+    def layerlist(self) -> LayerList:
+        """
+        Get the layer list.
+        """
+        return self._layerlist
 
     def wheelEvent(self, event: Qtg.QWheelEvent) -> None:
         """
-        Handle mouse wheel events for zooming in/out.
+        Handle mouse wheel events for zooming in/out around the cursor position.
+        Maintains the scene coordinates under the cursor while zooming.
         
         Parameters
         ----------
         event : QWheelEvent
             The wheel event containing delta information
         """
-        if event.angleDelta().y() > 0:
-            # Zoom in
-            self.scale(self._scale_factor, self._scale_factor)
-        else:
-            # Zoom out
-            self.scale(1 / self._scale_factor, 1 / self._scale_factor)
+        # Get cursor position in both view and scene coordinates
+        view_pos = event.position()
+        scene_pos = self.mapToScene(view_pos.toPoint())
+        
+        # Check if cursor is within view bounds
+        view_rect = self.rect()
+        if not view_rect.contains(view_pos.toPoint()):
+            event.ignore()
+            return
 
+        # Calculate zoom factor
+        zoom_in = event.angleDelta().y() > 0
+        factor = self._scale_factor if zoom_in else 1.0 / self._scale_factor
+        
+        # Apply zoom
+        self.scale(factor, factor)
+        
+        # Get new cursor position after zoom
+        new_pos = self.mapToScene(view_pos.toPoint())
+        
+        # Calculate and apply the adjustment to maintain cursor position
+        cursor_delta = new_pos - scene_pos
+        self.translate(cursor_delta.x(), cursor_delta.y())
+        
         # Update scene rectangle to fit content
         self.update_scene_rect()
+        
+        event.accept()
 
     def update_scene_rect(self) -> None:
         """
         Update the scene rectangle to fit the active layer's content.
         """
-        layer = self.active_layer()
+        layer = self.layerlist.active_layer
         current_rect = layer.scene_bounding_rect()
         self.scene().setSceneRect(current_rect)
 
-    def add_layer(self, canvas: Qtg.QPixmap) -> None:
-        """
-        Add a new layer with the given pixmap.
-        
-        Parameters
-        ----------
-        canvas : QPixmap
-            The image to add as a new layer
-        """
-        self._layer_manager.add_layer(self.scene(), canvas)
-
-    def select_layer(self, index: int) -> None:
-        """
-        Select the layer at the specified index.
-        
-        Parameters
-        ----------
-        index : int
-            The index of the layer to select
-        """
-        self._layer_manager.select_layer(index)
-
-    def clear_active_layer(self) -> None:
-        """
-        Clear all content from the active layer.
-        """
-        layer = self.active_layer()
-        layer.clear()
-
-    def delete_active_layer(self) -> None:
-        """
-        Delete the currently active layer.
-        """
-        self._layer_manager.delete_layer()
-
-    def drop_layers(self) -> None:
-        """
-        Remove all layers from the viewer.
-        """
-        self._layer_manager.drop_layers()
-
-    def active_layer(self) -> Layer:
-        """
-        Get the currently active layer.
-        
-        Returns
-        -------
-        Layer
-            The active layer
-        """
-        return self._layer_manager.active_layer()
-
     def load_image(self, file_path: str, layer_index: Optional[int]=None) -> None:
         """
-        Load an image from file into a layer.
+        Load an image from file into a layer and center it in the view.
         
         Parameters
         ----------
@@ -147,13 +132,35 @@ class ImageViewer(Qtw.QGraphicsView):
             Index of the layer to load the image into. If None, uses active layer.
         """
         if layer_index is not None:
-            layer = self._layer_manager.layer_at(layer_index)
+            if 0 <= layer_index < len(self._layerlist):
+                # Load image into existing layer
+                layer = self._layerlist[layer_index]
+            else:
+                # Value error if layer index is out of range
+                raise ValueError("Layer index out of range")
         else:
-            layer = self.active_layer()
+            # Load image into active layer
+            layer = self._layerlist.active_layer
+            if layer is None:
+                # Create a new layer if none exists
+                layer = self._layerlist.create_layer(self.scene())
 
-        # Create pixmap item and add to layer
+        # Create pixmap item
         pixmap = Qtw.QGraphicsPixmapItem(Qtg.QPixmap(file_path))
-        layer.add_item(pixmap)
+        
+        # Calculate center position
+        layer_center = layer.center()
+        pixmap_width = pixmap.pixmap().width()
+        pixmap_height = pixmap.pixmap().height()
+        
+        # Set position to center the pixmap on the layer
+        pixmap.setPos(
+            layer_center.x() - pixmap_width / 2,
+            layer_center.y() - pixmap_height / 2
+        )
+        
+        # Add to layer
+        layer.draw(pixmap)
 
     def save_image(self, file_path: str, layer_index: Optional[int]=None) -> None:
         """
@@ -167,10 +174,76 @@ class ImageViewer(Qtw.QGraphicsView):
             Index of the layer to save. If None, saves active layer.
         """
         if layer_index is not None:
-            layer = self._layer_manager.layer_at(layer_index)
+            if 0 <= layer_index < len(self._layerlist):
+                layer = self._layerlist[layer_index]
+            else:
+                # Value error if layer index is out of range
+                raise ValueError("Layer index out of range")
         else:
-            layer = self.active_layer()
+            layer = self._layerlist.active_layer
 
         # Convert layer to pixmap and save
         image = layer.to_pixmap()
         image.save(file_path)
+
+    def mousePressEvent(self, event: Qtg.QMouseEvent) -> None:
+        """
+        Handle mouse press events for panning.
+        Middle button or Alt + Left button initiates panning.
+        
+        Parameters
+        ----------
+        event : QMouseEvent
+            The mouse event containing button and position information
+        """
+        if event.button() == Qt.MiddleButton or \
+           (event.button() == Qt.LeftButton and event.modifiers() == Qt.AltModifier):
+            self._is_panning = True
+            self._last_mouse_pos = event.pos()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: Qtg.QMouseEvent) -> None:
+        """
+        Handle mouse release events for panning.
+        
+        Parameters
+        ----------
+        event : QMouseEvent
+            The mouse event containing button information
+        """
+        if event.button() == Qt.MiddleButton or \
+           (event.button() == Qt.LeftButton and event.modifiers() == Qt.AltModifier):
+            self._is_panning = False
+            self._last_mouse_pos = None
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def mouseMoveEvent(self, event: Qtg.QMouseEvent) -> None:
+        """
+        Handle mouse move events for panning.
+        Updates the view position when panning is active.
+        
+        Parameters
+        ----------
+        event : QMouseEvent
+            The mouse event containing position information
+        """
+        if self._is_panning and self._last_mouse_pos is not None:
+            # Calculate the difference in position
+            delta = event.pos() - self._last_mouse_pos
+            self._last_mouse_pos = event.pos()
+
+            # Update the scrollbars
+            self.horizontalScrollBar().setValue(
+                self.horizontalScrollBar().value() - delta.x())
+            self.verticalScrollBar().setValue(
+                self.verticalScrollBar().value() - delta.y())
+
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)

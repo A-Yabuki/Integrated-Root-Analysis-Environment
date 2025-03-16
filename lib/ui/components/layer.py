@@ -7,7 +7,7 @@ This module provides classes for managing multiple layers in a graphics scene:
 """
 
 from __future__ import annotations
-from typing import Optional
+from typing import Optional, Sequence
 from PySide6 import QtCore as Qtc, QtGui as Qtg, QtWidgets as Qtw
 from PySide6.QtCore import Qt
 
@@ -30,7 +30,7 @@ class Layer:
         The canvas to use. If None, creates a transparent canvas.
     """
 
-    def __init__(self, scene: Qtw.QGraphicScene, canvas: Optional[Qtw.QGraphicsPixmapItem]) -> None:
+    def __init__(self, scene: Qtw.QGraphicsScene, canvas: Optional[Qtw.QGraphicsPixmapItem]) -> None:
         """
         Initialize a new layer.
         
@@ -41,7 +41,7 @@ class Layer:
         canvas : QGraphicsPixmapItem, optional
             The canvas to use. If None, creates a transparent canvas.
         """
-        self._scene: Qtw.QGraphicScene = scene
+        self._scene: Qtw.QGraphicsScene = scene
 
         # Create transparent canvas if none provided
         if canvas is None:
@@ -138,7 +138,7 @@ class Layer:
             The position of the layer's upper left corner
         """
         return self._canvas.scenePos()
-
+    
     def scene_bounding_rect(self) -> Qtc.QRectF:
         """
         Get the bounding rectangle of the layer in scene coordinates.
@@ -149,6 +149,29 @@ class Layer:
             The bounding rectangle of the layer
         """
         return self._canvas.sceneBoundingRect()
+    
+    def center(self) -> Qtc.QPointF:
+        """
+        Get the center of the layer.
+
+        Returns
+        -------
+        QPointF
+            The center of the layer
+        """
+        return self._canvas.sceneBoundingRect().center()
+    
+
+    def size(self) -> Qtc.QSizeF:
+        """
+        Get the size of the layer.
+        
+        Returns
+        -------
+        QSizeF
+            The size of the layer
+        """
+        return self._canvas.pixmap().size()
 
     def contains(self, pos: Qtc.QPointF) -> bool:
         """
@@ -231,24 +254,111 @@ class Layer:
         return image
 
 
-class LayerManager:
+class LayerList(Sequence[Layer]):
     """
     Manager class for handling multiple layers.
     
     This class provides functionality for:
     - Adding and removing layers
-    - Selecting active layer
-    - Managing layer stack
+    - Layer visibility control
+    - Layer order management
+    - Layer selection
+    
+    The class supports both layer-based and index-based operations for flexibility.
+    Layer-based operations are preferred when you have a layer reference,
+    while index-based operations are useful for UI interactions.
+    
+    Attributes
+    ----------
+    active_layer_changed : Signal
+        Emitted when the active layer changes
+    layer_added : Signal
+        Emitted when a new layer is added
+    layer_removed : Signal
+        Emitted when a layer is removed
     """
 
     def __init__(self) -> None:
         """Initialize an empty layer manager."""
         self._layers: list[Layer] = []
         self._active_layer_index: int = -1
+        
+    def __iter__(self):
+        """Iterate over layers from bottom to top."""
+        return iter(self._layers)
+        
+    def __len__(self) -> int:
+        """Get the number of layers."""
+        return len(self._layers)
+        
+    def __getitem__(self, index: int) -> Layer:
+        """Get a layer by index."""
+        return self._layers[index]
 
-    def add_layer(self, scene: Qtw.QGraphicsScene, canvas: Qtg.QPixmap) -> None:
+    @property
+    def active_layer(self) -> Optional[Layer]:
         """
-        Add a new layer to the manager.
+        Currently active layer.
+        
+        Returns
+        -------
+        Optional[Layer]
+            The active layer, or None if no layers exist
+        """
+        if not self._layers or self._active_layer_index < 0:
+            return None
+        return self._layers[self._active_layer_index]
+    
+    @property
+    def active_layer_index(self) -> int:
+        """
+        Index of the currently active layer.
+        
+        Returns
+        -------
+        int
+        Index of the currently active layer or -1 if no layers exist.
+        """
+        return self._active_layer_index
+
+    @property
+    def layers(self) -> list[Layer]:
+        """
+        List of all layers.
+        
+        Returns
+        -------
+        list[Layer]
+            List of all layers in order from bottom to top
+        """
+        return self._layers.copy()
+
+    def create_layer(self, scene: Qtw.QGraphicsScene, size: Optional[Qtc.QSize] = None) -> Layer:
+        """
+        Create and add a new transparent layer.
+        
+        Parameters
+        ----------
+        scene : QGraphicsScene
+            The scene to add the layer to
+        size : QSize, optional
+            Size of the new layer. If None, uses scene size.
+            
+        Returns
+        -------
+        Layer
+            The newly created layer
+        """
+        if size is None:
+            size = Qtc.QSize(int(scene.width()), int(scene.height()))
+            
+        canvas = Qtg.QPixmap(size)
+        canvas.fill(Qt.GlobalColor.transparent)
+        return self.add_layer(scene, canvas)
+
+    def add_layer(self, scene: Qtw.QGraphicsScene, canvas: Qtg.QPixmap) -> Layer:
+        """
+        Add a new layer with the given canvas.
         
         Parameters
         ----------
@@ -256,74 +366,143 @@ class LayerManager:
             The scene to add the layer to
         canvas : QPixmap
             The canvas to use for the new layer
+            
+        Returns
+        -------
+        Layer
+            The newly added layer
         """
         background = Qtw.QGraphicsPixmapItem(canvas)
         layer = Layer(scene, background)
         self._layers.append(layer)
-        self._active_layer_index = self.count_layers() - 1
-
-    def active_layer(self) -> Layer:
-        """
-        Get the currently active layer.
         
-        Returns
-        -------
-        Layer
-            The active layer
-        """
-        return self._layers[self._active_layer_index]
+        if self._active_layer_index < 0:
+            self._active_layer_index = 0
+            
+        return layer
 
-    def delete_layer(self) -> None:
-        """Delete the currently active layer."""
-        del self._layers[self._active_layer_index]
-        self._active_layer_index = max(0, self._active_layer_index - 1)
+    def remove_layer(self, layer: Layer) -> None:
+        """Remove the specified layer."""
+        try:
+            index = self._layers.index(layer)
+            self.remove_layer_at(index)
+        except ValueError:
+            raise ValueError("Layer not found in manager")
 
-    def select_layer(self, index: int) -> Layer:
+    def remove_layer_at(self, index: int) -> None:
         """
-        Select a layer by index.
+        Remove the layer at the specified index.
         
         Parameters
         ----------
         index : int
-            The index of the layer to select
+            Index of the layer to remove
             
-        Returns
-        -------
-        Layer
-            The selected layer
+        Raises
+        ------
+        IndexError
+            If the index is out of range
         """
-        layer = self._layers[index]
-        self._active_layer_index = index
-        return layer
+        if not 0 <= index < len(self._layers):
+            raise IndexError("Layer index out of range")
+            
+        self._layers.pop(index)
+        if self._active_layer_index >= len(self._layers):
+            self._active_layer_index = max(0, len(self._layers) - 1)
 
-    def drop_layers(self) -> None:
+    def set_active_layer(self, layer: Layer) -> None:
+        """
+        Set the specified layer as active.
+        
+        Parameters
+        ----------
+        layer : Layer
+            The layer to make active
+        """
+        try:
+            self._active_layer_index = self._layers.index(layer)
+        except ValueError:
+            raise ValueError("Layer not found in manager")
+
+    def set_active_layer_index(self, index: int) -> None:
+        """
+        Set the layer at the specified index as active.
+        
+        Parameters
+        ----------
+        index : int
+            Index of the layer to make active
+            
+        Raises
+        ------
+        IndexError
+            If the index is out of range
+        """
+        if not 0 <= index < len(self._layers):
+            raise IndexError("Layer index out of range")
+            
+        self._active_layer_index = index
+
+    def move_layer(self, layer: Layer, new_index: int) -> None:
+        """Move a layer to a new position in the stack."""
+        try:
+            current_index = self._layers.index(layer)
+            self.move_layer_at(current_index, new_index)
+        except ValueError:
+            raise ValueError("Layer not found in manager")
+
+    def move_layer_at(self, current_index: int, new_index: int) -> None:
+        """
+        Move the layer at current_index to new_index.
+        
+        Parameters
+        ----------
+        current_index : int
+            Current index of the layer
+        new_index : int
+            New index for the layer
+            
+        Raises
+        ------
+        IndexError
+            If either index is out of range
+        """
+        if not (0 <= current_index < len(self._layers) and 0 <= new_index < len(self._layers)):
+            raise IndexError("Layer index out of range")
+            
+        layer = self._layers.pop(current_index)
+        self._layers.insert(new_index, layer)
+        
+        # Update z-order
+        for i, layer in enumerate(self._layers):
+            layer._canvas.setZValue(i)
+
+    def swap_layers(self, index1: int, index2: int) -> None:
+        """
+        Swap the positions of two layers.
+        
+        Parameters
+        ----------
+        index1 : int
+            Index of first layer
+        index2 : int
+            Index of second layer
+            
+        Raises
+        ------
+        IndexError
+            If either index is out of range
+        """
+        if not (0 <= index1 < len(self._layers) and 0 <= index2 < len(self._layers)):
+            raise IndexError("Layer index out of range")
+            
+        self._layers[index1], self._layers[index2] = self._layers[index2], self._layers[index1]
+        
+        # Update z-order
+        for i, layer in enumerate(self._layers):
+            layer._canvas.setZValue(i)
+
+    def clear(self) -> None:
         """Remove all layers from the manager."""
         self._layers.clear()
         self._active_layer_index = -1
-
-    def count_layers(self) -> int:
-        """
-        Get the number of layers.
-        
-        Returns
-        -------
-        int
-            The number of layers
-        """
-        return len(self._layers)
-
-    def layer_at(self, index: int) -> Layer:
-        """
-        Get a layer by index.
-        
-        Parameters
-        ----------
-        index : int
-            The index of the layer to get
-            
-        Returns
-        -------
-        Layer
-            The layer at the specified index
-        """
-        return self._layers[index]
