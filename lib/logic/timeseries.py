@@ -1,3 +1,9 @@
+"""
+Time series analysis functions.
+
+This module provides functions to analyze time series data.
+"""
+
 import numpy as np
 import numpy.typing as npt
 import cvxpy as cp

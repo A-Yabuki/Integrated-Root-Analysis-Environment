@@ -1,19 +1,63 @@
-def cvt_dpi2mmpd(dpi: float) -> float:
+"""
+Unit conversion functions.
+"""
+
+def ppi2mmpp(ppi: float) -> float:
     """
-    Convert given dot per inch value to mm per dot value.
+    Convert given pixels per inch value to millimeters per pixel value.
     
     Parameters
     ----------
-    dpi: float
-        Dots per inch.
+    ppi: float
+        Pixels per inch.
 
     Returns
     -------
-    mmpd: float
-        mm per dot.
+    mmpp: float
+        mm per pixel.
     """
 
-    if dpi <= 0:
-        raise ValueError("Dpi value must be greater than zero.")
+    if ppi <= 0:
+        raise ValueError("Ppi value must be greater than zero.")
 
-    return 25.4 / dpi
+    return 25.4 / ppi
+
+
+def px2mm(px: float, ppi: float) -> float:
+    """
+    Calculate the length of a line in millimeters from given pixel number.
+    
+    Parameters
+    ----------
+    px: float
+        Pixels.
+    ppi: float
+        Pixels per inch.
+
+    Returns
+    -------
+    mm: float
+        Millimeters.
+    """
+
+    return px * ppi2mmpp(ppi)
+
+
+def px2mm2(px: float, ppi: float) -> float:
+    """
+    Calculate the area of a square in square millimeters from given pixel number.
+    
+    Parameters
+    ----------
+    px: float
+        Pixels.
+    ppi: float
+        Pixels per inch.
+
+    Returns
+    -------
+    mm2: float
+        Square millimeters.
+    """
+
+    return px * (ppi2mmpp(ppi) ** 2)

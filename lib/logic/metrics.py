@@ -1,3 +1,16 @@
+"""
+Confusion matrix and metrics functions.
+
+This module provides functions to calculate the confusion matrix and metrics.
+
+The confusion matrix is a table that describes the performance of a classification model.
+It is a 2x2 matrix that contains the following elements:
+- True Positive (TP): The number of true positives.
+- False Positive (FP): The number of false positives.
+- False Negative (FN): The number of false negatives.
+- True Negative (TN): The number of true negatives.
+"""
+
 from __future__ import annotations 
 import numpy as np
 import numpy.typing as npt
