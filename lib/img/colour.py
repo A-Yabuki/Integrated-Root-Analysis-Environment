@@ -174,3 +174,39 @@ def unique_colors(src: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
     
     flatten = src.reshape(-1, color_ch)
     return np.unique(flatten, axis=0)
+
+
+def color_to_bgr(color: str) -> tuple[int, int, int]:
+    """
+    Convert a color string to a tuple of RGB values.
+
+    Parameters
+    ----------
+    color: str
+        color string
+        format: #RRGGBB
+
+    Returns
+    -------
+    bgr: tuple[int, int, int]
+        BGR values
+    """
+    return tuple(int(color[i:i+2], 16) for i in (5, 3, 1))
+
+
+def bgr_to_color(bgr: tuple[int, int, int]) -> str:
+    """
+    Convert a tuple of BGR values to a color string.
+
+    Parameters
+    ----------
+    bgr: tuple[int, int, int]
+        BGR values
+
+    Returns
+    -------
+    color: str
+        color string
+        format: #RRGGBB
+    """
+    return f"#{bgr[2]:02X}{bgr[1]:02X}{bgr[0]:02X}"
