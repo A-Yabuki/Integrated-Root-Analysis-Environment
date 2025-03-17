@@ -3,9 +3,6 @@ Test the thinning function.
 """
 
 import cv2
-import numpy as np
-import networkx as nx
-from scipy.spatial import KDTree
 import lib.img.morphology as morphology
 import lib.img.cv2ext as cv2ext
 
@@ -25,8 +22,7 @@ def main():
     graph = morphology.extract_graph_from_skeleton(skeleton)
 
     # Get connected components and visualize
-    components = list(nx.connected_components(graph))
-    vis_img = morphology.visualize_components(skeleton, components)
+    vis_img = morphology.visualize_components(skeleton, graph)
 
     # Show result and visualize
     cv2ext.imshow(vis_img, "Labeled Components")
