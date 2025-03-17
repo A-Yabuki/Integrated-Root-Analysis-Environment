@@ -86,14 +86,30 @@ class ThumbnailItem(Qtw.QGraphicsItem):
                             self._text, Qt.ElideMiddle, int(self._bound.width() - 10)))
                             
     def hoverEnterEvent(self, event: Qtw.QGraphicsSceneHoverEvent) -> None:
-        """Handle hover enter events."""
+        """
+        Handle hover enter events.
+        
+        Parameters
+        ----------
+        event : QGraphicsSceneHoverEvent
+            The hover event
+        """
         self._hover = True
         self.update()
+        event.accept()
         
     def hoverLeaveEvent(self, event: Qtw.QGraphicsSceneHoverEvent) -> None:
-        """Handle hover leave events."""
+        """
+        Handle hover leave events.
+        
+        Parameters
+        ----------
+        event : QGraphicsSceneHoverEvent
+            The hover event
+        """
         self._hover = False
         self.update()
+        event.accept()
 
 
 
@@ -103,6 +119,12 @@ class ThumbnailCache:
     
     This class manages the creation and storage of thumbnail images to improve
     loading performance for frequently accessed images.
+    
+    Parameters
+    ----------
+    cache_dir : str, optional
+        The directory to store the thumbnail cache.
+        Default is ".thumbnail_cache" in the current working directory.
     """
     
     def __init__(self, cache_dir: str = ".thumbnail_cache"):
@@ -111,7 +133,21 @@ class ThumbnailCache:
         self._memory_cache: Dict[str, Qtg.QPixmap] = {}
         
     def get_thumbnail(self, image_path: Path, size: tuple[int, int]) -> Optional[Qtg.QPixmap]:
-        """Get thumbnail from cache if it exists."""
+        """
+        Get thumbnail from cache if it exists.
+        
+        Parameters
+        ----------
+        image_path : Path
+            The path to the image
+        size : tuple[int, int]
+            The size of the thumbnail
+
+        Returns
+        -------
+        Optional[Qtg.QPixmap]
+            The thumbnail if it exists, otherwise None
+        """
         cache_key = self._create_cache_key(image_path, size)
         
         # Check memory cache first
@@ -128,7 +164,18 @@ class ThumbnailCache:
         return None
         
     def store_thumbnail(self, image_path: Path, thumbnail: Qtg.QPixmap, size: tuple[int, int]) -> None:
-        """Store thumbnail in cache."""
+        """
+        Store thumbnail in cache.
+        
+        Parameters
+        ----------
+        image_path : Path
+            The path to the image
+        thumbnail : QPixmap
+            The thumbnail to store
+        size : tuple[int, int]
+            The size of the thumbnail
+        """
         cache_key = self._create_cache_key(image_path, size)
         
         # Store in memory cache
@@ -138,8 +185,31 @@ class ThumbnailCache:
         cache_path = self._cache_dir / cache_key
         thumbnail.save(str(cache_path), "PNG")
         
+    def clear_cache(self) -> None:
+        """
+        Clear the thumbnail cache.
+        """
+        for cache_path in self._cache_dir.glob("*.png"):
+            cache_path.unlink()
+
+        self._memory_cache.clear()
+
     def _create_cache_key(self, image_path: Path, size: tuple[int, int]) -> str:
-        """Create unique cache key based on image path and modification time."""
+        """
+        Create unique cache key based on image path and modification time.
+        
+        Parameters
+        ----------
+        image_path : Path
+            The path to the image
+        size : tuple[int, int]
+            The size of the thumbnail
+
+        Returns
+        -------
+        str
+            The cache key
+        """
         mtime = os.path.getmtime(image_path)
         key = f"{image_path}_{mtime}_{size[0]}x{size[1]}"
         return hashlib.md5(key.encode()).hexdigest() + ".png"
