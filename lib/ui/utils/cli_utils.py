@@ -1,3 +1,9 @@
+"""
+CLI utils
+
+This module provides utilities for command-line interfaces.
+"""
+
 import os
 import sys
 

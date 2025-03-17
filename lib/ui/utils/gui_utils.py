@@ -1,3 +1,9 @@
+"""
+GUI utils
+
+This module provides utilities for GUI.
+"""
+
 import numpy as np
 import numpy.typing as npt
 from PySide6 import QtGui as Qtg
