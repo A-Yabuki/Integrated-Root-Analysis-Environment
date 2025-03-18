@@ -78,8 +78,9 @@ class ImageViewer(Qtw.QGraphicsView):
         Update the scene rectangle to fit the active layer's content.
         """
         layer = self.layerlist.active_layer
-        current_rect = layer.scene_bounding_rect()
-        self.scene().setSceneRect(current_rect)
+        if layer is not None:
+            current_rect = layer.scene_bounding_rect()
+            self.scene().setSceneRect(current_rect)
 
     def load_image(self, file_path: str, layer_index: Optional[int]=None) -> None:
         """
