@@ -73,45 +73,6 @@ class ImageViewer(Qtw.QGraphicsView):
         """
         return self._layerlist
 
-    def wheelEvent(self, event: Qtg.QWheelEvent) -> None:
-        """
-        Handle mouse wheel events for zooming in/out around the cursor position.
-        Maintains the scene coordinates under the cursor while zooming.
-        
-        Parameters
-        ----------
-        event : QWheelEvent
-            The wheel event containing delta information
-        """
-        # Get cursor position in both view and scene coordinates
-        view_pos = event.position()
-        scene_pos = self.mapToScene(view_pos.toPoint())
-        
-        # Check if cursor is within view bounds
-        view_rect = self.rect()
-        if not view_rect.contains(view_pos.toPoint()):
-            event.ignore()
-            return
-
-        # Calculate zoom factor
-        zoom_in = event.angleDelta().y() > 0
-        factor = self._scale_factor if zoom_in else 1.0 / self._scale_factor
-        
-        # Apply zoom
-        self.scale(factor, factor)
-        
-        # Get new cursor position after zoom
-        new_pos = self.mapToScene(view_pos.toPoint())
-        
-        # Calculate and apply the adjustment to maintain cursor position
-        cursor_delta = new_pos - scene_pos
-        self.translate(cursor_delta.x(), cursor_delta.y())
-        
-        # Update scene rectangle to fit content
-        self.update_scene_rect()
-        
-        event.accept()
-
     def update_scene_rect(self) -> None:
         """
         Update the scene rectangle to fit the active layer's content.
@@ -161,6 +122,9 @@ class ImageViewer(Qtw.QGraphicsView):
         
         # Add to layer
         layer.draw(pixmap)
+
+        # Fit the view to the layer
+        self.fitInView(layer.scene_bounding_rect(), Qt.AspectRatioMode.KeepAspectRatio)
 
     def save_image(self, file_path: str, layer_index: Optional[int]=None) -> None:
         """
@@ -247,3 +211,54 @@ class ImageViewer(Qtw.QGraphicsView):
             event.accept()
         else:
             super().mouseMoveEvent(event)
+
+    def wheelEvent(self, event: Qtg.QWheelEvent) -> None:
+        """
+        Handle mouse wheel events for zooming in/out around the cursor position.
+        Maintains the scene coordinates under the cursor while zooming.
+        
+        Parameters
+        ----------
+        event : QWheelEvent
+            The wheel event containing delta information
+        """
+        # Get cursor position in both view and scene coordinates
+        view_pos = event.position()
+        scene_pos = self.mapToScene(view_pos.toPoint())
+        
+        # Check if cursor is within view bounds
+        view_rect = self.rect()
+        if not view_rect.contains(view_pos.toPoint()):
+            event.ignore()
+            return
+
+        # Calculate zoom factor
+        zoom_in = event.angleDelta().y() > 0
+        factor = self._scale_factor if zoom_in else 1.0 / self._scale_factor
+        
+        # Apply zoom
+        self.scale(factor, factor)
+        
+        # Get new cursor position after zoom
+        new_pos = self.mapToScene(view_pos.toPoint())
+        
+        # Calculate and apply the adjustment to maintain cursor position
+        cursor_delta = new_pos - scene_pos
+        self.translate(cursor_delta.x(), cursor_delta.y())
+        
+        # Update scene rectangle to fit content
+        self.update_scene_rect()
+        
+        event.accept()
+
+    def resizeEvent(self, event: Qtg.QResizeEvent) -> None:
+        """
+        Handle resize events to update the scene rectangle.
+
+        Parameters
+        ----------
+        event : QResizeEvent
+            The resize event containing the new size
+        """
+        super().resizeEvent(event)
+        self.update_scene_rect()
