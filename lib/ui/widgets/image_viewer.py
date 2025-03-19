@@ -122,7 +122,7 @@ class ImageViewer(Qtw.QGraphicsView):
         )
         
         # Add to layer
-        layer.draw(pixmap)
+        layer.draw_canvas(pixmap)
 
         # Fit the view to the layer
         self.fitInView(layer.scene_bounding_rect(), Qt.AspectRatioMode.KeepAspectRatio)

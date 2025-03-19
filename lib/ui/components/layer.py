@@ -50,13 +50,27 @@ class Layer:
             canvas = Qtw.QGraphicsPixmapItem(pixmap)
 
         # Configure canvas
-        canvas.setZValue(0)  # Place canvas at the back
+        canvas.setZValue(-1)  # Place canvas at the back
         self._scene.addItem(canvas)
         self._canvas: Qtw.QGraphicsPixmapItem = canvas
         
         # Initialize undo/redo stacks
         self._undo_stack: list[Qtw.QGraphicsItem] = list()
         self._redo_stack: list[list[Qtw.QGraphicsItem]] = list()
+
+    def draw_canvas(self, canvas: Qtw.QGraphicsPixmapItem) -> None:
+        """
+        Draw a new canvas on the layer.
+        
+        Parameters
+        ----------
+        canvas : QGraphicsPixmapItem
+            The canvas to draw
+        """
+        self._scene.removeItem(self._canvas)
+        canvas.setZValue(-1)
+        self._scene.addItem(canvas)
+        self._canvas = canvas
 
     def draw(self, item: Qtw.QGraphicsItem) -> None:
         """

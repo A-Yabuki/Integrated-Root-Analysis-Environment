@@ -14,21 +14,6 @@ from PySide6 import QtCore as Qtc, QtGui as Qtg, QtWidgets as Qtw
 from .layer import Layer
 
 
-class PainterType(IntEnum):
-    """
-    Enumeration of available painter types.
-    
-    Attributes
-    ----------
-    Rect : int
-        Rectangle painter type
-    Path : int
-        Freehand path painter type
-    """
-    Rect = 0
-    Path = 1
-
-
 class AbstractPainter(abc.ABC):
     """
     Abstract base class for painters.
@@ -203,7 +188,7 @@ class RectPainter(AbstractPainter):
         pos : QPointF
             The current position
         """
-        if self._drawing:
+        if self._drawing and self._layer.contains(pos):
             # Update rectangle size
             rect = Qtc.QRectF(self._start_pos, pos).normalized()
             self._current_path.setRect(rect)
@@ -218,6 +203,11 @@ class RectPainter(AbstractPainter):
             The ending position
         """
         if self._drawing:
+            if self._layer.contains(pos):
+                # Update rectangle size
+                rect = Qtc.QRectF(self._start_pos, pos).normalized()
+                self._current_path.setRect(rect)
+
             # Reset drawing state
             self._drawing = False
             self._start_pos = None
@@ -287,12 +277,7 @@ class PathPainter(AbstractPainter):
         pos : QPointF
             The current position
         """
-        if self._drawing and self._current_path is not None:
-            # Stop drawing if outside layer bounds
-            if not self._layer.contains(pos):
-                self.draw_end()
-                return
-
+        if self._drawing and self._current_path is not None and self._layer.contains(pos):
             # Add line to current position
             path = self._current_path.path()
             path.lineTo(pos)
@@ -308,6 +293,11 @@ class PathPainter(AbstractPainter):
             The ending position
         """
         if self._drawing:
+            if self._layer.contains(pos):
+                path = self._current_path.path()
+                path.lineTo(pos)
+                self._current_path.setPath(path)
+
             # Reset drawing state
             self._drawing = False
             self._current_path = None
