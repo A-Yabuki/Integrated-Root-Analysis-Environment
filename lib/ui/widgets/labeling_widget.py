@@ -97,6 +97,13 @@ class LabelingWidget(ImageViewer):
         super().setImage(image)
         self._imageItem.setZValue(0)
 
+    def clearLabel(self) -> None:
+        """
+        Clear the content of the layer.
+        """
+        self._drawItemGroup.dropAllFromGroupAndScene()
+        self._redoStack.dropAllFromGroupAndScene()
+
     def saveLabel(self, filePath: str) -> None:
         """
         Save the content of a layer to an image file.
@@ -139,7 +146,8 @@ class LabelingWidget(ImageViewer):
         Moves the last item from undo stack to redo stack.
         """
         if self.canUndo():
-            items = self._drawItemGroup.childItems().pop()
+            items = self._drawItemGroup.childItems()[-1]
+            self._drawItemGroup.removeFromGroupAndScene(items)
             self._redoStack.addToGroup(items)
 
     def redo(self) -> None:
@@ -148,7 +156,8 @@ class LabelingWidget(ImageViewer):
         Moves items from redo stack back to undo stack.
         """
         if self.canRedo():
-            items = self._redoStack.childItems().pop()
+            items = self._redoStack.childItems()[0]
+            self._redoStack.removeFromGroupAndScene(items)
             self._drawItemGroup.addToGroup(items)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
