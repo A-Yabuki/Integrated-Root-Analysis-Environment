@@ -50,7 +50,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def __init__(self, /, parent: QGraphicsItem | None=None) -> None:
         super().__init__(parent=parent)
     
-    def center(self) -> QPointF:
+    def sceneCenter(self) -> QPointF:
         """
         Get the center of the layer.
 
@@ -61,6 +61,17 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
         """
         return self.sceneBoundingRect().center()
     
+    def center(self) -> QPointF:
+        """
+        Get the center of the layer.
+
+        Returns
+        -------
+        QPointF
+            The center of the layer
+        """
+        return self.boundingRect().center()
+
     def sceneBoundingRect(self) -> QRectF:
         """
         Get the bounding rectangle of the layer.
@@ -79,6 +90,41 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
         for item in self.childItems():
             # Get the bounding rectangle of the item
             rect = item.sceneBoundingRect()
+            lx = rect.topLeft().x()
+            ty = rect.topLeft().y()
+            rx = rect.bottomRight().x()
+            by = rect.bottomRight().y()
+
+            # Update the bounding rectangle of the layer
+            if topLeftX > lx:
+                topLeftX = lx
+            if topLeftY > ty:
+                topLeftY = ty
+            if bottomRightX < rx:
+                bottomRightX = rx
+            if bottomRightY < by:
+                bottomRightY = by
+
+        return QRectF(QPointF(topLeftX, topLeftY), QPointF(bottomRightX, bottomRightY))
+
+    def boundingRect(self) -> QRectF:
+        """
+        Get the bounding rectangle of the layer.
+        
+        Returns
+        -------
+        QRectF
+            The bounding rectangle of the layer
+        """
+        # Initialize the bounding rectangle of the layer
+        topLeftX = float('inf')
+        topLeftY = float('inf')
+        bottomRightX = float('-inf')
+        bottomRightY = float('-inf')
+
+        for item in self.childItems():
+            # Get the bounding rectangle of the item
+            rect = item.boundingRect()
             lx = rect.topLeft().x()
             ty = rect.topLeft().y()
             rx = rect.bottomRight().x()
@@ -156,7 +202,8 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
             The layer's content as a pixmap
         """
         # Create a copy of the canvas
-        canvas = QPixmap(self.boundingRect().size())
+        size = self.boundingRect().size()
+        canvas = QPixmap(size.width(), size.height())
         painter = QPainter(canvas)
         painter.setRenderHint(QPainter.Antialiasing)
 
