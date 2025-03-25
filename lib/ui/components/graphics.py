@@ -3,13 +3,14 @@ Graphics components for image processing.
 
 This module provides custom graphics components for image processing.
 """
+from typing import Iterable
 from PySide6.QtGui import QPainter, QPixmap, QImage
 from PySide6.QtWidgets import (
         QGraphicsItem, QGraphicsItemGroup,
         QGraphicsPathItem, QGraphicsPixmapItem,
         QGraphicsScene
     )
-from PySide6.QtCore import Qt, QRectF, QPoint, QPointF
+from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QPointF
 
 def renderScene(scene: QGraphicsScene, imageFormat: int) -> QImage:
     """
@@ -81,31 +82,8 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
         QRectF
             The bounding rectangle of the layer
         """
-        # Initialize the bounding rectangle of the layer
-        topLeftX = float('inf')
-        topLeftY = float('inf')
-        bottomRightX = float('-inf')
-        bottomRightY = float('-inf')
-
-        for item in self.childItems():
-            # Get the bounding rectangle of the item
-            rect = item.sceneBoundingRect()
-            lx = rect.topLeft().x()
-            ty = rect.topLeft().y()
-            rx = rect.bottomRight().x()
-            by = rect.bottomRight().y()
-
-            # Update the bounding rectangle of the layer
-            if topLeftX > lx:
-                topLeftX = lx
-            if topLeftY > ty:
-                topLeftY = ty
-            if bottomRightX < rx:
-                bottomRightX = rx
-            if bottomRightY < by:
-                bottomRightY = by
-
-        return QRectF(QPointF(topLeftX, topLeftY), QPointF(bottomRightX, bottomRightY))
+        rect = self._getMaximumRect([item.sceneBoundingRect() for item in self.childItems()])
+        return rect
 
     def boundingRect(self) -> QRectF:
         """
@@ -116,40 +94,17 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
         QRectF
             The bounding rectangle of the layer
         """
-        # Initialize the bounding rectangle of the layer
-        topLeftX = float('inf')
-        topLeftY = float('inf')
-        bottomRightX = float('-inf')
-        bottomRightY = float('-inf')
-
-        for item in self.childItems():
-            # Get the bounding rectangle of the item
-            rect = item.boundingRect()
-            lx = rect.topLeft().x()
-            ty = rect.topLeft().y()
-            rx = rect.bottomRight().x()
-            by = rect.bottomRight().y()
-
-            # Update the bounding rectangle of the layer
-            if topLeftX > lx:
-                topLeftX = lx
-            if topLeftY > ty:
-                topLeftY = ty
-            if bottomRightX < rx:
-                bottomRightX = rx
-            if bottomRightY < by:
-                bottomRightY = by
-
-        return QRectF(QPointF(topLeftX, topLeftY), QPointF(bottomRightX, bottomRightY))
-
+        rect = self._getMaximumRect([item.boundingRect() for item in self.childItems()])
+        return rect
+        
     def addToGroupTop(self, item: QGraphicsItem):
         """
-        Add an item to the layer at the top.
+        Add an item to the group at the top.
         
         Parameters
         ----------
         item : QGraphicsItem
-            The item to add to the layer
+            The item to add to the group
         """
         zmax = self._zmax()
         item.setZValue(zmax + 1)
@@ -162,7 +117,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
         Parameters
         ----------
         item : QGraphicsItem
-            The item to remove from the layer
+            The item to remove from the group
         """
         self.removeFromGroup(item)
         scene = self.scene()
@@ -171,14 +126,14 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
 
     def dropAllFromGroupAndScene(self):
         """
-        Drop all items from the layer and the scene.
+        Drop all items from the group and the scene.
         """
         for item in self.childItems():
             self.removeFromGroupAndScene(item)
     
     def contains(self, point: QPoint | QPointF) -> bool:
         """
-        Check if the layer contains a point.
+        Check if the group contains a point.
         
         Parameters
         ----------
@@ -188,18 +143,18 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
         Returns
         -------
         bool
-            True if the layer contains the point, False otherwise
+            True if items in the group contains the point, False otherwise
         """
         return any(item.contains(point) for item in self.childItems())
 
     def toPixmap(self) -> QPixmap:
         """
-        Convert the layer to a QPixmap.
+        Convert the group content to a QPixmap.
         
         Returns
         -------
         QPixmap
-            The layer's content as a pixmap
+            The group's content as a pixmap
         """
         # Create a copy of the canvas
         size = self.boundingRect().size()
@@ -222,19 +177,19 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     
     def toImage(self) -> QImage:
         """
-        Convert the layer to a QImage.
+        Convert the group content to an image.
         
         Returns
         -------
         QImage
-            The layer's content as an image
+            The group's content as an image
         """
         pixmap = self.toPixmap()
         return pixmap.toImage()
 
     def toTop(self, index: int) -> None:
         """
-        Move an item to the top of the layer.
+        Move an item to the top of the group.
         
         Parameters
         ----------
@@ -248,7 +203,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
 
     def toBottom(self, index: int) -> None:
         """
-        Move an item to the bottom of the layer.
+        Move an item to the bottom of the group.
         
         Parameters
         ----------
@@ -262,7 +217,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
 
     def swap(self, index1: int, index2: int) -> None:
         """
-        Swap the positions of two items in the layer.
+        Swap the positions of two items in the group.
         
         Parameters
         ----------
@@ -281,7 +236,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
 
     def _zmove(self, shift_z: float) -> None:
         """
-        Shift the z-value of all items in the layer.
+        Shift the z-value of all items in the group.
         
         Parameters
         ----------
@@ -294,12 +249,12 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
 
     def _zmin(self) -> float:
         """
-        Get the minimum z-value of all items in the layer.
+        Get the minimum z-value of all items in the group.
         
         Returns
         -------
         float
-            The minimum z-value of all items in the layer
+            The minimum z-value of all items in the group
         """
         childItems = self.childItems()
         if len(childItems) == 0:
@@ -309,15 +264,49 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
 
     def _zmax(self) -> float:
         """
-        Get the maximum z-value of all items in the layer.
+        Get the maximum z-value of all items in the group.
         
         Returns
         -------
         float
-            The maximum z-value of all items in the layer
+            The maximum z-value of all items in the group
         """
         childItems = self.childItems()
         if len(childItems) == 0:
             return 0
         else:
             return max([item.zValue() for item in self.childItems()])
+
+    def _getMaximumRect(self, rects: Iterable[QRect | QRectF]) -> QRectF:
+        """
+        Get the maximum rectangle of all items in the group.
+        
+        Returns
+        -------
+        QRectF
+            The maximum rectangle of all items in the group
+        """
+        # Initialize the rectangle
+        topLeftX = float('inf')
+        topLeftY = float('inf')
+        bottomRightX = float('-inf')
+        bottomRightY = float('-inf')
+
+        for rect in rects:
+            # Get the rectangle of the item
+            lx = rect.topLeft().x()
+            ty = rect.topLeft().y()
+            rx = rect.bottomRight().x()
+            by = rect.bottomRight().y()
+
+            # Update the rectangle
+            if topLeftX > lx:
+                topLeftX = lx
+            if topLeftY > ty:
+                topLeftY = ty
+            if bottomRightX < rx:
+                bottomRightX = rx
+            if bottomRightY < by:
+                bottomRightY = by
+
+        return QRectF(QPointF(topLeftX, topLeftY), QPointF(bottomRightX, bottomRightY))
