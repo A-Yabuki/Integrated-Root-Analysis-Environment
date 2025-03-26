@@ -79,8 +79,11 @@ def create_dataloaders_for_semanticsegmentation(
 
     data_for_train_num = math.floor(len(srcs) * (1 - val_ratio))
     data_for_train, data_for_val = srcs[:data_for_train_num], srcs[data_for_train_num:]
-    dataset_for_train = SemanticSegmentationDataset(data_for_train, classes, transform)
-    dataset_for_val = SemanticSegmentationDataset(data_for_val, classes, transform)
+    dataset_for_train = SemanticSegmentationDataset(transform)
+    dataset_for_train.set_data(data_for_train, classes)
+    
+    dataset_for_val = SemanticSegmentationDataset(transform)
+    dataset_for_val.set_data(data_for_val, classes)
 
     # num_workers defines the number of cpu cores used.
     # pin_memory=True suppress paging.
@@ -129,8 +132,11 @@ def create_dataloaders_for_imageclassification(
 
     data_for_train_num = math.floor(len(srcs) * (1 - val_ratio))
     data_for_train, data_for_val = srcs[:data_for_train_num], srcs[data_for_train_num:]
-    dataset_for_train = ImageClassificationDataset(data_for_train, transform)
-    dataset_for_val = ImageClassificationDataset(data_for_val, transform)
+    dataset_for_train = ImageClassificationDataset(transform)
+    dataset_for_train.set_data(data_for_train)
+
+    dataset_for_val = ImageClassificationDataset(transform)
+    dataset_for_val.set_data(data_for_val)
 
     train_loader = torch.utils.data.DataLoader(
         dataset_for_train, shuffle=True, batch_size=bsize,

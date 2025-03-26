@@ -14,8 +14,6 @@ from ...utils.fileio import compress_mem_npz, decompress_mem_npz
 class SemanticSegmentationDataset(torch.utils.data.dataloader.Dataset):
     def __init__(
         self,
-        src_paths: typing.Iterable[tuple[str, str]],
-        classes: typing.Iterable[ClassInfo],
         transforms: SemanticSegmentationDataTransform
     ) -> None:
         """
@@ -30,15 +28,12 @@ class SemanticSegmentationDataset(torch.utils.data.dataloader.Dataset):
         transforms: SemanticSegmentationDataTransform
             transforms applied to both of image and label.
         """
-        self._src_paths = list(src_paths)
-        self._srcs = []
-        self._idx = 0
-        self._classes = classes
-        self._transforms = transforms
-        self.initialize()
+        self._data: list[tuple[bytes, bytes]] = []
+        self._idx: int = 0
+        self._transforms: SemanticSegmentationDataTransform = transforms
     
     def __len__(self):
-        return len(self._src_paths)
+        return len(self._data)
     
     def __iter__(self):
         return self
@@ -52,35 +47,50 @@ class SemanticSegmentationDataset(torch.utils.data.dataloader.Dataset):
         return value
     
     def __getitem__(self, idx: int):
-        img = decompress_mem_npz(self._srcs[idx][0])
-        lbl = decompress_mem_npz(self._srcs[idx][1])
+        img = decompress_mem_npz(self._data[idx][0])
+        lbl = decompress_mem_npz(self._data[idx][1])
         img, lbl = self._transforms(img, lbl)
         return img, lbl
 
-    def initialize(self) -> None:
+    def set_data(
+        self, src_paths: typing.Iterable[tuple[str, str]], classes: typing.Iterable[ClassInfo]) -> None:
         """
-        Initialize dataset
+        Set dataset
+        
+        Parameters
+        ----------
+        src_paths: Iterable[tuple[str, str]]
+            source paths. Iterable[(image path, label path)]
+        
+        classes: Iterable[ClassInfo]
+            class information
         """
-        self._srcs.clear()
-        self._idx = 0
+        self.clear_data()
 
-        for img_path, lbl_path in self._src_paths:
+        for img_path, lbl_path in src_paths:
             img = cv2ext.imread(img_path, cv2.IMREAD_COLOR)
             lbl_orig = cv2ext.imread(lbl_path, cv2.IMREAD_COLOR)
             lbl = np.zeros(lbl_orig.shape[:2], dtype=np.uint8)
 
             # create classification label
-            for class_ in self._classes:
+            for class_ in classes:
                 bin_lbl = colour.binarize(lbl_orig, class_.color, class_.color).astype(np.uint8)
                 lbl[bin_lbl == 255] = class_.class_id
 
-            self._srcs.append((compress_mem_npz(img), compress_mem_npz(lbl)))
+            self._data.append((compress_mem_npz(img), compress_mem_npz(lbl)))
+    
+    def clear_data(self) -> None:
+        """
+        Clear dataset
+        """
+        self._data.clear()
+        self._idx = 0
+
 
 
 class ImageClassificationDataset(torch.utils.data.dataloader.Dataset):
     def __init__(
         self,
-        src_paths: typing.Iterable[tuple[str, int]],
         transforms: ImageClassificationDataTransform
     ) -> None:
         """
@@ -88,15 +98,12 @@ class ImageClassificationDataset(torch.utils.data.dataloader.Dataset):
 
         Parameters
         ----------
-        src_paths: Iterable[tuple[str, int]]
-            source paths. Iterable[(image path, class id)]
         transforms: ImageClassificationDataTransform
             transforms applied to image.
         """
-        self._src_paths = list(src_paths)
-        self._srcs = []
-        self._idx = 0
-        self._transforms = transforms
+        self._data: list[bytes] = []
+        self._idx: int = 0
+        self._transforms: ImageClassificationDataTransform = transforms
         self.initialize()
     
     def __len__(self):
@@ -114,17 +121,29 @@ class ImageClassificationDataset(torch.utils.data.dataloader.Dataset):
         return value
     
     def __getitem__(self, idx: int):
-        img = decompress_mem_npz(self._srcs[idx][0])
+        img = decompress_mem_npz(self._data[idx][0])
         img = self._transforms(img)
-        return img, self._srcs[idx][1]
+        return img, self._data[idx][1]
 
-    def initialize(self) -> None:
+    def set_data(
+        self, src: typing.Iterable[tuple[str, int]]) -> None:
         """
-        Initialize dataset
+        Set dataset
+        
+        Parameters
+        ----------
+        src: Iterable[tuple[str, int]]
+            input data. Iterable[(image path, category id)]
         """
-        self._srcs.clear()
-        self._idx = 0
+        self.clear_data()
 
-        for img_path, class_id in self._src_paths:
+        for img_path, class_id in src:
             img = cv2ext.imread(img_path, cv2.IMREAD_COLOR)
-            self._srcs.append((compress_mem_npz(img), class_id))
+            self._data.append((compress_mem_npz(img), class_id))
+    
+    def clear_data(self) -> None:
+        """
+        Clear dataset
+        """
+        self._data.clear()
+        self._idx = 0

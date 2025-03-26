@@ -109,7 +109,15 @@ class ImageClassificationDataTransform:
         color_mean = torch.from_numpy(color_mean)
         std = torch.from_numpy(std)
 
-        self._common_transforms = v2.Compose([
+        self._image_transforms = v2.Compose([
+            v2.ToImage(),
+            v2.ToDtype(torch.float32, scale=True),
+            v2.Normalize(color_mean, std, inplace=False),
+            v2.RandomEqualize(p=0.2),
+            v2.ColorJitter(brightness=0.5, contrast=0.1, saturation=0.1, hue=0.1),
+            v2.ElasticTransform(),
+            v2.GaussianBlur(kernel_size=3, sigma=(0.1, 3)),
+            v2.RandomAdjustSharpness(sharpness_factor=2.0, p=0.1),
             v2.RandomRotation(
                 degrees=(-5, 5),
                 interpolation=tf.InterpolationMode.BILINEAR,
@@ -123,17 +131,6 @@ class ImageClassificationDataTransform:
                 interpolation=tf.InterpolationMode.BILINEAR,
                 antialias=True,
             ),
-        ])
-
-        self._image_transforms = v2.Compose([
-            v2.ToImage(),
-            v2.ToDtype(torch.float32, scale=True),
-            v2.Normalize(color_mean, std, inplace=False),
-            v2.RandomEqualize(p=0.2),
-            v2.ColorJitter(brightness=0.5, contrast=0.1, saturation=0.1, hue=0.1),
-            v2.ElasticTransform(),
-            v2.GaussianBlur(kernel_size=3, sigma=(0.1, 3)),
-            v2.RandomAdjustSharpness(sharpness_factor=2.0, p=0.1),
         ])
     
     def __call__(self, img: npt.NDArray[np.uint8]) -> torch.Tensor:
@@ -150,5 +147,4 @@ class ImageClassificationDataTransform:
             transformed image
         """
         img = self._image_transforms(img)
-        img = self._common_transforms(img)
         return img
