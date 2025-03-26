@@ -1,6 +1,7 @@
-from typing import NamedTuple
+from dataclasses import dataclass
 
-class ClassInfo(NamedTuple):
+@dataclass
+class ClassInfo:
     """
     Class Information
     

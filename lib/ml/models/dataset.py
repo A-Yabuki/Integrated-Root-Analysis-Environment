@@ -4,7 +4,7 @@ import torch
 import typing
 
 from .classinfo import ClassInfo
-from .transform import SemanticSegmentationDataTransform
+from .transform import SemanticSegmentationDataTransform, ImageClassificationDataTransform
 
 from ...img import colour
 from ...img import cv2ext
@@ -75,3 +75,56 @@ class SemanticSegmentationDataset(torch.utils.data.dataloader.Dataset):
                 lbl[bin_lbl == 255] = class_.class_id
 
             self._srcs.append((compress_mem_npz(img), compress_mem_npz(lbl)))
+
+
+class ImageClassificationDataset(torch.utils.data.dataloader.Dataset):
+    def __init__(
+        self,
+        src_paths: typing.Iterable[tuple[str, int]],
+        transforms: ImageClassificationDataTransform
+    ) -> None:
+        """
+        Image dataset for Image classification tasks
+
+        Parameters
+        ----------
+        src_paths: Iterable[tuple[str, int]]
+            source paths. Iterable[(image path, class id)]
+        transforms: ImageClassificationDataTransform
+            transforms applied to image.
+        """
+        self._src_paths = list(src_paths)
+        self._srcs = []
+        self._idx = 0
+        self._transforms = transforms
+        self.initialize()
+    
+    def __len__(self):
+        return len(self._src_paths)
+    
+    def __iter__(self):
+        return self
+    
+    def __next__(self):
+        if self._idx == len(self):
+            raise StopIteration()
+        
+        value = self[self._idx]
+        self._idx += 1
+        return value
+    
+    def __getitem__(self, idx: int):
+        img = decompress_mem_npz(self._srcs[idx][0])
+        img = self._transforms(img)
+        return img, self._srcs[idx][1]
+
+    def initialize(self) -> None:
+        """
+        Initialize dataset
+        """
+        self._srcs.clear()
+        self._idx = 0
+
+        for img_path, class_id in self._src_paths:
+            img = cv2ext.imread(img_path, cv2.IMREAD_COLOR)
+            self._srcs.append((compress_mem_npz(img), class_id))

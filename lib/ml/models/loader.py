@@ -17,8 +17,8 @@ import typing
 import dataclasses
 
 from .classinfo import ClassInfo
-from .dataset import SemanticSegmentationDataset
-from .transform import SemanticSegmentationDataTransform
+from .dataset import SemanticSegmentationDataset, ImageClassificationDataset
+from .transform import SemanticSegmentationDataTransform, ImageClassificationDataTransform
 
 
 @dataclasses.dataclass
@@ -46,7 +46,7 @@ class DataLoaderConfig:
     val_loader: torch.utils.data.DataLoader
 
 
-def create_dataloaders(
+def create_dataloaders_for_semanticsegmentation(
     srcs: typing.Sequence[tuple[str, str]],
     classes: typing.Iterable[ClassInfo],
     dsize: tuple[int, int],
@@ -84,6 +84,54 @@ def create_dataloaders(
 
     # num_workers defines the number of cpu cores used.
     # pin_memory=True suppress paging.
+    train_loader = torch.utils.data.DataLoader(
+        dataset_for_train, shuffle=True, batch_size=bsize,
+        num_workers=os.cpu_count(), pin_memory=True, persistent_workers=True)
+
+    val_loader = torch.utils.data.DataLoader(
+        dataset_for_val, shuffle=True, batch_size=bsize,
+        num_workers=os.cpu_count(), pin_memory=True, persistent_workers=True)
+
+    return DataLoaderConfig(
+        mean=mean,
+        std=std,
+        train_loader=train_loader,
+        val_loader=val_loader
+    )
+
+def create_dataloaders_for_imageclassification(
+    srcs: typing.Sequence[str],
+    dsize: tuple[int, int],
+    bsize: int = 1,
+    val_ratio: float = 0.9
+) -> DataLoaderConfig:
+    """
+    Create data loaders for training and validation with associated normalization parameters.
+    
+    Parameters
+    ----------
+    srcs : Sequence[str]
+        Sequence of image file paths
+    dsize : tuple[int, int]
+        Input image size (height, width)
+    bsize : int, optional
+        Mini-batch size, by default 1
+    val_ratio : float, optional
+        Ratio of data used for validation, by default 0.9
+        
+    Returns
+    -------
+    DataLoaderConfig
+        Configuration object containing data loaders and normalization parameters
+    """
+    mean, std = asyncio.run(_calc_rgb_mean_std([i[0] for i in srcs]))
+    transform = ImageClassificationDataTransform(dsize, mean, std)
+
+    data_for_train_num = math.floor(len(srcs) * (1 - val_ratio))
+    data_for_train, data_for_val = srcs[:data_for_train_num], srcs[data_for_train_num:]
+    dataset_for_train = ImageClassificationDataset(data_for_train, transform)
+    dataset_for_val = ImageClassificationDataset(data_for_val, transform)
+
     train_loader = torch.utils.data.DataLoader(
         dataset_for_train, shuffle=True, batch_size=bsize,
         num_workers=os.cpu_count(), pin_memory=True, persistent_workers=True)
