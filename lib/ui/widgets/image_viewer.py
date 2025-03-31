@@ -125,6 +125,9 @@ class ImageViewer(QGraphicsView):
         Ensures the scene perfectly fits the image data,
         crucial for accurate rendering of image boundaries.
         """
+        if self._imageItem is None:
+            return
+
         currentRect = self._imageItem.sceneBoundingRect()
         self.scene().setSceneRect(currentRect)
 
