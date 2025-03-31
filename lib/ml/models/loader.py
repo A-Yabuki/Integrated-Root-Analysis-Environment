@@ -103,7 +103,7 @@ def create_dataloaders_for_semanticsegmentation(
     )
 
 def create_dataloaders_for_imageclassification(
-    srcs: typing.Sequence[str],
+    srcs: typing.Sequence[tuple[str, int]],
     dsize: tuple[int, int],
     bsize: int = 1,
     val_ratio: float = 0.9
@@ -113,7 +113,7 @@ def create_dataloaders_for_imageclassification(
     
     Parameters
     ----------
-    srcs : Sequence[str]
+    srcs : Sequence[tuple[str, int]]
         Sequence of image file paths
     dsize : tuple[int, int]
         Input image size (height, width)
