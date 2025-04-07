@@ -18,6 +18,22 @@ def load_weight(model: nn.Module, filepath: str) -> None:
     model.load_state_dict(torch.load(filepath), strict=False)
 
 
+def save_weight(model: nn.Module, filepath: str) -> None:
+    """
+    Save weights to file.
+    
+    Parameters
+    ----------
+    model: Module
+    filepath: str
+    
+    Returns
+    -------
+    None
+    """
+    torch.save(model.state_dict(), filepath)
+
+
 def init_weight(model: nn.Module) -> None:
     """
     Initialize weights in the given model.

@@ -116,6 +116,23 @@ class Trainer(abc.ABC):
             # Clean up resources
             gc.collect()  # garbage collection
             functions.release_gpu_cache()  # free GPU memory
+    
+    def save(self, filepath: str | pathlib.Path) -> None:
+        """
+        Save the model parameters to a file.
+        
+        Parameters
+        ----------
+        filepath : str | pathlib.Path
+            Path to save the model parameters
+        """
+        if isinstance(filepath, str):
+            filepath = pathlib.Path(filepath)
+
+        if not filepath.parent.exists():
+            filepath.parent.mkdir(parents=True, exist_ok=True)
+
+        weights.save_weight(self.model, str(filepath))
 
     def _setup(self) -> None:
         """
