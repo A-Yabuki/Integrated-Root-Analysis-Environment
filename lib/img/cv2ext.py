@@ -1,8 +1,10 @@
 from __future__ import annotations
+import os
+
+import aiofiles
 import cv2
 import numpy as np
 import numpy.typing as npt
-import os
 
 
 def imread(filepath: str, flags: int = cv2.IMREAD_UNCHANGED) -> npt.NDArray[np.uint8]:
@@ -14,8 +16,12 @@ def imread(filepath: str, flags: int = cv2.IMREAD_UNCHANGED) -> npt.NDArray[np.u
 
     Parameters
     ----------
-    filepath : string
-    flags :  see the documentation of "cv2.imread". 
+    filepath: str
+        Path to the image file
+    
+    flags: int
+        Flags for reading the image. See cv2.IMREAD_* for options.
+        Default is cv2.IMREAD_UNCHANGED.
 
     Returns
     -------
@@ -30,6 +36,26 @@ def imread(filepath: str, flags: int = cv2.IMREAD_UNCHANGED) -> npt.NDArray[np.u
     barr = bytearray(stream.read())
     narr = np.asarray(barr, dtype=np.uint8)
     return cv2.imdecode(narr, flags)
+
+
+async def imread_async(filepath: str, flags: int = cv2.IMREAD_UNCHANGED) -> npt.NDArray[np.uint8]:
+    """
+    Read an image at given path asynchronously.
+
+    Parameters
+    ----------
+    filepath: str
+        Path to the image file
+    
+    flags: int
+        Flags for reading the image. See cv2.IMREAD_* for options.
+        Default is cv2.IMREAD_UNCHANGED.
+    """
+    async with aiofiles.open(filepath, 'rb') as f:
+        bdata = await f.read()
+        barr = bytearray(bdata)
+        narr = np.frombuffer(barr, dtype=np.uint8)
+        return cv2.imdecode(narr, flags)
 
 
 def imwrite(filepath: str, image: npt.NDArray[np.uint8]) -> None:
