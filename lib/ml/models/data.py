@@ -68,7 +68,7 @@ class MatMLData(MLData):
         self._data = fileio.decompress_mem_npz(self._data)
 
 
-class SupervisedMLData(MLData, ICompressible):
+class SupervisedMLData(MLData):
     def __init__(self, data: MLData, label: MLData) -> None:
         self._data = data
         self._label = label
