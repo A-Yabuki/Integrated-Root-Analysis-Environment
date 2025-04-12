@@ -335,19 +335,25 @@ class ConfusionMatrix:
         return ConfusionMatrix(matrix)
     
     @classmethod
-    def evaluate(cls, actual: npt.NDArray[np.bool_], predicted: npt.NDArray[np.bool_]) -> ConfusionMatrix:
+    def evaluate(cls, actual: npt.NDArray[np.floating], predicted: npt.NDArray[np.floating]) -> ConfusionMatrix:
         """
         get a confusion matrix from given arrays
         
         Parameters
         ----------
-        actual: 'np.ndarray[np.uint8] N-dimension'
-        predicted: 'np.ndarray[np.uint8] N-dimension'
+        actual: 'np.ndarray[np.floating] N-dimension'
+            in this method, replace zero → False / nonzero → True
+
+        predicted: 'np.ndarray[np.floating] N-dimension'
+            in this method, replace zero → False / nonzero → True
             
         Returns
         -------
         self: ConfusionMatrix
         """
+        actual = actual.astype(np.bool_)
+        predicted = predicted.astype(np.bool_)
+
         matrix = cls(np.empty((2, 2), dtype=int))
         matrix.true_positive = np.count_nonzero(true_pos(actual, predicted))
         matrix.true_negative = np.count_nonzero(true_neg(actual, predicted))
