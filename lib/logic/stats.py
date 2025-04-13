@@ -96,7 +96,7 @@ class OnlineStats:
         """
         return np.sqrt(self.variance)
 
-    def input(self, x: np.floating | npt.NDArray[np.floating]) -> None:
+    def update(self, x: np.floating | npt.NDArray[np.floating]) -> None:
         """
         Update statistics with a new input value using Welford's online algorithm.
         
