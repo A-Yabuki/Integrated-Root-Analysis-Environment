@@ -6,7 +6,7 @@ from typing import Any, Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
-def exec_parallel(func: Callable[..., Any], arg_list: Iterable[Any], max_workers: int=16) -> dict[int, Any]:
+def exec_parallel(func: Callable[..., Any], arg_list: Iterable[Iterable[Any]], max_workers: int=16) -> dict[int, Any]:
     """
     Execute a function in parallel using multiple threads.
     
@@ -14,7 +14,7 @@ def exec_parallel(func: Callable[..., Any], arg_list: Iterable[Any], max_workers
     ----------
     func : Callable[..., Any]
         Function to be executed in parallel
-    arg_list : Iterable[Any]
+    arg_list : Iterable[Iterable[Any]]
         List of arguments to be passed to the function
     max_workers : int, optional
         Maximum number of threads to use, by default 16
