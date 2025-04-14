@@ -58,14 +58,19 @@ class IntMLData(MLData):
 class MatMLData(MLData):
     def __init__(self, data: npt.NDarray[np.uint8]) -> None:
         super().__init__(data)
+        self._compressed = False
 
     @override    
     def compress(self) -> None:
-        self._data = fileio.compress_mem_npz(self._data)
+        if not self._compressed:
+            self._data = fileio.compress_mem_npz(self._data)
+            self._compressed = True
     
     @override
     def decompress(self) -> None:
-        self._data = fileio.decompress_mem_npz(self._data)
+        if self._compressed:
+            self._data = fileio.decompress_mem_npz(self._data)
+            self._compressed = False
 
 
 class SupervisedMLData(MLData):
@@ -74,11 +79,11 @@ class SupervisedMLData(MLData):
         self._label = label
     
     @property
-    def data(self) -> MLData:
+    def data(self) -> Any:
         return self._data.data
     
     @property
-    def label(self) -> MLData:
+    def label(self) -> Any:
         return self._label.data
 
     @override
@@ -88,14 +93,14 @@ class SupervisedMLData(MLData):
 
     @override
     def decompress(self) -> None:
-        self._data.compress()
-        self._label.compress()
+        self._data.decompress()
+        self._label.decompress()
 
 
 @dataclass
 class Normalization:
-    mean: float
-    std: float
+    mean: npt.NDArray[np.floating]
+    std: npt.NDArray[np.floating]
 
 
 @dataclass
@@ -145,13 +150,13 @@ class SupervisedMLDataset(torch.utils.data.dataloader.Dataset):
         self._idx: int = 0
         self._transform: MLTransform = transform
     
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._data)
     
-    def __iter__(self):
+    def __iter__(self) -> SupervisedMLDataset:
         return self
     
-    def __next__(self):
+    def __next__(self) -> tuple[torch.Tensor, torch.Tensor]:
         if self._idx == len(self):
             raise StopIteration()
         
@@ -160,9 +165,10 @@ class SupervisedMLDataset(torch.utils.data.dataloader.Dataset):
         return value
     
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
-        data = self._data[idx]
-        data.decompress()
-        data, label = self._transform.transform(data)
+        mldata = self._data[idx]
+        mldata.decompress()
+        data, label = self._transform.transform(mldata)
+        mldata.compress()
         return data, label
 
 
@@ -249,6 +255,6 @@ class SupervisedImageDataTransform:
             lbl = torch.squeeze(lbl, (0, 1))
         
         else:
-            lbl = torch.from_numpy(lbl)
+            lbl = torch.tensor(lbl)
 
         return img, lbl

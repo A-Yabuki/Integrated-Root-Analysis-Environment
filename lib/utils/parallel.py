@@ -26,7 +26,7 @@ def exec_parallel(func: Callable[..., Any], arg_list: Iterable[Any], max_workers
     """
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = { executor.submit(func, arg): idx for idx, arg in enumerate(arg_list) }
+        futures = { executor.submit(func, *args): idx for idx, args in enumerate(arg_list) }
         results = {}
 
         for future in as_completed(futures):

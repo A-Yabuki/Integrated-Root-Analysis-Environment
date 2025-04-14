@@ -17,7 +17,7 @@ import torch.nn as nn
 import torch
 
 
-class MobileNetV3(nn.Module):
+class MobileNetV3Small(nn.Module):
     """
     MobileNetV3-Small model used as a frozen feature extractor.
 
@@ -38,7 +38,7 @@ class MobileNetV3(nn.Module):
 
     def __init__(self, num_classes: int) -> None:
         super().__init__()
-        self.model = models.mobilenet_v3_small(pretrained=True)
+        self.model = models.mobilenet_v3_small(weights=models.MobileNet_V3_Small_Weights.DEFAULT)
         self.model.classifier[3] = nn.Linear(1024, num_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -79,7 +79,7 @@ class MobileNetV3Large(nn.Module):
 
     def __init__(self, num_classes: int) -> None:
         super().__init__()
-        self.model = models.mobilenet_v3_large(pretrained=True)
+        self.model = models.mobilenet_v3_large(weights=models.MobileNet_V3_Large_Weights.DEFAULT)
         self.model.classifier[3] = nn.Linear(1280, num_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
