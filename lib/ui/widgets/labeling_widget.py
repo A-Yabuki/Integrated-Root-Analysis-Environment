@@ -50,7 +50,7 @@ class LabelingWidget(ImageViewer):
         self._shortcutManager.register("Ctrl+Z", self.undo)
         self._shortcutManager.register("Ctrl+Y", self.redo)
 
-        self.dragging = False  # ドラッグ中かどうか
+        self.dragging = False
 
     def setMode(self, mode: LabelingWidget.Mode) -> None:
         """
