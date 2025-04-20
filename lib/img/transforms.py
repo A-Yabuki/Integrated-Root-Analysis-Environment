@@ -93,6 +93,52 @@ def crop(src: npt.NDArray[np.uint8], crop_height: int, crop_width: int) -> list[
     return dst
 
 
+def chunk(src: npt.NDArray[np.uint8], height: int, width: int) -> npt.NDArray[np.uint8]:
+    """
+    Split an image into chunks of specified size with padding if necessary.
+
+    Parameters
+    ----------
+    src: npt.NDArray[np.uint8]
+        Input image (grayscale or color)
+    height: int
+        Height of each chunk
+    width: int
+        Width of each chunk
+
+    Returns
+    -------
+    npt.NDArray[np.uint8]
+        For grayscale images: array with shape (num_chunks_y, num_chunks_x, height, width)
+        For color images: array with shape (num_chunks_y, num_chunks_x, height, width, 3)
+    """
+    # Get image dimensions
+    img_h, img_w = src.shape[:2]
+    channels = 0 if len(src.shape) == 2 else src.shape[2]
+
+    # Calculate padding needed to make image divisible by chunk size
+    pad_h = (height - (img_h % height)) % height
+    pad_w = (width - (img_w % width)) % width
+
+    # Add padding symmetrically
+    if pad_h > 0 or pad_w > 0:
+        top = pad_h // 2
+        bottom = pad_h - top
+        left = pad_w // 2
+        right = pad_w - left
+        src = cv2.copyMakeBorder(src, top, bottom, left, right, borderType=cv2.BORDER_REFLECT)
+
+    # Calculate number of chunks in each direction
+    num_chunks_y = src.shape[0] // height
+    num_chunks_x = src.shape[1] // width
+
+    # Reshape into chunks
+    if channels == 0:
+        return src.reshape(num_chunks_y, num_chunks_x, height, width)
+    else:
+        return src.reshape(num_chunks_y, num_chunks_x, height, width, channels)
+
+
 def b_spline_transform(src: npt.NDArray[np.uint8], displacement_field: npt.NDArray[np.uint8], order:int = 3) \
         -> npt.NDArray[np.uint8]:
     """
