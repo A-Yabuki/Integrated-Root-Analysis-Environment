@@ -1,4 +1,7 @@
 import os
+import typing
+
+import numpy as np
 import torch
 
 def ddp_setup(rank: int, world_size: int):
@@ -127,3 +130,91 @@ def release_gpu_cache() -> None:
     Release all unoccupied cached memory
     """
     torch.cuda.empty_cache()  # free GPU memory
+
+
+class EarlyStopping:
+    """
+    Early stopping to stop training when the validation loss does not improve.
+
+    Parameters
+    ----------
+    patience : int, optional
+        How long to wait after last time validation loss improved (default is 5).
+    verbose : bool, optional
+        If True, prints a message for each validation loss improvement (default is False).
+    delta : float, optional
+        Minimum change in the monitored quantity to qualify as an improvement (default is 0.0).
+    path : str, optional
+        Path for the checkpoint to save the best model (default is 'checkpoint.pt').
+    trace_func : callable, optional
+        Function to print logging information (default is `print`).
+
+    Attributes
+    ----------
+    early_stop : bool
+        Whether training should be stopped early.
+    best_model_state : dict
+        State dictionary of the best model.
+    """
+
+    def __init__(
+        self,
+        patience: int = 5,
+        verbose: bool = False,
+        delta: float = 0.0,
+        path: str = 'checkpoint.pt',
+        trace_func: typing.Callable[[str], None] = print
+    ) -> None:
+        self.patience: int = patience
+        self.verbose: bool = verbose
+        self.counter: int = 0
+        self.best_score: typing.Optional[float] = None
+        self.early_stop: bool = False
+        self.val_loss_min: float = np.inf
+        self.delta: float = delta
+        self.path: str = path
+        self.trace_func: typing.Callable[[str], None] = trace_func
+        self.best_model_state: typing.Optional[dict] = None
+
+    def __call__(self, val_loss: float, model: torch.nn.Module) -> None:
+        """
+        Call this method at the end of each epoch.
+
+        Parameters
+        ----------
+        val_loss : float
+            Current validation loss.
+        model : torch.nn.Module
+            Model to be saved if validation loss improves.
+        """
+        score: float = -val_loss
+
+        if self.best_score is None:
+            self.best_score = score
+            self._save_checkpoint(val_loss, model)
+        elif score < self.best_score + self.delta:
+            self.counter += 1
+            self.trace_func(f'EarlyStopping counter: {self.counter} / {self.patience}')
+            if self.counter >= self.patience:
+                self.early_stop = True
+        else:
+            self.best_score = score
+            self._save_checkpoint(val_loss, model)
+            self.counter = 0
+
+    def _save_checkpoint(self, val_loss: float, model: torch.nn.Module) -> None:
+        """
+        Save model when validation loss decreases.
+
+        Parameters
+        ----------
+        val_loss : float
+            Current validation loss.
+        model : torch.nn.Module
+            Model to save.
+        """
+        if self.verbose:
+            self.trace_func(f'Validation loss decreased ({self.val_loss_min:.6f} → {val_loss:.6f}). Saving model...')
+        torch.save(model.state_dict(), self.path)
+        self.val_loss_min = val_loss
+        self.best_model_state = model.state_dict()
