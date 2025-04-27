@@ -9,13 +9,12 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Optional, Dict
 
-import matplotlib.pyplot as plt
-from matplotlib.figure import Figure
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+from PySide6.QtWidgets import QWidget, QVBoxLayout
+from PySide6.QtCore import Signal, Slot, Qt
+from PySide6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis, QBarSeries, QBarSet
+from PySide6.QtGui import QPainter
 
 import pandas as pd
-from PySide6.QtWidgets import QWidget, QVBoxLayout
-from PySide6.QtCore import Signal, Slot, QTimer
 
 
 class GraphData:
@@ -99,20 +98,20 @@ class GraphData:
 
 class AbstractGraphRenderer(ABC):
     """
-    Abstract base class for graph renderers.
+    Abstract base class for graph renderers using QtCharts.
 
     This class defines the interface for different types of graph renderers.
     Each concrete renderer implementation should inherit from this class.
     """
     @abstractmethod
-    def render(self, ax: plt.Axes, data: pd.DataFrame, **kwargs):
+    def render(self, chart: QChart, data: pd.DataFrame, **kwargs):
         """
-        Render the graph on the given axes.
+        Render the graph on the given chart.
 
         Parameters
         ----------
-        ax : plt.Axes
-            Matplotlib axes to render the graph on.
+        chart : QChart
+            QtCharts chart to render the graph on.
         data : pd.DataFrame
             Data to be rendered.
         **kwargs
@@ -123,53 +122,110 @@ class AbstractGraphRenderer(ABC):
 
 class LineGraphRenderer(AbstractGraphRenderer):
     """
-    Renderer for line graphs.
+    Renderer for line graphs using QtCharts.
 
-    Renders data as a line graph using Matplotlib's plot function.
+    Renders data as a line graph using QLineSeries.
     """
-    def render(self, ax: plt.Axes, data: pd.DataFrame, **kwargs):
+    def render(self, chart: QChart, data: pd.DataFrame, **kwargs):
         """
         Render a line graph.
 
         Parameters
         ----------
-        ax : plt.Axes
-            Matplotlib axes to render the graph on.
+        chart : QChart
+            QtCharts chart to render the graph on.
         data : pd.DataFrame
             Data to be rendered as a line graph.
+            Index will be used as x-axis labels.
+            Each column will be rendered as a separate line.
         **kwargs
-            Additional keyword arguments passed to ax.plot().
+            Additional keyword arguments for customizing the series.
         """
-        ax.plot(data.index, data.values, label=data.columns, **kwargs)
+        # Create a series for each column
+        for col in data.columns:
+            series = QLineSeries()
+            series.setName(col)
+            
+            # Add points using index as x and column values as y
+            for i, (index, value) in enumerate(data[col].items()):
+                series.append(i, value)
+            
+            chart.addSeries(series)
+        
+        # Set up axes
+        axis_x = QValueAxis()
+        axis_y = QValueAxis()
+        
+        # Set x-axis labels using index values
+        axis_x.setLabelFormat("%.1f")
+        axis_x.setTitleText("Index")
+        
+        # Set y-axis title
+        axis_y.setTitleText("Value")
+        
+        chart.addAxis(axis_x, Qt.AlignBottom)
+        chart.addAxis(axis_y, Qt.AlignLeft)
+        
+        # Attach axes to all series
+        for series in chart.series():
+            series.attachAxis(axis_x)
+            series.attachAxis(axis_y)
 
 
 class HistogramRenderer(AbstractGraphRenderer):
     """
-    Renderer for histograms.
+    Renderer for histograms using QtCharts.
 
-    Renders data as a histogram using Matplotlib's hist function.
+    Renders data as a histogram using QBarSeries.
     """
-    def render(self, ax: plt.Axes, data: pd.DataFrame, **kwargs):
+    def render(self, chart: QChart, data: pd.DataFrame, **kwargs):
         """
         Render a histogram.
 
         Parameters
         ----------
-        ax : plt.Axes
-            Matplotlib axes to render the graph on.
+        chart : QChart
+            QtCharts chart to render the graph on.
         data : pd.DataFrame
             Data to be rendered as a histogram.
+            Index will be used as x-axis labels.
+            Each column will be rendered as a separate bar set.
         **kwargs
-            Additional keyword arguments passed to ax.hist().
+            Additional keyword arguments for customizing the series.
         """
-        ax.hist(data.values, label=data.columns, **kwargs)
+        series = QBarSeries()
+        
+        # Create a bar set for each column
+        for col in data.columns:
+            bar_set = QBarSet(col)
+            for value in data[col]:
+                bar_set.append(value)
+            series.append(bar_set)
+        
+        chart.addSeries(series)
+        
+        # Set up axes
+        axis_x = QValueAxis()
+        axis_y = QValueAxis()
+        
+        # Set x-axis labels using index values
+        axis_x.setLabelFormat("%.1f")
+        axis_x.setTitleText("Index")
+        
+        # Set y-axis title
+        axis_y.setTitleText("Value")
+        
+        chart.addAxis(axis_x, Qt.AlignBottom)
+        chart.addAxis(axis_y, Qt.AlignLeft)
+        series.attachAxis(axis_x)
+        series.attachAxis(axis_y)
 
 
 class GraphViewer(QWidget):
     """
-    Main graph viewer widget that displays data using Matplotlib.
+    Main graph viewer widget that displays data using QtCharts.
 
-    This widget integrates Matplotlib with Qt and supports multiple graph types.
+    This widget integrates QtCharts with Qt and supports multiple graph types.
     It implements the Observer role in the Observer pattern to receive data updates.
 
     Parameters
@@ -206,18 +262,17 @@ class GraphViewer(QWidget):
         """
         Initialize UI components.
 
-        Creates and arranges the Matplotlib figure, canvas, and toolbar
-        within the widget's layout.
+        Creates and arranges the QtCharts chart and view within the widget's layout.
         """
         layout = QVBoxLayout(self)
         
-        # Create Matplotlib figure
-        self.figure = Figure()
-        self.canvas = FigureCanvasQTAgg(self.figure)
-        self.toolbar = NavigationToolbar2QT(self.canvas, self)
+        # Create QtCharts chart
+        self.chart = QChart()
+        self.chart.setAnimationOptions(QChart.AnimationOption.NoAnimation)
+        self.chart_view = QChartView(self.chart)
+        self.chart_view.setRenderHint(QPainter.Antialiasing)
 
-        layout.addWidget(self.toolbar)
-        layout.addWidget(self.canvas)
+        layout.addWidget(self.chart_view)
 
     def _setup_mouse_events(self):
         """
@@ -226,53 +281,15 @@ class GraphViewer(QWidget):
         Connects the mouse wheel event to the zoom handler for interactive
         zooming functionality.
         """
-        self.canvas.mpl_connect('scroll_event', self._on_mouse_wheel)
-
-    def _on_mouse_wheel(self, event):
-        """
-        Handle mouse wheel events for zooming.
-
-        Implements smooth zooming centered on the mouse cursor position.
-
-        Parameters
-        ----------
-        event : matplotlib.backend_bases.MouseEvent
-            Matplotlib event object containing scroll information and cursor position.
-        """
-        if event.inaxes:
-            ax = event.inaxes
-            # Get the current x and y limits
-            x_min, x_max = ax.get_xlim()
-            y_min, y_max = ax.get_ylim()
-            
-            # Calculate zoom factor (larger number = slower zoom)
-            zoom_factor = 1.1
-            
-            # Calculate the new limits based on scroll direction
-            if event.button == 'up':  # Zoom in
-                x_min = event.xdata - (event.xdata - x_min) / zoom_factor
-                x_max = event.xdata + (x_max - event.xdata) / zoom_factor
-                y_min = event.ydata - (event.ydata - y_min) / zoom_factor
-                y_max = event.ydata + (y_max - event.ydata) / zoom_factor
-            elif event.button == 'down':  # Zoom out
-                x_min = event.xdata - (event.xdata - x_min) * zoom_factor
-                x_max = event.xdata + (x_max - event.xdata) * zoom_factor
-                y_min = event.ydata - (event.ydata - y_min) * zoom_factor
-                y_max = event.ydata + (y_max - event.ydata) * zoom_factor
-            
-            # Set new limits
-            ax.set_xlim(x_min, x_max)
-            ax.set_ylim(y_min, y_max)
-            
-            # Redraw the canvas
-            self.canvas.draw()
+        self.chart_view.setRubberBand(QChartView.RectangleRubberBand)
+        self.chart_view.setInteractive(True)
 
     @Slot(pd.DataFrame)
     def _update_graph(self, data: pd.DataFrame):
         """
         Update graph display.
 
-        Clears the current figure and redraws the graph using the current
+        Clears the current chart and redraws the graph using the current
         renderer and data. This method is called automatically when the
         data_updated signal is emitted.
 
@@ -284,16 +301,15 @@ class GraphViewer(QWidget):
         if data is None or data.empty:
             return
 
-        self.figure.clear()
-        ax = self.figure.add_subplot(111)
+        self.chart.removeAllSeries()
 
         # Use appropriate renderer based on data type
         renderer = self.renderers.get(self.current_graph_type, 'line')
-        renderer.render(ax, data)
+        renderer.render(self.chart, data)
 
-        ax.grid(True)
-        ax.legend()
-        self.canvas.draw()
+        self.chart.createDefaultAxes()
+        self.chart.legend().setVisible(True)
+        self.chart_view.update()
 
     def set_data(self, data: pd.DataFrame | GraphData):
         """
@@ -328,7 +344,7 @@ class GraphViewer(QWidget):
         format : str, optional
             Image format ('png', 'pdf', 'svg', etc.), by default 'png'.
         """
-        self.figure.savefig(filename, format=format)
+        self.chart_view.grab().save(filename, format)
 
     def add_renderer(self, name: str, renderer: AbstractGraphRenderer):
         """
