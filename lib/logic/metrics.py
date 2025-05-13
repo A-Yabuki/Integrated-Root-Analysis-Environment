@@ -326,11 +326,11 @@ class ConfusionMatrix:
         matrix = self._matrix * other
         return ConfusionMatrix(matrix)
     
-    def __div__(self, other: int | float) -> ConfusionMatrix:
+    def __truediv__(self, other: int | float) -> ConfusionMatrix:
         matrix = self._matrix / other
         return ConfusionMatrix(matrix)
     
-    def __truediv__(self, other: int | float) -> ConfusionMatrix:
+    def __floordiv__(self, other: int | float) -> ConfusionMatrix:
         matrix = self._matrix // other
         return ConfusionMatrix(matrix)
     
