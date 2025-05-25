@@ -15,7 +15,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 from ..functions import functions, weights
-from . import progress, validator
+from ...utils import linkage
+from . import validator
 
 
 class Trainer(abc.ABC):
@@ -58,7 +59,7 @@ class Trainer(abc.ABC):
             optimizer: torch.optim.Optimizer,
             scheduler: typing.Optional[torch.optim.lr_scheduler.LRScheduler] = None,
             validator: typing.Optional[validator.Validator] = None,
-            publisher: typing.Optional[progress.TrainingProgressPublisher] = None,
+            publisher: typing.Optional[linkage.DataPublisher] = None,
             init_param_filepath: typing.Optional[pathlib.Path] = None,
             num_gpu: int = 1,
             debug: bool = False
@@ -106,6 +107,11 @@ class Trainer(abc.ABC):
                 loss = self._train(dataloader)
                 if self.validator is not None:
                     result = self.validator.validate(self.model, self.lossfn)
+
+                    if result.should_stop:
+                        return
+                            
+
                     self._publish_progress(epoch, loss, result)
                 else:
                     self._publish_progress(epoch, loss)
@@ -319,21 +325,16 @@ class SemanticSegmentationTrainer(Trainer):
         validation_result : ValidationResult, optional
             Results from validation if available
         """
+        progress_data = {
+            "[training] epoch": epoch,
+            "[training] loss": loss
+        }
+
         if validation_result is not None:
-            self.publisher.publish_progress(
-                {
-                    "[training] epoch": epoch,
-                    "[training] loss": loss,
-                    **(validation_result.to_dict())
-                }
-            )
-        else:
-            self.publisher.publish_progress(
-                {
-                    "epoch": epoch,
-                    "loss": loss,
-                }
-            )
+            progress_data.update(validation_result.to_dict())
+
+        data = linkage.Packet.from_dict(progress_data)
+        self.publisher.publish(data)
 
 
 class ImageClassificationTrainer(Trainer):
@@ -448,4 +449,5 @@ class ImageClassificationTrainer(Trainer):
         if validation_result is not None:
             progress_data.update(validation_result.to_dict())
 
-        self.publisher.publish_progress(progress_data)
+        data = linkage.Packet.from_dict(progress_data)
+        self.publisher.publish(data)

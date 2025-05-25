@@ -25,8 +25,9 @@ class ValidationResult(abc.ABC):
     results to a dictionary format for progress tracking.
     """
 
-    def __init__(self):
-        pass
+    def __init__(self, loss: float, should_stop: bool = False) -> None:
+        self.loss = loss
+        self.should_stop = should_stop
 
     @abc.abstractmethod
     def to_dict(self) -> typing.Dict[str, object]:
@@ -38,7 +39,6 @@ class ValidationResult(abc.ABC):
         Dict[str, object]
             Dictionary containing validation metrics with their values.
         """
-        pass
 
 
 class SemanticSegmentationValidationResult(ValidationResult):
@@ -56,9 +56,8 @@ class SemanticSegmentationValidationResult(ValidationResult):
         Confusion matrix containing per-class metrics
     """
 
-    def __init__(self, loss: float, matrix: MultiClassConfusionMatrix):
-        super().__init__()
-        self.loss = loss
+    def __init__(self, loss: float, matrix: MultiClassConfusionMatrix, should_stop: bool = False) -> None:
+        super().__init__(loss, should_stop)
         self.matrix = matrix
 
     @typing.override
@@ -106,9 +105,8 @@ class ImageClassificationValidationResult(ValidationResult):
         Confusion matrix containing per-class metrics
     """
 
-    def __init__(self, loss: float, accuracy: float, matrix: MultiClassConfusionMatrix):
-        super().__init__()
-        self.loss = loss
+    def __init__(self, loss: float, accuracy: float, matrix: MultiClassConfusionMatrix, should_stop: bool = False) -> None:
+        super().__init__(loss, should_stop)
         self.accuracy = accuracy
         self.matrix = matrix
 
@@ -149,8 +147,9 @@ class Validator(abc.ABC):
         DataLoader containing validation dataset
     """
 
-    def __init__(self, dataloader: torch.utils.data.DataLoader) -> None:
+    def __init__(self, dataloader: torch.utils.data.DataLoader, early_stapping: typing.Optional[functions.EarlyStopping] = None) -> None:
         self._data = dataloader
+        self.early_stopping = early_stapping
 
     @abc.abstractmethod
     def validate(self, model: nn.Module, lossfn: nn.Module) -> ValidationResult:
@@ -169,7 +168,14 @@ class Validator(abc.ABC):
         ValidationResult
             Results of the validation
         """
-        pass
+
+    def stop_early(self, model: nn.Module, loss: float) -> bool:
+        if self.early_stopping is None:
+            return False
+        
+        self.early_stopping(loss, model)
+        return self.early_stopping.early_stop
+
 
 
 class SemanticSegmentationValidator(Validator):
@@ -187,8 +193,13 @@ class SemanticSegmentationValidator(Validator):
         Indices of classes to validate
     """
 
-    def __init__(self, dataloader: torch.utils.data.DataLoader, class_indices: typing.Iterable[int]) -> None:
-        super().__init__(dataloader)
+    def __init__(
+            self,
+            dataloader: torch.utils.data.DataLoader,
+            class_indices: typing.Iterable[int],
+            early_stapping: typing.Optional[functions.EarlyStopping] = None
+        ) -> None:
+        super().__init__(dataloader, early_stapping)
         self.class_indices = class_indices
 
     @typing.override
@@ -240,7 +251,8 @@ class SemanticSegmentationValidator(Validator):
                 matrix.add(prediction, actual)
 
         mean_loss = np.mean(losses)
-        return SemanticSegmentationValidationResult(mean_loss, matrix)
+        should_stop = self.stop_early(mean_loss, model)
+        return SemanticSegmentationValidationResult(mean_loss, matrix, should_stop)
 
 
 class ImageClassificationValidator(Validator):
@@ -258,8 +270,14 @@ class ImageClassificationValidator(Validator):
         Indices of classes to validate
     """
 
-    def __init__(self, dataloader: torch.utils.data.DataLoader, class_indices: typing.Iterable[int]) -> None:
-        super().__init__(dataloader)
+    def __init__(
+            self,
+            dataloader: torch.utils.data.DataLoader,
+            class_indices: typing.Iterable[int],
+            early_stapping: typing.Optional[functions.EarlyStopping] = None
+        ) -> None:
+
+        super().__init__(dataloader, early_stapping)
         self.class_indices = class_indices
 
     @typing.override
@@ -320,5 +338,5 @@ class ImageClassificationValidator(Validator):
 
         mean_loss = np.mean(losses)
         accuracy = 100 * correct / total
-
-        return ImageClassificationValidationResult(mean_loss, accuracy, matrix)
+        should_stop = self.stop_early(mean_loss, model)
+        return ImageClassificationValidationResult(mean_loss, accuracy, matrix, should_stop)
