@@ -3,11 +3,13 @@ import glob
 import math
 import os
 from pathlib import Path
+import sys
+from threading import Thread
 from typing import Sequence
 
 import cv2
 import numpy as np
-
+from PySide6.QtWidgets import QApplication
 import torch
 import torch.nn as nn
 
@@ -20,9 +22,12 @@ from lib.ml.modules.mobilenet import MobileNetV3Small
 from lib.ml.modules.deeplabv3plus import DeepLabV3Plus, BackboneType
 from lib.ml.trainer.trainer import ImageClassificationTrainer, SemanticSegmentationTrainer
 from lib.ml.trainer.validator import ImageClassificationValidator, SemanticSegmentationValidator
-from lib.utils.linkage import DataPublisher, Packet, ConsoleWriter, CsvWriter
+from lib.utils.linkage import DataPublisher, Packet, ConsoleWriter, CsvWriter, QtUpdateNotifier
+from lib.ui.widgets.graph_viewer import OnlineLineChart, GraphViewer
 from lib.utils.parallel import exec_parallel
 from lib.img.colour import color_to_bgr, binarize
+
+
 
 @dataclass
 class RootDetectionClass(MLClass, JsonModel):
@@ -88,7 +93,7 @@ class TrainerForRootDetection:
         model = DeepLabV3Plus(len(classes), BackboneType.XCEPTION, mid_layers=16, mid_stride=16)
         
         loss = nn.CrossEntropyLoss(weight=torch.tensor([cl.weight for cl in classes], device="cuda", dtype=torch.float32))
-        optimizer = torch.optim.SGD(model.parameters(), lr=0.01, momentum=0.9, nesterov=True)
+        optimizer = torch.optim.SGD(model.parameters(), lr=1e-3, momentum=0.9, nesterov=True, weight_decay=5e-4)
         scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=5, gamma=0.9, last_epoch=-1)
         validator = SemanticSegmentationValidator(self.validation_loader, [cl.value for cl in classes])
         trainer = SemanticSegmentationTrainer(
@@ -172,7 +177,8 @@ def demo_deeplab():
     pub.subscribe(ConsoleWriter(10))
     pub.subscribe(CsvWriter(root / "out.csv"))
     pub.subscribe(CsvWriter(root / "out.tsv", sep="\t"))
-
+    notifier = QtUpdateNotifier()
+    pub.subscribe(notifier)
 
     trainer.setup_trainer(
         10,
@@ -180,8 +186,23 @@ def demo_deeplab():
         pub
     )
 
+    training_thread = Thread(
+        target=train,
+        args=(trainer, root),
+        daemon=True
+    )
+
+    training_thread.start()
+    app = QApplication(sys.argv)
+    chart = OnlineLineChart(
+            xLabel="Epoch", yLabel="Loss", title="Training Progress")
+    window = GraphViewer(notifier, chart)
+    window.show()
+    sys.exit(app.exec())
+
+def train(trainer, path):
     trainer.train()
-    trainer.save(root / "out.pth")
+    trainer.save(path / "out.pth")
 
 def demo_mobilenet():
     pass

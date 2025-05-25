@@ -22,7 +22,7 @@ QtUpdateNotifier
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -246,7 +246,7 @@ class ConsoleWriter(DataSubscriber):
             Number of last rows to display. If None, shows all rows. Default is 1.
         """
         self.show_last_n: int = show_last_n
-        self.data: pd.DataFrame | None = None
+        self.data: Optional[pd.DataFrame] = None
     
     def update(self, data: Packet) -> None:
         """

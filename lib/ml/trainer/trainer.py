@@ -334,6 +334,7 @@ class SemanticSegmentationTrainer(Trainer):
             progress_data.update(validation_result.to_dict())
 
         data = linkage.Packet.from_dict(progress_data)
+        data.partial = True
         self.publisher.publish(data)
 
 
@@ -450,4 +451,5 @@ class ImageClassificationTrainer(Trainer):
             progress_data.update(validation_result.to_dict())
 
         data = linkage.Packet.from_dict(progress_data)
+        data.partial = True
         self.publisher.publish(data)
