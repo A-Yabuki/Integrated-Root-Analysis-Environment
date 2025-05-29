@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 
 
-def load_weight(model: nn.Module, filepath: str) -> None:
+def load_weight(model: nn.Module, filepath: str, device: str) -> None:
     """
     Load weights from file.
     
@@ -10,12 +10,16 @@ def load_weight(model: nn.Module, filepath: str) -> None:
     ----------
     model: Module
     filepath: str
+    device: str
     
     Returns
     -------
     None
     """
-    model.load_state_dict(torch.load(filepath), strict=False)
+    model.load_state_dict(
+        torch.load(filepath, map_location=torch.device(device), weight_only=True),
+        strict=False
+    )
 
 
 def save_weight(model: nn.Module, filepath: str) -> None:

@@ -5,15 +5,16 @@ import numpy as np
 import torch
 
 def ddp_setup(rank: int, world_size: int):
-   """
-   Args:
-       rank: Unique identifier of each process
-      world_size: Total number of processes
-   """
-   os.environ["MASTER_ADDR"] = "localhost"
-   os.environ["MASTER_PORT"] = "12355"
-   torch.cuda.set_device(rank)
-   torch.distributed.init_process_group(backend="gloo", rank=rank, world_size=world_size)
+    """
+    Parameters
+    ----------
+    rank: Unique identifier of each process
+    world_size: Total number of processes
+    """
+    os.environ["MASTER_ADDR"] = "localhost"
+    os.environ["MASTER_PORT"] = "12355"
+    torch.cuda.set_device(rank)
+    torch.distributed.init_process_group(backend="gloo", rank=rank, world_size=world_size)
 
 
 def no_grad(model: torch.nn.Module) -> None:
@@ -21,6 +22,7 @@ def no_grad(model: torch.nn.Module) -> None:
     if the model doesn't need to calculate backpropagation,
     model.zero_grad() is not recommended because it still consumes memories,
     so alternatively this way is recommended.
+
     Parameters
     ----------
     model: Module
@@ -76,7 +78,7 @@ def get_padding_size(kernel_size: int) -> int:
     Calculate padding size.
     
     Parameters
-    ----------    
+    ----------
     kernel_size: int
         kernel size. must be odd.
         
@@ -116,9 +118,9 @@ def use_deterministic_algo(mode: bool) -> None:
     Parameters
     ----------
     mode: bool
-         If True, makes potentially nondeterministic operations switch to a deterministic algorithm
-         or throw a runtime error.
-         If False, allows nondeterministic operations.
+        If True, makes potentially nondeterministic operations switch to a deterministic algorithm
+        or throw a runtime error.
+        If False, allows nondeterministic operations.
     """
 
     torch.backends.cudnn.benchmark = not mode
