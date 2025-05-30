@@ -153,8 +153,16 @@ class Trainer(abc.ABC):
         if self.num_gpu > 0:
             self.model = functions.try_gpu(self.model)
 
-        if self.init_param_filepath is not None and self.init_param_filepath.exists():
+        if self.init_param_filepath is not None:
+            if not self.init_param_filepath.exists():
+                raise FileNotFoundError(f"Initial parameter file not found: {self.init_param_filepath}")
+
+            # Load initial model weights from the specified file
             weights.load_weight(self.model, str(self.init_param_filepath))
+
+        else:
+            # Initialize model weights if no initial parameters are provided
+            weights.init_weight(self.model)
 
         # sets the module in training mode
         self.model.train(True)
