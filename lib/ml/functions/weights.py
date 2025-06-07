@@ -40,7 +40,7 @@ def save_weight(model: nn.Module, filepath: str) -> None:
 
 def init_weight(model: nn.Module) -> None:
     """
-    Initialize weights in the given model.
+    Initialize weights in the given model using He initialization.
     
     Parameters
     ----------
@@ -50,7 +50,13 @@ def init_weight(model: nn.Module) -> None:
     -------
     None
     """
-    model.apply(lambda x: nn.init.kaiming_normal_(x.weight))
+    def _init_weights(m):
+        if isinstance(m, (nn.Linear, nn.Conv2d)):
+            nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
+            if m.bias is not None:
+                nn.init.constant_(m.bias, 0)
+    
+    model.apply(_init_weights)
 
 
 def freeze_weight(model: nn.Module) -> None:
