@@ -42,7 +42,7 @@ def l1_trend(y: npt.NDArray[np.float32], vlambda: int = 50, debug: bool=False):
     # Solve l1 trend filtering problem.
     x = cp.Variable(shape=n)
     obj = cp.Minimize(0.5 * cp.sum_squares(y - x)
-                      + vlambda * cp.norm(d * x, 1))
+                      + vlambda * cp.norm(d @ x, 1))
     prob = cp.Problem(obj)
 
     # ECOS and SCS solvers fail to converge before
