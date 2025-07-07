@@ -3,7 +3,6 @@ import pytest
 from lib.logic.timeseries import l1_trend
 from lib.logic.exceptions import UnsuitableSolutionException
 
-
 def test_l1_trend_basic():
     # Simple trend with noise
     np.random.seed(0)
