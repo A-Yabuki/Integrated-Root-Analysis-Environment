@@ -9,6 +9,7 @@ from lib.logic.metrics import (
     false_pos,
     true_neg,
     false_neg,
+    accuracy
 )
 
 @pytest.fixture
@@ -83,12 +84,12 @@ def test_multi_class_confusion_matrix():
     mcm.add(actual, predicted)
     
     # Test micro-averaging
-    micro_cm = mcm.get_micro_confusion_matrix()
+    micro_cm = mcm.get_micro_average_confusion_matrix()
     assert micro_cm.true_positive == 2.0  # Correct predictions for classes 0 and 1
     
     # Test macro-averaging
-    macro_cm = mcm.get_macro_confusion_matrix()
-    assert not macro_cm.is_empty
+    macro_avg = mcm.get_macro_average(accuracy)
+    assert 2/3 - 1e-6 < macro_avg < 2/3 + 1e-6  # Average accuracy across classes
     
     # Test individual class confusion matrix
     class_0_cm = mcm.get_class_confusion_matrix(0)
@@ -138,7 +139,7 @@ def test_multi_class_metrics_with_3x3_matrix():
     mcm.add(actual, predicted)
     
     # Test micro-averaging
-    micro_cm = mcm.get_micro_confusion_matrix()
+    micro_cm = mcm.get_micro_average_confusion_matrix()
     assert micro_cm.true_positive == 7.0  # Total correct predictions
     assert micro_cm.false_positive == 8.0  # Total wrong predictions
     assert micro_cm.false_negative == 8.0  # Total missed predictions
@@ -152,8 +153,9 @@ def test_multi_class_metrics_with_3x3_matrix():
     assert abs(micro_cm.recall - expected_micro_recall) < 1e-6
     
     # Test macro-averaging
-    macro_cm = mcm.get_macro_confusion_matrix()
-    
+    macro_avg = mcm.get_macro_average(accuracy)
+    assert 7/15 - 1e-6 < macro_avg < 7/15 + 1e-6  # Average accuracy across classes
+
     # Expected individual class metrics
     expected_recalls = {
         0: 1/3,  # 1 correct out of 3 actual
@@ -162,9 +164,6 @@ def test_multi_class_metrics_with_3x3_matrix():
         3: 2/3,  # 2 correct out of 3 actual
         4: 2/3   # 2 correct out of 3 actual
     }
-    
-    expected_macro_recall = sum(expected_recalls.values()) / len(class_ids)
-    assert abs(macro_cm.recall - expected_macro_recall) < 1e-6
     
     # Test individual class confusion matrices
     for class_id in class_ids:
@@ -187,12 +186,11 @@ def test_multi_class_empty_matrices():
     
     mcm.add(actual, predicted)
     
-    micro_cm = mcm.get_micro_confusion_matrix()
+    micro_cm = mcm.get_micro_average_confusion_matrix()
     assert micro_cm.is_empty
-    
-    macro_cm = mcm.get_macro_confusion_matrix()
-    assert np.isnan(macro_cm.precision)
-    assert np.isnan(macro_cm.recall)
+
+    macro_avg = mcm.get_macro_average(accuracy)
+    assert np.isnan(macro_avg)
 
 def test_multi_class_perfect_prediction():
     """
@@ -206,10 +204,9 @@ def test_multi_class_perfect_prediction():
     
     mcm.add(actual, predicted)
     
-    micro_cm = mcm.get_micro_confusion_matrix()
+    micro_cm = mcm.get_micro_average_confusion_matrix()
     assert micro_cm.precision == 1.0
     assert micro_cm.recall == 1.0
-    
-    macro_cm = mcm.get_macro_confusion_matrix()
-    assert macro_cm.precision == 1.0
-    assert macro_cm.recall == 1.0
+
+    macro_avg = mcm.get_macro_average(accuracy)
+    assert macro_avg == 1.0

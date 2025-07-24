@@ -200,7 +200,7 @@ def jaccard_coef(matrix: ConfusionMatrix) -> float:
     """
     Calculate Jaccard Coefficient
     
-        Jaccard Coefficient = TP / (Actual OR Predicted)
+        Jaccard Coefficient = TP / (TP + TN + FP + FN)
     
     Parameters
     ----------
@@ -439,11 +439,26 @@ class ConfusionMatrix:
 
 
 class MultiClassConfusionMatrix:
+    """
+    Multi-class Confusion Matrix
+
+    This class manages confusion matrices for each class in multi-class classification,
+    and provides methods to calculate micro/macro averaged metrics.
+
+    Parameters
+    ----------
+    class_ids: Iterable[int]
+        List or iterable of class IDs to manage.
+    """
+
     def __init__(self, class_ids: typing.Iterable[int]) -> None:
         """
+        Initialize MultiClassConfusionMatrix
+
         Parameters
         ----------
         class_ids: Iterable[int]
+            List or iterable of class IDs to manage.
         """
         self._class_ids = class_ids
         self._class_confusion_matrices: dict[int, ConfusionMatrix] = dict()
@@ -451,21 +466,69 @@ class MultiClassConfusionMatrix:
             self._class_confusion_matrices[class_id] = ConfusionMatrix.empty()
     
     def add(self, actual: npt.NDArray[np.uint8], predicted: npt.NDArray[np.uint8]) -> None:
+        """
+        Add results to each class's confusion matrix
+
+        Parameters
+        ----------
+        actual: np.ndarray[np.uint8]
+            Ground truth labels.
+        predicted: np.ndarray[np.uint8]
+            Predicted labels.
+        """
         for class_id in self._class_ids:
             self._class_confusion_matrices[class_id] += \
                 ConfusionMatrix.evaluate(actual==class_id, predicted==class_id)
     
-    def get_micro_confusion_matrix(self) -> ConfusionMatrix:
+    def get_micro_average_confusion_matrix(self) -> ConfusionMatrix:
+        """
+        Calculate micro-average confusion matrix
+
+        Returns
+        -------
+        ConfusionMatrix
+            Summed confusion matrix over all classes.
+        """
         ret = ConfusionMatrix.empty()
         for matrix in self._class_confusion_matrices.values():
             ret += matrix
         return ret
-    
-    def get_macro_confusion_matrix(self) -> ConfusionMatrix:
-        ret = ConfusionMatrix.empty()
+
+    def get_macro_average(self, metric_func) -> float:
+        """
+        Calculate macro-average of a metric (e.g., recall, precision, etc.)
+
+        Parameters
+        ----------
+        metric_func: Callable[[ConfusionMatrix], float]
+            Function to compute metric from ConfusionMatrix
+
+        Returns
+        -------
+        macro_average: float
+            Macro-averaged metric value.
+        """
+        values = []
         for matrix in self._class_confusion_matrices.values():
-            ret += (matrix / matrix.total)
-        return ret
+            value = metric_func(matrix)
+            if not np.isnan(value):
+                values.append(value)
+        if not values:
+            return float('nan')
+        return np.mean(values)
     
     def get_class_confusion_matrix(self, class_id: int) -> ConfusionMatrix:
+        """
+        Get confusion matrix for a specific class
+
+        Parameters
+        ----------
+        class_id: int
+            Class ID.
+
+        Returns
+        -------
+        ConfusionMatrix
+            Confusion matrix for the specified class.
+        """
         return self._class_confusion_matrices.get(class_id, ConfusionMatrix.empty())
