@@ -31,11 +31,11 @@ def test_l1_trend_solver_failure(monkeypatch):
         def solve(self, **kwargs): pass
     def dummy_problem(*args, **kwargs):
         return DummyProb()
-    import lib.logic.timeseries as ts
-    monkeypatch.setattr(ts.cp, "Problem", dummy_problem)
+
+    monkeypatch.setattr("cvxpy.Problem", dummy_problem)
     y = np.ones(10, dtype=np.float32)
     with pytest.raises(UnsuitableSolutionException):
-        ts.l1_trend(y, vlambda=1)
+        l1_trend(y, vlambda=1)
 
 def test_l1_trend_debug_output(capsys):
     # Check debug output

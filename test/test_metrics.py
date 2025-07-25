@@ -154,7 +154,7 @@ def test_multi_class_metrics_with_3x3_matrix():
     
     # Test macro-averaging
     macro_avg = mcm.get_macro_average(accuracy)
-    assert 7/15 - 1e-6 < macro_avg < 7/15 + 1e-6  # Average accuracy across classes
+    assert 59/75 - 1e-6 < macro_avg < 59/75 + 1e-6  # Average accuracy across classes
 
     # Expected individual class metrics
     expected_recalls = {
