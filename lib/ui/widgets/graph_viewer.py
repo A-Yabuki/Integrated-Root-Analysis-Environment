@@ -84,6 +84,8 @@ class OnlineLineChart:
 
     @property
     def data(self) -> pd.DataFrame:
+        if self._data is None:
+            return None
         return self._data.copy(True)
 
     @property
