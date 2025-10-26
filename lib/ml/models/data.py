@@ -368,7 +368,7 @@ class MLTransform(ABC):
     should be implemented by subclasses.
     """
     def __init__(self) -> None:
-        pass
+        ...
     
     @abstractmethod
     def transform(self, *args, **kwargs):
@@ -378,8 +378,53 @@ class MLTransform(ABC):
         This method should be overridden by subclasses to implement
         specific transformation logic.
         """
-        pass
+        ...
 
+
+class NoopMLTransform(MLTransform):
+    """
+    No-operation data transformation.
+
+    This class does not perform any transformations on the data.
+    It is used as a placeholder when no transformation is needed.
+    """
+    def __init__(self) -> None:
+        super().__init__()
+
+    @override
+    def transform(self, *args, **kwargs) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Return the input data and label without any transformation.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments for the transformation.
+        **kwargs
+            Keyword arguments for the transformation.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            The input data and label without any changes.
+        """
+        # v2.ToTensor will be deprecated,
+        # so should use ToImage and ToDtype.
+        self._image_transforms = v2.Compose([
+            v2.ToImage(),
+            v2.ToDtype(torch.float32, scale=True)
+        ])
+
+        self._label_transforms = v2.Compose([
+            v2.ToImage(),
+            v2.ToDtype(torch.long, scale=False)  # must not scale class values.
+        ])
+        data = args[0]
+        img, lbl = data.data, data.label
+        img = self._image_transforms(img)
+        lbl = self._label_transforms(lbl)
+
+        return img, lbl
 
 class SupervisedImageDataTransform:
     """
