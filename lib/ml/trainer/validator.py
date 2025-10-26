@@ -75,7 +75,7 @@ class SemanticSegmentationValidationResult(ValidationResult):
             recall, precision, F1 score, Dice coefficient, mean IoU, and
             Matthews correlation coefficient.
         """
-        matrix = self.matrix.get_macro_confusion_matrix()
+        matrix = self.matrix.get_micro_average_confusion_matrix()
         return {
             "[validation] loss": self.loss,
             "[validation] accuracy": matrix.accuracy,
@@ -124,7 +124,7 @@ class ImageClassificationValidationResult(ValidationResult):
             Dictionary containing validation metrics including loss, accuracy,
             per-class precision, recall, and F1 score.
         """
-        matrix = self.matrix.get_macro_confusion_matrix()
+        matrix = self.matrix.get_micro_average_confusion_matrix()
         return {
             "[validation] loss": self.loss,
             "[validation] accuracy": self.accuracy,
