@@ -1,3 +1,7 @@
+"""
+Environment related utilities.
+"""
+
 import platform
 import enum
 
@@ -55,3 +59,29 @@ def is_linux() -> bool:
     """
     system = _get_platform()
     return system == _PlatformEnum.LINUX
+
+
+def get_cpu_affinity() -> list[int] | None:
+    """
+    Get CPU affinity of the current process.
+
+    Returns
+    -------
+    affinity : list[int] | None
+        List of CPU core indices the process is allowed to run on.
+        None if not supported on the current OS.
+    
+    Raises
+    ------
+    NotImplementedError
+        If the OS does not support getting CPU affinity.
+    """
+    system = platform.system()
+    if system == "Linux" or system == "Windows":
+        import psutil
+        p = psutil.Process()
+        return p.cpu_affinity()
+    elif system == "Darwin":
+        raise NotImplementedError("MacOS does not support to get affinity.")
+    else:
+        raise NotImplementedError("Unsupported OS")
