@@ -9,7 +9,8 @@ and data transformation for image-based tasks.
 from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Sequence, override
+from typing import Any, Sequence, override, Optional, Type
+from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
@@ -18,190 +19,10 @@ import torchvision.transforms as tf
 from torchvision.transforms import v2 as v2
 
 from ...utils import fileio
+from ...utils.cache import DiskCacheManager
 
-
-class ICompressible(ABC):
-    """
-    Interface for compressible data.
-
-    This abstract base class defines the interface for data that can be
-    compressed and decompressed. Subclasses should implement the
-    `compress` and `decompress` methods.
-    """
-    @abstractmethod
-    def compress(self) -> None:
-        """
-        Compress the data.
-
-        This method should be overridden by subclasses to implement
-        specific compression logic.
-        """
-        pass
-
-    @abstractmethod
-    def decompress(self) -> None:
-        """
-        Decompress the data.
-
-        This method should be overridden by subclasses to implement
-        specific decompression logic.
-        """
-        pass
-
-
-class MLData(ICompressible):
-    """
-    Base class for machine learning data.
-
-    Parameters
-    ----------
-    data : Any
-        The data to be processed.
-    """
-    def __init__(self, data: Any) -> None:
-        self._data = data
-
-    @property
-    def data(self) -> Any:
-        """
-        Get the data.
-
-        Returns
-        -------
-        Any
-            The data stored in the object.
-        """
-        return self._data
-
-
-class IntMLData(MLData):
-    """
-    Integer-based machine learning data.
-
-    This class handles machine learning data that is represented as integers.
-    """
-    def __init__(self, data: int) -> None:
-        super().__init__(data)
-
-    @override
-    def compress(self) -> None:
-        """
-        Compress the integer data.
-
-        Currently, this method does not perform any operations.
-        """
-        pass
-    
-    @override
-    def decompress(self) -> None:
-        """
-        Decompress the integer data.
-
-        Currently, this method does not perform any operations.
-        """
-        pass
-
-
-class MatMLData(MLData):
-    """
-    Matrix-based machine learning data.
-
-    This class handles machine learning data that is represented as matrices.
-
-    Parameters
-    ----------
-    data : npt.NDarray[np.number]
-        The matrix data to be processed.
-    """
-    def __init__(self, data: npt.NDarray[np.number]) -> None:
-        super().__init__(data)
-        self._compressed = False
-
-    @override    
-    def compress(self) -> None:
-        """
-        Compress the matrix data.
-
-        If the data is not already compressed, it will be compressed using
-        the `fileio.compress_mem_npz` method.
-        """
-        if not self._compressed:
-            self._data = fileio.compress_mem_npz(self._data)
-            self._compressed = True
-    
-    @override
-    def decompress(self) -> None:
-        """
-        Decompress the matrix data.
-
-        If the data is compressed, it will be decompressed using
-        the `fileio.decompress_mem_npz` method.
-        """
-        if self._compressed:
-            self._data = fileio.decompress_mem_npz(self._data)
-            self._compressed = False
-
-
-class SupervisedMLData(MLData):
-    """
-    Supervised machine learning data.
-
-    This class handles data and labels for supervised learning tasks.
-
-    Parameters
-    ----------
-    data : MLData
-        The input data for the learning task.
-    label : MLData
-        The labels corresponding to the input data.
-    """
-    def __init__(self, data: MLData, label: MLData) -> None:
-        self._data = data
-        self._label = label
-    
-    @property
-    def data(self) -> Any:
-        """
-        Get the input data.
-
-        Returns
-        -------
-        Any
-            The input data stored in the object.
-        """
-        return self._data.data
-    
-    @property
-    def label(self) -> Any:
-        """
-        Get the label data.
-
-        Returns
-        -------
-        Any
-            The label data stored in the object.
-        """
-        return self._label.data
-
-    @override
-    def compress(self) -> None:
-        """
-        Compress both data and labels.
-
-        This method compresses both the input data and the labels.
-        """
-        self._data.compress()
-        self._label.compress()
-
-    @override
-    def decompress(self) -> None:
-        """
-        Decompress both data and labels.
-
-        This method decompresses both the input data and the labels.
-        """
-        self._data.decompress()
-        self._label.decompress()
+# Global cache manager instance
+_cache_manager = DiskCacheManager(cleanup_on_exit=True)
 
 
 @dataclass
@@ -273,12 +94,308 @@ class MLClass:
     ignore: bool
 
 
+class ICompressible(ABC):
+    """
+    Interface for compressible data.
+
+    This abstract base class defines the interface for data that can be
+    compressed and decompressed. Subclasses should implement the
+    `compress` and `decompress` methods.
+    """
+    @abstractmethod
+    def compress(self) -> None:
+        """
+        Compress the data.
+
+        This method should be overridden by subclasses to implement
+        specific compression logic.
+        """
+        ...
+
+    @abstractmethod
+    def decompress(self) -> None:
+        """
+        Decompress the data.
+
+        This method should be overridden by subclasses to implement
+        specific decompression logic.
+        """
+        ...
+
+
+class IDataLoader(ABC):
+    """
+    Interface for data loaders.
+
+    This abstract base class defines the interface for classes that load
+    supervised machine learning data from file paths. This interface is
+    designed to work with PyTorch DataLoader when num_workers > 0, as
+    it requires picklable classes rather than functions or methods.
+
+    Implementations of this interface can store necessary information
+    (such as class definitions, statistics, cache managers, etc.) in
+    their constructor, allowing the load method to access this information
+    when loading data.
+
+    Note:
+        When using DataLoader with num_workers > 0, you must use a class
+        that implements this interface rather than a function or method,
+        as local functions and methods cannot be pickled. The class instance
+        must be picklable, meaning all its attributes must be picklable.
+
+    Example:
+        class MyDataLoader(IDataLoader):
+            def __init__(self, classes, cache_manager):
+                self.classes = classes
+                self.cache_manager = cache_manager
+            
+            def load(self, data_path: Path, label_path: Path) -> SupervisedMLData:
+                # Use self.classes and self.cache_manager here
+                ...
+    """
+    @abstractmethod
+    def load(self, data_path: Path, label_path: Path) -> SupervisedMLData:
+        """
+        Load supervised machine learning data from file paths.
+
+        Parameters
+        ----------
+        data_path : Path
+            Path to the data file.
+        label_path : Path
+            Path to the label file.
+
+        Returns
+        -------
+        SupervisedMLData
+            The loaded supervised machine learning data.
+        """
+        ...
+
+
+class MLData(ICompressible):
+    """
+    Base class for machine learning data with disk caching support.
+
+    Parameters
+    ----------
+    data : Any
+        The data to be processed.
+    use_disk_cache : bool, optional
+        Whether to use disk caching for memory efficiency, by default True.
+    cache_manager : DiskCacheManager, optional
+        Cache manager instance. If None, uses global cache manager.
+    """
+    def __init__(self, data: Any, use_disk_cache: bool = True, cache_manager: Optional[DiskCacheManager] = None) -> None:
+        self._cache_manager = cache_manager or _cache_manager
+        self._use_disk_cache = use_disk_cache
+        self._data_hash: Optional[str] = None
+        self._data_in_memory: Optional[Any] = None
+        self._is_loaded = False
+        
+        if use_disk_cache:
+            # Cache the data and store only the hash
+            self._data_hash = self._cache_manager.cache_data(data)
+        else:
+            # Store data directly in memory
+            self._data_in_memory = data
+            self._is_loaded = True
+
+    @property
+    def data(self) -> Any:
+        """
+        Get the data, loading from cache if necessary.
+
+        Returns
+        -------
+        Any
+            The data stored in the object.
+        """
+        if not self._is_loaded:
+            if self._use_disk_cache and self._data_hash is not None:
+                self._data_in_memory = self._cache_manager.load_cached_data(self._data_hash)
+            self._is_loaded = True
+        
+        return self._data_in_memory
+    
+    def unload_from_memory(self) -> None:
+        """Unload data from memory to free up space."""
+        if self._use_disk_cache and self._is_loaded:
+            self._data_in_memory = None
+            self._is_loaded = False
+
+
+class IntMLData(MLData):
+    """
+    Integer-based machine learning data.
+
+    This class handles machine learning data that is represented as integers.
+    """
+    def __init__(self, data: int, use_disk_cache: bool = True, cache_manager: Optional[DiskCacheManager] = None) -> None:
+        super().__init__(data, use_disk_cache, cache_manager)
+
+    @override
+    def compress(self) -> None:
+        """
+        Compress the integer data.
+
+        For integers, this method unloads from memory to save space.
+        """
+        self.unload_from_memory()
+    
+    @override
+    def decompress(self) -> None:
+        """
+        Decompress the integer data.
+
+        For integers, this method loads data back into memory.
+        """
+        # Data will be loaded automatically when accessed via the data property
+        ...
+
+
+class MatMLData(MLData):
+    """
+    Matrix-based machine learning data.
+
+    This class handles machine learning data that is represented as matrices.
+
+    Parameters
+    ----------
+    data : npt.NDArray[np.number]
+        The matrix data to be processed.
+    use_disk_cache : bool, optional
+        Whether to use disk caching for memory efficiency, by default True.
+    cache_manager : DiskCacheManager, optional
+        Cache manager instance. If None, uses global cache manager.
+    """
+    def __init__(self, data: npt.NDarray[np.number], use_disk_cache: bool = True, cache_manager: Optional[DiskCacheManager] = None) -> None:
+        super().__init__(data, use_disk_cache, cache_manager)
+        self._compressed = False
+
+    @override    
+    def compress(self) -> None:
+        """
+        Compress the matrix data.
+
+        This method compresses the data using fileio.compress_mem_npz and
+        unloads it from memory to save space.
+        """
+        if not self._compressed and self._is_loaded:
+            # Load data if not already loaded
+            current_data = self.data
+            # Compress the data
+            compressed_data = fileio.compress_mem_npz(current_data)
+            # Update cache with compressed data
+            if self._use_disk_cache and self._data_hash is not None:
+                self._data_hash = self._cache_manager.cache_data(compressed_data)
+            else:
+                self._data_in_memory = compressed_data
+            self._compressed = True
+        
+        # Unload from memory
+        self.unload_from_memory()
+    
+    @override
+    def decompress(self) -> None:
+        """
+        Decompress the matrix data.
+
+        This method decompresses the data using fileio.decompress_mem_npz.
+        """
+        if self._compressed:
+            # Load compressed data
+            compressed_data = self.data
+            # Decompress
+            decompressed_data = fileio.decompress_mem_npz(compressed_data)
+            # Update cache with decompressed data
+            if self._use_disk_cache and self._data_hash is not None:
+                self._data_hash = self._cache_manager.cache_data(decompressed_data)
+            else:
+                self._data_in_memory = decompressed_data
+            self._compressed = False
+
+
+class SupervisedMLData(MLData):
+    """
+    Supervised machine learning data.
+
+    This class handles data and labels for supervised learning tasks.
+
+    Parameters
+    ----------
+    data : MLData
+        The input data for the learning task.
+    label : MLData
+        The labels corresponding to the input data.
+    use_disk_cache : bool, optional
+        Whether to use disk caching for memory efficiency, by default True.
+    cache_manager : DiskCacheManager, optional
+        Cache manager instance. If None, uses global cache manager.
+    """
+    def __init__(self, data: MLData, label: MLData, use_disk_cache: bool = True, cache_manager: Optional[DiskCacheManager] = None) -> None:
+        self._data = data
+        self._label = label
+        self._cache_manager = cache_manager or _cache_manager
+        self._use_disk_cache = use_disk_cache
+    
+    @property
+    def data(self) -> Any:
+        """
+        Get the input data.
+
+        Returns
+        -------
+        Any
+            The input data stored in the object.
+        """
+        return self._data.data
+    
+    @property
+    def label(self) -> Any:
+        """
+        Get the label data.
+
+        Returns
+        -------
+        Any
+            The label data stored in the object.
+        """
+        return self._label.data
+
+    @override
+    def compress(self) -> None:
+        """
+        Compress both data and labels.
+
+        This method compresses both the input data and the labels.
+        """
+        self._data.compress()
+        self._label.compress()
+
+    @override
+    def decompress(self) -> None:
+        """
+        Decompress both data and labels.
+
+        This method decompresses both the input data and the labels.
+        """
+        self._data.decompress()
+        self._label.decompress()
+    
+    def unload_from_memory(self) -> None:
+        """Unload data from memory to free up space."""
+        self._data.unload_from_memory()
+        self._label.unload_from_memory()
+
+
 class SupervisedMLDataset(torch.utils.data.dataloader.Dataset):
     """
-    Dataset for supervised machine learning tasks.
+    Memory-efficient dataset for supervised machine learning tasks.
 
     This class provides an iterable dataset for supervised learning tasks,
-    applying transformations to the data and labels.
+    applying transformations to the data and labels. It uses lazy loading
+    and disk caching to minimize memory usage.
 
     Parameters
     ----------
@@ -332,7 +449,8 @@ class SupervisedMLDataset(torch.utils.data.dataloader.Dataset):
         StopIteration
             If there are no more items to return.
         """
-        if self._idx == len(self):
+        if self._idx >= len(self):
+            self._idx = 0  # Reset for next iteration
             raise StopIteration()
         
         value = self[self._idx]
@@ -341,7 +459,7 @@ class SupervisedMLDataset(torch.utils.data.dataloader.Dataset):
     
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
         """
-        Get a data item by index.
+        Get a data item by index with lazy loading.
 
         Parameters
         ----------
@@ -352,11 +470,155 @@ class SupervisedMLDataset(torch.utils.data.dataloader.Dataset):
         -------
         tuple[torch.Tensor, torch.Tensor]
             The data item and its label.
+
+        Raises
+        ------
+        IndexError
+            If the index is out of range.
         """
+        if not 0 <= idx < len(self):
+            raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
+        
         mldata = self._data[idx]
+        
+        # Decompress data (loads from disk cache if needed)
         mldata.decompress()
+        
+        # Apply transformation
         data, label = self._transform.transform(mldata)
+        
+        # Compress data (unloads from memory)
         mldata.compress()
+        
+        return data, label
+    
+    def unload_all_from_memory(self) -> None:
+        """Unload all data from memory to free up space."""
+        for mldata in self._data:
+            mldata.unload_from_memory()
+
+
+class LazySupervisedMLDataset(torch.utils.data.dataloader.Dataset):
+    """
+    Lazy-loading dataset for supervised machine learning tasks.
+
+    This class provides a memory-efficient dataset that loads data on-demand
+    from file paths instead of keeping all data in memory.
+
+    Parameters
+    ----------
+    data_paths : Sequence[tuple[Path, Path]]
+        Sequence of (image_path, label_path) tuples.
+    transform : MLTransform
+        The transformation to apply to the data and labels.
+    data_loader : IDataLoader
+        Instance of a class that implements IDataLoader interface to load data
+        from file paths. The instance can store necessary information (such as
+        class definitions, statistics, cache managers, etc.) in its constructor,
+        which will be accessible in the load method.
+
+    Note:
+        When using DataLoader with num_workers > 0, you must pass an instance
+        of a class that implements IDataLoader interface. The instance must be
+        picklable, meaning all its attributes must be picklable. Local functions,
+        lambda functions, or instance methods cannot be pickled and will cause errors.
+
+        The data_loader instance is stored and reused for each data loading operation,
+        allowing it to maintain state and access pre-configured information.
+    """
+    def __init__(
+        self,
+        data_paths: Sequence[tuple[Path, Path]],
+        transform: MLTransform,
+        data_loader: IDataLoader
+    ) -> None:
+        self._data_paths = data_paths
+        self._transform = transform
+        self._data_loader = data_loader
+        self._idx: int = 0
+    
+    def __len__(self) -> int:
+        """
+        Get the number of data items.
+
+        Returns
+        -------
+        int
+            The number of items in the dataset.
+        """
+        return len(self._data_paths)
+    
+    def __iter__(self) -> LazySupervisedMLDataset:
+        """
+        Return the iterator object.
+
+        Returns
+        -------
+        LazySupervisedMLDataset
+            The iterator object itself.
+        """
+        return self
+    
+    def __next__(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Get the next data item.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            The next data item and its label.
+
+        Raises
+        ------
+        StopIteration
+            If there are no more items to return.
+        """
+        if self._idx >= len(self):
+            self._idx = 0  # Reset for next iteration
+            raise StopIteration()
+        
+        value = self[self._idx]
+        self._idx += 1
+        return value
+    
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Get a data item by index with lazy loading.
+
+        Parameters
+        ----------
+        idx : int
+            The index of the data item to retrieve.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            The data item and its label.
+
+        Raises
+        ------
+        IndexError
+            If the index is out of range.
+        FileNotFoundError
+            If the data files cannot be found.
+        """
+        if not 0 <= idx < len(self):
+            raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
+        
+        img_path, label_path = self._data_paths[idx]
+        
+        # Load data on-demand using the data loader instance
+        mldata = self._data_loader.load(img_path, label_path)
+        
+        # Decompress data (loads from disk cache if needed)
+        mldata.decompress()
+
+        # Apply transformation
+        data, label = self._transform.transform(mldata)
+        
+        # Compress data (unloads from memory)
+        mldata.compress()
+        
         return data, label
 
 
@@ -390,6 +652,17 @@ class NoopMLTransform(MLTransform):
     """
     def __init__(self) -> None:
         super().__init__()
+        # v2.ToTensor will be deprecated,
+        # so should use ToImage and ToDtype.
+        self._image_transforms = v2.Compose([
+            v2.ToImage(),
+            v2.ToDtype(torch.float32, scale=True)
+        ])
+
+        self._label_transforms = v2.Compose([
+            v2.ToImage(),
+            v2.ToDtype(torch.long, scale=False)  # must not scale class values.
+        ])
 
     @override
     def transform(self, *args, **kwargs) -> tuple[torch.Tensor, torch.Tensor]:
@@ -408,17 +681,6 @@ class NoopMLTransform(MLTransform):
         tuple[torch.Tensor, torch.Tensor]
             The input data and label without any changes.
         """
-        # v2.ToTensor will be deprecated,
-        # so should use ToImage and ToDtype.
-        self._image_transforms = v2.Compose([
-            v2.ToImage(),
-            v2.ToDtype(torch.float32, scale=True)
-        ])
-
-        self._label_transforms = v2.Compose([
-            v2.ToImage(),
-            v2.ToDtype(torch.long, scale=False)  # must not scale class values.
-        ])
         data = args[0]
         img, lbl = data.data, data.label
         img = self._image_transforms(img)
@@ -426,7 +688,8 @@ class NoopMLTransform(MLTransform):
 
         return img, lbl
 
-class SupervisedImageDataTransform:
+
+class SupervisedImageDataTransform(MLTransform):
     """
     Data transform for supervised image learning tasks.
 
@@ -445,8 +708,9 @@ class SupervisedImageDataTransform:
             input_size: int | Sequence[int],
             norm: Normalization
         ) -> None:
-        mean = torch.from_numpy(norm.mean)
-        std = torch.from_numpy(norm.std)
+
+        mean = torch.from_numpy(np.array(norm.mean)) # norm.mean may be floating
+        std = torch.from_numpy(np.array(norm.std))   # norm.std may be also floating
 
         self._common_transforms = v2.Compose([
             v2.RandomRotation(
@@ -506,13 +770,14 @@ class SupervisedImageDataTransform:
         img, lbl = data.data, data.label
         img = self._image_transforms(img)
 
+        # Handle 2D label arrays (add channel dimension for transforms)
         if isinstance(lbl, np.ndarray) and lbl.ndim == 2:
-            lbl = lbl[:, :, np.newaxis]
-            lbl = self._label_transforms(data.label)
-            img, lbl = self._common_transforms(img, lbl)
-            lbl = torch.squeeze(lbl, (0, 1))
-        
+            lbl_expanded = lbl[:, :, np.newaxis]
+            lbl_tensor = self._label_transforms(lbl_expanded)
+            img, lbl_tensor = self._common_transforms(img, lbl_tensor)
+            lbl = torch.squeeze(lbl_tensor, dim=0)  # Remove channel dimension
         else:
-            lbl = torch.tensor(lbl)
+            # For other label types, convert to tensor
+            lbl = self._label_transforms(lbl)
 
         return img, lbl
