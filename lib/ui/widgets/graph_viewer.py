@@ -106,6 +106,7 @@ class OnlineLineChart:
         self._chart.removeAllSeries()
         self._chart.setTitle(self._title)
         self._chart.legend().setVisible(True)
+        self._chart.legend().setAlignment(Qt.AlignmentFlag.AlignRight)
         self._chart.setAnimationOptions(QChart.AnimationOption.NoAnimation)
 
         self._axisX.setTitleText(self._xLabel)
