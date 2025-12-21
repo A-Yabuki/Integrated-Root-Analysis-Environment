@@ -9,14 +9,20 @@ and data transformation for image-based tasks.
 from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Sequence, override, Optional, Type
+from typing import Any, Sequence, override, Optional, Callable
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
+import cv2
 import torch
 import torchvision.transforms as tf
 from torchvision.transforms import v2 as v2
+
+
+from ...img.colour import ColorSpace
+from ...img.meta import ImageMeta
+from ...img import cv2ext
 
 from ...utils import fileio
 from ...utils.cache import DiskCacheManager
@@ -92,7 +98,7 @@ class MLClass:
     value: int
     weight: int
     ignore: bool
-
+        
 
 class ICompressible(ABC):
     """
@@ -154,7 +160,7 @@ class IDataLoader(ABC):
                 ...
     """
     @abstractmethod
-    def load(self, data_path: Path, label_path: Path) -> SupervisedMLData:
+    def load(self, data_path: Path, label_path: Path) -> MLData:
         """
         Load supervised machine learning data from file paths.
 
@@ -269,9 +275,15 @@ class MatMLData(MLData):
     cache_manager : DiskCacheManager, optional
         Cache manager instance. If None, uses global cache manager.
     """
-    def __init__(self, data: npt.NDarray[np.number], use_disk_cache: bool = True, cache_manager: Optional[DiskCacheManager] = None) -> None:
+    def __init__(
+        self,
+        data: npt.NDarray[np.number],
+        use_disk_cache: bool = True,
+        cache_manager: Optional[DiskCacheManager] = None
+    ) -> None:
         super().__init__(data, use_disk_cache, cache_manager)
         self._compressed = False
+
 
     @override    
     def compress(self) -> None:
@@ -296,6 +308,7 @@ class MatMLData(MLData):
         # Unload from memory
         self.unload_from_memory()
     
+    
     @override
     def decompress(self) -> None:
         """
@@ -315,6 +328,50 @@ class MatMLData(MLData):
                 self._data_in_memory = decompressed_data
             self._compressed = False
 
+        # Unload from memory
+        self.unload_from_memory()
+        
+
+class ImageMLData(MatMLData):
+    def __init__(
+        self,
+        data: npt.NDarray[np.number],
+        meta: Optional[ImageMeta] = None,
+        use_disk_cache: bool = True,
+        cache_manager: Optional[DiskCacheManager] = None
+    ) -> None:
+        super().__init__(data, use_disk_cache, cache_manager)
+        self.meta = meta
+
+    @classmethod
+    def from_file(
+        cls,
+        filename: str | Path,
+        use_disk_cache: bool = True,
+        cache_manager: Optional[DiskCacheManager] = None,
+        convert_fn: Optional[Callable[..., npt.NDArray[npt.uint8]]] = None
+    ) -> ImageMLData:
+        meta = ImageMeta(str(filename))
+        data = cv2ext.imread(str(filename), cv2.IMREAD_COLOR)
+        if meta.color_space.startswith(ColorSpace.RGB):
+            # Noop
+            pass
+        elif meta.color_space.startswith(ColorSpace.HSV):
+            data = cv2.cvtColor(data, cv2.COLOR_HSV2BGR)
+        elif meta.color_space.startswith(ColorSpace.HLS):
+            data = cv2.cvtColor(data, cv2.COLOR_HLS2BGR)
+        elif meta.color_space.startswith(ColorSpace.YCrCb):
+            data = cv2.cvtColor(data, cv2.COLOR_YCrCb2BGR)
+        elif meta.color_space.startswith(ColorSpace.XYZ):
+            data = cv2.cvtColor(data, cv2.COLOR_XYZ2BGR)
+        else:
+            raise LookupError("Unsupported color space.")
+        
+        if convert_fn is not None:
+            data = convert_fn(data)
+
+        return cls(data, meta, use_disk_cache, cache_manager)
+        
 
 class SupervisedMLData(MLData):
     """
@@ -486,7 +543,7 @@ class SupervisedMLDataset(torch.utils.data.dataloader.Dataset):
         
         # Apply transformation
         data, label = self._transform.transform(mldata)
-        
+
         # Compress data (unloads from memory)
         mldata.compress()
         
@@ -528,7 +585,7 @@ class LazySupervisedMLDataset(torch.utils.data.dataloader.Dataset):
     """
     def __init__(
         self,
-        data_paths: Sequence[tuple[Path, Path]],
+        data_paths: Sequence[tuple[Path, Path]] | Sequence[list[Path]],
         transform: MLTransform,
         data_loader: IDataLoader
     ) -> None:
@@ -581,7 +638,7 @@ class LazySupervisedMLDataset(torch.utils.data.dataloader.Dataset):
         self._idx += 1
         return value
     
-    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor] | tuple[torch.Tensor]:
         """
         Get a data item by index with lazy loading.
 
@@ -604,22 +661,20 @@ class LazySupervisedMLDataset(torch.utils.data.dataloader.Dataset):
         """
         if not 0 <= idx < len(self):
             raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
-        
-        img_path, label_path = self._data_paths[idx]
-        
+                
         # Load data on-demand using the data loader instance
-        mldata = self._data_loader.load(img_path, label_path)
+        mldata = self._data_loader.load(*self._data_paths[idx])
         
         # Decompress data (loads from disk cache if needed)
         mldata.decompress()
 
         # Apply transformation
-        data, label = self._transform.transform(mldata)
+        data = self._transform.transform(mldata)
         
         # Compress data (unloads from memory)
         mldata.compress()
         
-        return data, label
+        return data
 
 
 class MLTransform(ABC):
