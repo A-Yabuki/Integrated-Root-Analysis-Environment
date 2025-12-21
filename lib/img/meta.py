@@ -1,12 +1,18 @@
 import cv2
-import exifread
 import numpy as np
 import numpy.typing as npt
 import typing
 from enum import IntEnum
+from PIL import Image, ExifTags
+
+_KEY_ORIENTATION = "Image Orientation"
+_KEY_RESOLUTION = "Image XResolution"
+_KEY_SIZE = "Image Size"
+_KEY_COLOR_SPACE = "Image ColorSpace"
+_KEY_FORMAT = "Image Format"
 
 
-class _Orientation(IntEnum):
+class Orientation(IntEnum):
     Original = 1,
     Mirror = 2,
     Rotate180 = 3,
@@ -19,27 +25,27 @@ class _Orientation(IntEnum):
 
 _orientation_dict = {
     # original
-    _Orientation.Original           : lambda img: img,
+    Orientation.Original           : lambda img: img,
     # Right & Left Reversal
-    _Orientation.Mirror             : lambda img: cv2.flip(img, 1),
+    Orientation.Mirror             : lambda img: cv2.flip(img, 1),
     # Rotate 180°
-    _Orientation.Rotate180          : lambda img: cv2.rotate(img, cv2.ROTATE_180),
+    Orientation.Rotate180          : lambda img: cv2.rotate(img, cv2.ROTATE_180),
     # Upside down
-    _Orientation.MirrorAndRotate180 : lambda img: cv2.flip(img, 0),
+    Orientation.MirrorAndRotate180 : lambda img: cv2.flip(img, 0),
     # Right & Left Reversal & Counter clock wise 90°
-    _Orientation.MirrorAndRotate270 : lambda img: cv2.rotate(cv2.flip(img, 1), cv2.ROTATE_90_COUNTERCLOCKWISE),
+    Orientation.MirrorAndRotate270 : lambda img: cv2.rotate(cv2.flip(img, 1), cv2.ROTATE_90_COUNTERCLOCKWISE),
     # Rotate 90°
-    _Orientation.Rotate90           : lambda img: cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE),
+    Orientation.Rotate90           : lambda img: cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE),
     # Right & Left Reversal & Clock wise 90°
-    _Orientation.MirrorAndRotate90  : lambda img: cv2.rotate(cv2.flip(img, 1), cv2.ROTATE_90_CLOCKWISE),
+    Orientation.MirrorAndRotate90  : lambda img: cv2.rotate(cv2.flip(img, 1), cv2.ROTATE_90_CLOCKWISE),
     # Counter clock sie 90°
-    _Orientation.Rotate270          : lambda img: cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE),
+    Orientation.Rotate270          : lambda img: cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE),
 }
 
 
 def _read_meta(img_path: str) -> dict[str, typing.Any]:
     """
-    Read meta of an image.
+    Read metadata of an image using Pillow.
 
     Parameters
     ----------
@@ -48,15 +54,42 @@ def _read_meta(img_path: str) -> dict[str, typing.Any]:
 
     Returns
     -------
-    meta : ImageMeta
+    meta : dict[str, typing.Any]
     """
-    with open(img_path, 'rb') as f:
-        tags = exifread.process_file(f, details=False)
+    with Image.open(img_path) as img:
+        exif_data = img.getexif() or {}
+        tag_map = {ExifTags.TAGS.get(tag_id, tag_id): value for tag_id, value in exif_data.items()}
 
-    return tags
+        orientation = tag_map.get("Orientation")
+        x_resolution = tag_map.get("XResolution")
+        dpi_value: typing.Optional[int] = None
+
+        if x_resolution is not None:
+            try:
+                dpi_value = int(x_resolution)
+            except (TypeError, ZeroDivisionError):
+                if isinstance(x_resolution, tuple) and len(x_resolution) == 2:
+                    numerator, denominator = x_resolution
+                    if denominator not in (0, None):
+                        dpi_value = int(numerator / denominator)
+        if dpi_value is None:
+            dpi = img.info.get("dpi")
+            if dpi and len(dpi) > 0:
+                dpi_value = int(dpi[0])
+
+        meta = {
+            _KEY_ORIENTATION: orientation,
+            _KEY_RESOLUTION: dpi_value,
+            # Size/Color space/format derive directly from the decoded image to avoid stale EXIF values.
+            _KEY_SIZE: img.size,
+            _KEY_COLOR_SPACE: img.mode,
+            _KEY_FORMAT: img.format,
+        }
+
+    return meta
 
 
-def _rotate_to_original_orientation(img: npt.NDArray[np.uint8], orientation: _Orientation) -> npt.NDArray[np.uint8]:
+def _rotate_to_original_orientation(img: npt.NDArray[np.uint8], orientation: Orientation) -> npt.NDArray[np.uint8]:
     """
     Rotate an image.
 
@@ -78,8 +111,11 @@ def _rotate_to_original_orientation(img: npt.NDArray[np.uint8], orientation: _Or
 
 
 class ImageMeta:
-    key_orientation = "Image Orientation"
-    key_resolution = "Image XResolution"
+    key_orientation = _KEY_ORIENTATION
+    key_resolution = _KEY_RESOLUTION
+    key_size = _KEY_SIZE
+    key_color_space = _KEY_COLOR_SPACE
+    key_format = _KEY_FORMAT
     
     def __init__(self, filepath: str) -> None:
         """
@@ -115,9 +151,40 @@ class ImageMeta:
         return self._filepath
     
     @property
-    def orientation(self) -> _Orientation:
-        return self._meta[self.__class__.key_orientation].values[0]
+    def orientation(self) -> Orientation:
+        orientation_value = self._meta.get(self.__class__.key_orientation)
+        if orientation_value is None:
+            return Orientation.Original
+
+        try:
+            return Orientation(int(orientation_value))
+        except (KeyError, ValueError):
+            return Orientation.Original
     
     @property
     def dpi(self) -> int:
-        return int(str(self._meta[self.__class__.key_resolution].values[0]))
+        dpi_value = self._meta.get(self.__class__.key_resolution)
+        if dpi_value is None:
+            raise KeyError("DPI metadata is unavailable for this image.")
+        return int(dpi_value)
+
+    @property
+    def size(self) -> tuple[int, int]:
+        size = self._meta.get(self.__class__.key_size)
+        if size is None:
+            raise KeyError("Image size metadata is unavailable for this image.")
+        return size
+
+    @property
+    def color_space(self) -> str:
+        color_space = self._meta.get(self.__class__.key_color_space)
+        if color_space is None:
+            raise KeyError("Color space metadata is unavailable for this image.")
+        return color_space
+
+    @property
+    def file_format(self) -> str:
+        file_format = self._meta.get(self.__class__.key_format)
+        if file_format is None:
+            raise KeyError("File format metadata is unavailable for this image.")
+        return file_format
