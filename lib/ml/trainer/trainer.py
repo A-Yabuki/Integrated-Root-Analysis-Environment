@@ -5,18 +5,48 @@ This module provides base classes for model training and specific implementation
 for different types of tasks (e.g., semantic segmentation).
 """
 
+from __future__ import annotations
+
 import abc
+import dataclasses
 import gc
 import pathlib
 import typing
 import warnings
 
 import numpy as np
+import pandas as pd
 import torch
 import torch.nn as nn
 from ..functions import functions, weights
-from ...utils import linkage
+from ...utils import transfer
 from . import validator
+
+@dataclasses.dataclass
+class DataFramePacketData(transfer.PacketData):
+    data: pd.DataFrame
+
+    @classmethod
+    def from_dict(cls, data: dict) -> DataFramePacketData:
+        """
+        Create a Packet instance from a dictionary.
+
+        Parameters
+        ----------
+        data : dict
+            Dictionary containing the DataFrame and metadata.
+
+        Returns
+        -------
+        Packet
+            A new Packet instance.
+        """
+
+        # pd.DataFrame.from_dict requires a dictionary of lists, not a single dictionary
+        # so we create a DataFrame with one row
+        df = pd.DataFrame(columns=data.keys())
+        df.loc[len(df)] = data
+        return cls(df)
 
 
 class Trainer(abc.ABC):
@@ -59,7 +89,7 @@ class Trainer(abc.ABC):
             optimizer: torch.optim.Optimizer,
             scheduler: typing.Optional[torch.optim.lr_scheduler.LRScheduler] = None,
             validator: typing.Optional[validator.Validator] = None,
-            publisher: typing.Optional[linkage.DataPublisher] = None,
+            publisher: typing.Optional[transfer.DataPublisher] = None,
             init_param_filepath: typing.Optional[pathlib.Path] = None,
             num_gpu: int = 1,
             debug: bool = False
@@ -111,7 +141,6 @@ class Trainer(abc.ABC):
                     if result.should_stop:
                         return
                             
-
                     self._publish_progress(epoch, loss, result)
                 else:
                     self._publish_progress(epoch, loss)
@@ -195,7 +224,7 @@ class Trainer(abc.ABC):
         np.floating
             Average loss for the epoch
         """
-        pass
+        ...
 
     @abc.abstractmethod
     def _publish_progress(self, epoch: int, loss: float, validation_result: typing.Optional[validator.ValidationResult] = None) -> None:
@@ -214,7 +243,7 @@ class Trainer(abc.ABC):
         validation_result : ValidationResult, optional
             Results from validation if available
         """
-        pass
+        ...
 
 
 class SemanticSegmentationTrainer(Trainer):
@@ -333,6 +362,9 @@ class SemanticSegmentationTrainer(Trainer):
         validation_result : ValidationResult, optional
             Results from validation if available
         """
+        if self.publisher is None:
+            return
+
         progress_data = {
             "[training] epoch": epoch,
             "[training] loss": loss
@@ -341,9 +373,16 @@ class SemanticSegmentationTrainer(Trainer):
         if validation_result is not None:
             progress_data.update(validation_result.to_dict())
 
-        data = linkage.Packet.from_dict(progress_data)
-        data.partial = True
-        self.publisher.publish(data)
+        header = transfer.PacketHeader(
+            name="training_progress",
+            seq_no=epoch-1,
+            last_seq_no=self.epochs -1,
+            partial=True
+        )
+
+        data = DataFramePacketData.from_dict(progress_data)
+        packet = transfer.Packet(header=header, data=data)
+        self.publisher.publish(packet)
 
 
 class ImageClassificationTrainer(Trainer):
@@ -449,6 +488,10 @@ class ImageClassificationTrainer(Trainer):
         validation_result : ValidationResult, optional
             Results from validation if available
         """
+
+        if self.publisher is None:
+            return
+    
         progress_data = {
             "[training] epoch": epoch,
             "[training] loss": loss,
@@ -458,6 +501,13 @@ class ImageClassificationTrainer(Trainer):
         if validation_result is not None:
             progress_data.update(validation_result.to_dict())
 
-        data = linkage.Packet.from_dict(progress_data)
-        data.partial = True
-        self.publisher.publish(data)
+        header = transfer.PacketHeader(
+            name="training_progress",
+            seq_no=epoch-1,
+            last_seq_no=self.epochs -1,
+            partial=True
+        )
+
+        data = DataFramePacketData.from_dict(progress_data)
+        packet = transfer.Packet(header=header, data=data)
+        self.publisher.publish(packet)
