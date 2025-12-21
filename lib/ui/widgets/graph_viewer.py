@@ -19,7 +19,8 @@ from PySide6.QtGui import QPainter
 from PySide6.QtCore import Qt
 from typing import Optional
 
-from ...utils.linkage import Packet, QtUpdateNotifier
+from ..components.notif import QtUpdateNotifier
+from ...utils.transfer import Packet
 
 class OnlineLineChart:
     """
@@ -82,15 +83,18 @@ class OnlineLineChart:
     def initialized(self) -> bool:
         return self._initialized
 
+
     @property
     def data(self) -> pd.DataFrame:
         if self._data is None:
             return None
         return self._data.copy(True)
 
+
     @property
     def chart(self) -> QChart:
         return self._chart
+
 
     def _setupChart(self):
         """
@@ -142,6 +146,7 @@ class OnlineLineChart:
         self.append(df)
         self._initialized = True
 
+
     def append(self, df: pd.DataFrame):
         """
         Append new data to the chart.
@@ -173,6 +178,7 @@ class OnlineLineChart:
             all_x = self._data[self._xName].values
             if len(all_x) > 0:
                 self._axisX.setRange(min(all_x), max(all_x))
+
 
     def clear(self) -> None:
         """
@@ -253,22 +259,23 @@ class GraphViewer(QWidget):
         self.chartView.setInteractive(True)
 
 
-    def _updateGraph(self, data: Packet):
+    def _updateGraph(self, packet: Packet):
         """
         Update the graph with new data.
 
         Parameters
         ----------
-        data : Packet
+        packet : Packet
             The data packet containing the DataFrame and metadata.
         """
         
-        if self.chart.initialized and data.partial:
-            self.chart.append(data.data)
+        if not self.chart.initialized or (packet.header.partial is True and packet.header.seq_no == 0):
+            self.chart.initialize(packet.data.data)
+            self.setChart(self.chart.chart)
         
         else:
-            self.chart.initialize(data.data)
-            self.setChart(self.chart.chart)
+            self.chart.append(packet.data.data)
+        
 
 
     def setChart(self, chart: OnlineLineChart):
