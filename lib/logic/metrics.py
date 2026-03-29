@@ -176,7 +176,8 @@ def dice_coef(matrix: ConfusionMatrix) -> float:
     """
     Calculate Dice Coefficient
     
-        Dice Coefficient = TP / (Actual + Predicted)
+        Dice Coefficient = 2 * TP / (Actual + Predicted)
+                         = F1 Score
     
     Parameters
     ----------
@@ -249,6 +250,7 @@ def f1_score(matrix: ConfusionMatrix) -> float:
     Calculate F1 Score
     
         F1 Score = (2 * Recall * Precision) / (Recall + Precision)
+                 = Dice Coefficent
     
     Parameters
     ----------
@@ -258,13 +260,7 @@ def f1_score(matrix: ConfusionMatrix) -> float:
     -------
     f1: float
     """
-    rec = recall(matrix)
-    prec = precision(matrix)
-    denom = rec + prec
-    num = 2 * rec * prec
-    if denom == 0:
-        return float('nan')
-    return num / denom
+    return dice_coef(matrix)
 
 
 class ConfusionMatrix:
