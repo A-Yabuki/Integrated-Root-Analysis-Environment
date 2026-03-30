@@ -5,6 +5,8 @@ The module supports nested dataclasses, optional fields, lists, sets, dictionari
 It also provides functions to read from and write to files.
 """
 
+from datetime import datetime
+from dateutil import parser
 from enum import Enum, IntEnum, StrEnum
 import json
 import os
@@ -15,6 +17,7 @@ from typing import (
 )
 from types import NoneType
 
+
 class DataclassInstance(Protocol):
     """
     Protocol for dataclass instances.
@@ -22,19 +25,33 @@ class DataclassInstance(Protocol):
     __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
 
 
+def _is_optional(tp: type) -> bool:
+    return get_origin(tp) is Union and NoneType in get_args(tp)
+
+
 def _decode_value(tp: type, value: Any) -> Any:
     """
     Decode a value to the given type.
     This function supports the following types:
-    - dataclass
-    - Optional or Union
-    - List
-    - set
-    - dict
-    - tuple
-    - None
-    - enum
-    - primitives (int, float, str, bool)
+
+    - User defined types
+        - dataclass
+    
+    - Sequences
+        - List
+        - set
+        - dict
+        - tuple
+    
+    - combined types
+        - Optional
+        - Union
+
+    - basic types
+        - None
+        - datetime
+        - enum
+        - primitives (int, float, str, bool)
 
     Parameters
     ----------
@@ -91,10 +108,14 @@ def _decode_value(tp: type, value: Any) -> Any:
 
         return tuple(_decode_value(t, v) for t, v in zip(args, value))
 
+    # datetime
+    if tp is datetime:
+        return parser.parse(value)
+
     # None
     if tp is NoneType:
         if value is not None:
-            raise TypeError()
+            raise TypeError(f"null was expected, but {value} was given")
         
         return None
 
@@ -137,6 +158,9 @@ def _decode_dataclass(cls: type, data: dict) -> DataclassInstance:
 
         if name in data:
             kwargs[name] = _decode_value(tp, data[name])
+        
+        elif not _is_optional(tp) or tp is NoneType:
+            raise KeyError(f"Key: {name} is required, but not found. You must assign a value of type: {tp} to the key.")
     
     return cls(**kwargs)
 
@@ -145,15 +169,25 @@ def _encode_value(tp: type, value: Any) -> Any:
     """
     Encode a value to a JSON-serializable format.
     This function supports the following types:
-    - dataclass
-    - Optional or Union
-    - List
-    - set
-    - dict
-    - tuple
-    - None
-    - enum
-    - primitives (int, float, str, bool)
+    
+    - User defined types
+        - dataclass
+    
+    - Sequences
+        - List
+        - set
+        - dict
+        - tuple
+    
+    - combined types
+        - Optional
+        - Union
+
+    - basic types
+        - None
+        - datetime
+        - enum
+        - primitives (int, float, str, bool)
 
     Parameters
     ----------
@@ -210,11 +244,19 @@ def _encode_value(tp: type, value: Any) -> Any:
 
         return tuple(_encode_value(t, v) for t, v in zip(args, value))
 
+    # datetime
+    if tp is datetime:
+        return str(value)
+
     # enum
     if tp in (Enum, StrEnum, IntEnum):
         return value.value
 
-    # primitives, None, etc
+     # None
+    if tp is None:
+        return None
+
+    # primitives and others
     return value
 
 
