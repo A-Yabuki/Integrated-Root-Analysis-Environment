@@ -1,8 +1,17 @@
-import typing
+from enum import StrEnum
 
 import cv2
 import numpy as np
 import numpy.typing as npt
+
+
+class ColorSpace(StrEnum):
+    RGB = "RGB" #Red, Green, Blue
+    HSV = "HSV" # Hue, Saturation, Value
+    HLS = "HLS" # Hue, Lightness, Saturation
+    LAB = "LAB"
+    YCrCb= "YCrCb"
+    XYZ = "XYZ"
 
 
 def change_gamma(img: npt.NDArray[np.uint8], gamma: float) -> npt.NDArray[np.uint8]:
