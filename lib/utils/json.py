@@ -68,6 +68,10 @@ def _decode_value(tp: type, value: Any) -> Any:
     origin = get_origin(tp)
     args = get_args(tp)
 
+    # None
+    if value is None:
+        return None
+
     # dataclass
     if is_dataclass(tp):
         return _decode_dataclass(tp, value)
@@ -112,15 +116,8 @@ def _decode_value(tp: type, value: Any) -> Any:
     if tp is datetime:
         return parser.parse(value)
 
-    # None
-    if tp is NoneType:
-        if value is not None:
-            raise TypeError(f"null was expected, but {value} was given")
-        
-        return None
-
     # enum or primitives
-    if tp in (int, float, str, bool, Enum, StrEnum, IntEnum):
+    if tp in (int, float, str, bool) or issubclass(tp, (Enum, StrEnum, IntEnum)):
         try:
             return tp(value)
         except Exception:
@@ -204,6 +201,10 @@ def _encode_value(tp: type, value: Any) -> Any:
     origin = get_origin(tp)
     args = get_args(tp)
 
+     # None
+    if value is None:
+        return None
+
     # dataclass
     if is_dataclass(tp):
         return _encode_dataclass(value)
@@ -249,12 +250,8 @@ def _encode_value(tp: type, value: Any) -> Any:
         return str(value)
 
     # enum
-    if tp in (Enum, StrEnum, IntEnum):
+    if issubclass(tp, (Enum, StrEnum, IntEnum)):
         return value.value
-
-     # None
-    if tp is None:
-        return None
 
     # primitives and others
     return value
@@ -277,9 +274,12 @@ def _encode_dataclass(src: DataclassInstance) -> dict[str, Any]:
     if not is_dataclass(src):
         raise TypeError(f"cls must be dataclass, but {src} was given")
 
+    type_hints = get_type_hints(type(src))
     encoded = dict[str, Any]()
     for f in fields(src):
-        encoded[f.name] = _encode_value(f.type, getattr(src, f.name))
+        name = f.name
+        tp = type_hints[name]
+        encoded[name] = _encode_value(tp, getattr(src, name))
 
     return encoded
 
