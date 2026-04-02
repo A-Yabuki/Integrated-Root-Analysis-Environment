@@ -5,6 +5,7 @@ The module supports nested dataclasses, optional fields, lists, sets, dictionari
 It also provides functions to read from and write to files.
 """
 
+from collections import namedtuple
 from datetime import datetime
 from dateutil import parser
 from enum import Enum, IntEnum, StrEnum
@@ -15,7 +16,7 @@ from typing import (
     get_origin, get_args, get_type_hints,
     Any, Union, Protocol, ClassVar
 )
-from types import NoneType
+from types import NoneType, UnionType
 
 
 class DataclassInstance(Protocol):
@@ -23,7 +24,6 @@ class DataclassInstance(Protocol):
     Protocol for dataclass instances.
     """
     __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
-
 
 def _is_optional(tp: type) -> bool:
     return get_origin(tp) is Union and NoneType in get_args(tp)
@@ -69,15 +69,18 @@ def _decode_value(tp: type, value: Any) -> Any:
     args = get_args(tp)
 
     # None
-    if value is None:
-        return None
+    if tp is NoneType:
+        if value is None:
+            return value
+        else:
+            raise TypeError(f"cannot decode {value} as {tp}")
 
     # dataclass
     if is_dataclass(tp):
         return _decode_dataclass(tp, value)
 
     # Optional or Union
-    if origin is Union:
+    if origin in (UnionType, Union):
         for t in args:
             try:
                 return _decode_value(t, value)
@@ -86,7 +89,7 @@ def _decode_value(tp: type, value: Any) -> Any:
 
         raise TypeError(f"cannot decode {value} as {tp}")
 
-    # List
+    # list
     if origin is list:
         (t,) = args
         return [_decode_value(t, v) for v in value]
@@ -116,11 +119,38 @@ def _decode_value(tp: type, value: Any) -> Any:
     if tp is datetime:
         return parser.parse(value)
 
-    # enum or primitives
-    if tp in (int, float, str, bool) or issubclass(tp, (Enum, StrEnum, IntEnum)):
+    if issubclass(tp, (Enum, StrEnum, IntEnum)):
         try:
             return tp(value)
         except Exception:
+            raise TypeError(f"cannot decode {value} as {tp}")
+
+    # int
+    if tp is int:
+        if type(value) is int:
+            return value
+        else:
+            raise TypeError(f"cannot decode {value} as {tp}")
+
+    # float
+    if tp is float:
+        if type(value) in (int, float):
+            return tp(value)
+        else:
+            raise TypeError(f"cannot decode {value} as {tp}")
+
+    # bool    
+    if tp is bool:
+        if type(value) is bool:
+            return value
+        else:
+            raise TypeError(f"cannot decode {value} as {tp}")
+    
+    # str
+    if tp is str:
+        if type(value) is str:
+            return value
+        else:
             raise TypeError(f"cannot decode {value} as {tp}")
 
     # Any     
@@ -210,7 +240,7 @@ def _encode_value(tp: type, value: Any) -> Any:
         return _encode_dataclass(value)
 
     # Optional or Union
-    if origin is Union:
+    if origin in (UnionType, Union):
         for t in args:
             try:
                 return _encode_value(t, value)
@@ -219,7 +249,7 @@ def _encode_value(tp: type, value: Any) -> Any:
 
         raise TypeError(f"cannot decode {value} as {tp}")
 
-    # List
+    # list
     if origin is list:
         (t,) = args
         return [_encode_value(t, v) for v in value]
