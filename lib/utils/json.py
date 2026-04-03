@@ -26,7 +26,7 @@ class DataclassInstance(Protocol):
     __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
 
 def _is_optional(tp: type) -> bool:
-    return get_origin(tp) is Union and NoneType in get_args(tp)
+    return get_origin(tp) in (Union, UnionType) and NoneType in get_args(tp)
 
 
 def _decode_value(tp: type, value: Any) -> Any:
