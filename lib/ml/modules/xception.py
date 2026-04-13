@@ -261,7 +261,7 @@ class Xception(nn.Module):
             branch: bool = False,
             normalization: str = "instance",
             activation: str = "relu",
-            mid_channels: typing.Optional[int] = None,
+            mid_channels: int | None = None,
         ):
             super().__init__()
 

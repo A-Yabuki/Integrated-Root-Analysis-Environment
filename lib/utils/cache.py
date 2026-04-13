@@ -2,8 +2,9 @@
 Cache utilities
 """
 
+import os
 from pathlib import Path
-from typing import Optional, Union, Any
+from typing import Any
 import tempfile
 import hashlib
 import pickle
@@ -18,19 +19,21 @@ class DiskCacheManager:
     when needed, enabling memory-efficient data loading.
     """
     
-    def __init__(self, cache_dir: Optional[Union[str, Path]] = None, cleanup_on_exit: bool = False):
+    def __init__(self, cache_dir: os.PathLike | None = None, cleanup_on_exit: bool = False):
         """
         Initialize the disk cache manager.
         
         Parameters
         ----------
-        cache_dir : str | Path, optional
+        cache_dir : os.PathLike | None
             Directory for cache files. If None, uses system temp directory.
         cleanup_on_exit : bool, default False
             If True, clears all cached data when the instance is destroyed.
         """
         if cache_dir is None:
             cache_dir = tempfile.gettempdir()
+        else:
+            cache_dir = os.fspath(cache_dir)
         
         self.cache_dir = Path(cache_dir) / "ml_data_cache"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -58,7 +61,7 @@ class DiskCacheManager:
         else:
             return hashlib.md5(pickle.dumps(data)).hexdigest()
     
-    def cache_data(self, data: Any, data_hash: Optional[str] = None) -> str:
+    def cache_data(self, data: Any, data_hash: str | None = None) -> str:
         """
         Cache data to disk.
         
@@ -66,7 +69,7 @@ class DiskCacheManager:
         ----------
         data : Any
             Data to cache
-        data_hash : str, optional
+        data_hash : str | None
             Hash to use as cache key. If None, computed automatically.
             
         Returns

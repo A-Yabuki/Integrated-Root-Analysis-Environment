@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import queue
-import typing
 import time
 
 
@@ -68,7 +67,7 @@ class AsyncLogger:
                 
         self._is_running = False
 
-    def log(self, level: int, msg: str, exc_info: typing.Optional[BaseException] = None, stacklevel: int = 1) -> None:
+    def log(self, level: int, msg: str, exc_info: BaseException | None = None, stacklevel: int = 1) -> None:
         """
         Output log message
 
@@ -78,7 +77,7 @@ class AsyncLogger:
             output log level
         msg: str
             log message
-        exc_info: BaseException
+        exc_info: BaseException | None
             Exception information
         stacklevel: int
             Number of times to trace back to the caller

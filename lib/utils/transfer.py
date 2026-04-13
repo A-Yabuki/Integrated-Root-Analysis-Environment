@@ -23,14 +23,14 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 
 @dataclass
 class PacketHeader:    
     name: str
     seq_no: int
-    last_seq_no: Optional[int] = None
+    last_seq_no: int | None = None
     partial: bool = False
     timestamp: datetime = datetime.now()
 

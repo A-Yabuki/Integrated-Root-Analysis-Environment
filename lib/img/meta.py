@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 import numpy.typing as npt
-import typing
+from typing import Any
 from enum import IntEnum
 from PIL import Image, ExifTags
 
@@ -43,7 +43,7 @@ _orientation_dict = {
 }
 
 
-def _read_meta(img_path: str) -> dict[str, typing.Any]:
+def _read_meta(img_path: str) -> dict[str, Any]:
     """
     Read metadata of an image using Pillow.
 
@@ -62,7 +62,7 @@ def _read_meta(img_path: str) -> dict[str, typing.Any]:
 
         orientation = tag_map.get("Orientation")
         x_resolution = tag_map.get("XResolution")
-        dpi_value: typing.Optional[int] = None
+        dpi_value: int | None = None
 
         if x_resolution is not None:
             try:
@@ -129,7 +129,7 @@ class ImageMeta:
             file path
         """
         self._filepath = filepath
-        self._meta: dict[str, typing.Any] = _read_meta(filepath)
+        self._meta: dict[str, Any] = _read_meta(filepath)
     
     def rotate_to_original_orientation(self, img: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
         """

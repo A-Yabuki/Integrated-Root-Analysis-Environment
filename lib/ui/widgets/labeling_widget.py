@@ -6,7 +6,6 @@ The LabelingWidget class adds the ability to draw on top of the image using a pe
 
 from __future__ import annotations
 from enum import IntEnum
-from typing import Optional
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPen, QPainterPath, QMouseEvent
@@ -21,16 +20,16 @@ class LabelingWidget(ImageViewer):
     
     Parameters
     ----------
-    scene : QGraphicsScene, optional
+    scene : QGraphicsScene | None, optional
         The scene to display. If None, a new transparent scene is created.
-    parent : QWidget, optional
+    parent : QWidget | None, optional
         The parent widget.
     """
     class Mode(IntEnum):
         SELECT = 0
         LABELING = 1
 
-    def __init__(self, /, scene: Optional[QGraphicsScene]=None, parent: Optional[QWidget]=None):
+    def __init__(self, /, scene: QGraphicsScene | None = None, parent: QWidget | None = None):
         super().__init__(scene, parent)
 
         self._mode = LabelingWidget.Mode.SELECT

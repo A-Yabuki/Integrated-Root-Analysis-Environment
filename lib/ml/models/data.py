@@ -9,7 +9,7 @@ and data transformation for image-based tasks.
 from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Sequence, override, Optional, Callable
+from typing import Any, Sequence, override, Callable
 from pathlib import Path
 
 import numpy as np
@@ -189,14 +189,14 @@ class MLData(ICompressible):
         The data to be processed.
     use_disk_cache : bool, optional
         Whether to use disk caching for memory efficiency, by default True.
-    cache_manager : DiskCacheManager, optional
+    cache_manager : DiskCacheManager | None, optional
         Cache manager instance. If None, uses global cache manager.
     """
-    def __init__(self, data: Any, use_disk_cache: bool = True, cache_manager: Optional[DiskCacheManager] = None) -> None:
+    def __init__(self, data: Any, use_disk_cache: bool = True, cache_manager: DiskCacheManager | None = None) -> None:
         self._cache_manager = cache_manager or _cache_manager
         self._use_disk_cache = use_disk_cache
-        self._data_hash: Optional[str] = None
-        self._data_in_memory: Optional[Any] = None
+        self._data_hash: str | None = None
+        self._data_in_memory: Any | None = None
         self._is_loaded = False
         
         if use_disk_cache:
@@ -237,7 +237,7 @@ class IntMLData(MLData):
 
     This class handles machine learning data that is represented as integers.
     """
-    def __init__(self, data: int, use_disk_cache: bool = True, cache_manager: Optional[DiskCacheManager] = None) -> None:
+    def __init__(self, data: int, use_disk_cache: bool = True, cache_manager: DiskCacheManager | None = None) -> None:
         super().__init__(data, use_disk_cache, cache_manager)
 
     @override
@@ -272,14 +272,14 @@ class MatMLData(MLData):
         The matrix data to be processed.
     use_disk_cache : bool, optional
         Whether to use disk caching for memory efficiency, by default True.
-    cache_manager : DiskCacheManager, optional
+    cache_manager : DiskCacheManager | None, optional
         Cache manager instance. If None, uses global cache manager.
     """
     def __init__(
         self,
         data: npt.NDarray[np.number],
         use_disk_cache: bool = True,
-        cache_manager: Optional[DiskCacheManager] = None
+        cache_manager: DiskCacheManager | None = None
     ) -> None:
         super().__init__(data, use_disk_cache, cache_manager)
         self._compressed = False
@@ -336,9 +336,9 @@ class ImageMLData(MatMLData):
     def __init__(
         self,
         data: npt.NDarray[np.number],
-        meta: Optional[ImageMeta] = None,
+        meta: ImageMeta | None = None,
         use_disk_cache: bool = True,
-        cache_manager: Optional[DiskCacheManager] = None
+        cache_manager: DiskCacheManager | None = None
     ) -> None:
         super().__init__(data, use_disk_cache, cache_manager)
         self.meta = meta
@@ -348,8 +348,8 @@ class ImageMLData(MatMLData):
         cls,
         filename: str | Path,
         use_disk_cache: bool = True,
-        cache_manager: Optional[DiskCacheManager] = None,
-        convert_fn: Optional[Callable[..., npt.NDArray[npt.uint8]]] = None
+        cache_manager: DiskCacheManager | None = None,
+        convert_fn: Callable[..., npt.NDArray[npt.uint8]] | None = None
     ) -> ImageMLData:
         meta = ImageMeta(str(filename))
         data = cv2ext.imread(str(filename), cv2.IMREAD_COLOR)
@@ -387,10 +387,10 @@ class SupervisedMLData(MLData):
         The labels corresponding to the input data.
     use_disk_cache : bool, optional
         Whether to use disk caching for memory efficiency, by default True.
-    cache_manager : DiskCacheManager, optional
+    cache_manager : DiskCacheManager | None, optional
         Cache manager instance. If None, uses global cache manager.
     """
-    def __init__(self, data: MLData, label: MLData, use_disk_cache: bool = True, cache_manager: Optional[DiskCacheManager] = None) -> None:
+    def __init__(self, data: MLData, label: MLData, use_disk_cache: bool = True, cache_manager: DiskCacheManager | None = None) -> None:
         self._data = data
         self._label = label
         self._cache_manager = cache_manager or _cache_manager

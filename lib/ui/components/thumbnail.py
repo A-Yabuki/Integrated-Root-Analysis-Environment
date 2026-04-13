@@ -12,7 +12,6 @@ This module provides:
 import os
 import hashlib
 from pathlib import Path
-from typing import Optional, Dict
 from PySide6 import QtCore as Qtc, QtGui as Qtg, QtWidgets as Qtw
 from PySide6.QtCore import Qt
 
@@ -31,7 +30,7 @@ class ThumbnailItem(Qtw.QGraphicsItem):
         The parent graphics item
     """
     
-    def __init__(self, pixmap: Qtg.QPixmap, text: str, parent: Optional[Qtw.QGraphicsItem] = None) -> None:
+    def __init__(self, pixmap: Qtg.QPixmap, text: str, parent: Qtw.QGraphicsItem | None = None) -> None:
         super().__init__(parent)
         
         # Configure item properties
@@ -50,7 +49,7 @@ class ThumbnailItem(Qtw.QGraphicsItem):
         """Return the bounding rectangle of the item."""
         return self._bound
         
-    def paint(self, painter: Qtg.QPainter, option: Qtw.QStyleOptionGraphicsItem, widget: Optional[Qtw.QWidget] = None) -> None:
+    def paint(self, painter: Qtg.QPainter, option: Qtw.QStyleOptionGraphicsItem, widget: Qtw.QWidget | None = None) -> None:
         """
         Paint the thumbnail and caption.
         
@@ -60,7 +59,7 @@ class ThumbnailItem(Qtw.QGraphicsItem):
             The painter to use for drawing
         option : QStyleOptionGraphicsItem
             Style options for painting
-        widget : QWidget, optional
+        widget : Qtw.QWidget | None, optional
             The widget being painted on
         """
         # Draw selection background if selected
@@ -122,7 +121,7 @@ class ThumbnailCache:
     
     Parameters
     ----------
-    cache_dir : str, optional
+    cache_dir : os.PathLike, optional
         The directory to store the thumbnail cache.
         Default is ".thumbnail_cache" in the current working directory.
     """
@@ -130,9 +129,9 @@ class ThumbnailCache:
     def __init__(self, cache_dir: str = ".thumbnail_cache"):
         self._cache_dir = Path(cache_dir)
         self._cache_dir.mkdir(exist_ok=True)
-        self._memory_cache: Dict[str, Qtg.QPixmap] = {}
+        self._memory_cache: dict[str, Qtg.QPixmap] = {}
         
-    def get_thumbnail(self, image_path: Path, size: tuple[int, int]) -> Optional[Qtg.QPixmap]:
+    def get_thumbnail(self, image_path: Path, size: tuple[int, int]) -> Qtg.QPixmap | None:
         """
         Get thumbnail from cache if it exists.
         
@@ -145,7 +144,7 @@ class ThumbnailCache:
 
         Returns
         -------
-        Optional[Qtg.QPixmap]
+        Qtg.QPixmap | None
             The thumbnail if it exists, otherwise None
         """
         cache_key = self._create_cache_key(image_path, size)

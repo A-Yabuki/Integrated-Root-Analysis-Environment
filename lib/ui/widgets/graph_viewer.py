@@ -17,7 +17,6 @@ from PySide6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from PySide6.QtGui import QPainter
 from PySide6.QtCore import Qt
-from typing import Optional
 
 from ..components.notif import QtUpdateNotifier
 from ...utils.transfer import Packet
@@ -104,7 +103,7 @@ class OnlineLineChart:
         """
         self._axisX = QValueAxis()
         self._axisY = QValueAxis()
-        self._data: Optional[pd.DataFrame] = None
+        self._data: pd.DataFrame | None = None
 
         self._chart = QChart()
         self._chart.removeAllSeries()
@@ -206,7 +205,7 @@ class GraphViewer(QWidget):
         The notifier that provides data updates
     chart : OnlineLineChart
         The chart to be displayed
-    parent : Optional[QWidget]
+    parent : QWidget | None
         The parent widget, by default None
 
     Attributes
@@ -217,7 +216,7 @@ class GraphViewer(QWidget):
         The chart being displayed
     """
 
-    def __init__(self, notifier: QtUpdateNotifier, chart: OnlineLineChart, parent: Optional[QWidget] = None):
+    def __init__(self, notifier: QtUpdateNotifier, chart: OnlineLineChart, parent: QWidget | None = None):
         super().__init__(parent)
         self.notifier = notifier
         self._setupUi(chart)
@@ -231,12 +230,8 @@ class GraphViewer(QWidget):
 
         Parameters
         ----------
-        notifier : QtUpdateNotifier
-            The notifier that provides data updates
         chart : OnlineLineChart
             The chart to be displayed
-        parent : Optional[QWidget], optional
-            The parent widget, by default None
         """
         layout = QVBoxLayout(self)
         

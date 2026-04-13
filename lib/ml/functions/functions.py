@@ -170,13 +170,13 @@ class EarlyStopping:
         self.patience: int = patience
         self.verbose: bool = verbose
         self.counter: int = 0
-        self.best_score: typing.Optional[float] = None
+        self.best_score: float | None = None
         self.early_stop: bool = False
         self.val_loss_min: float = np.inf
         self.delta: float = delta
         self.path: str = path
         self.trace_func: typing.Callable[[str], None] = trace_func
-        self.best_model_state: typing.Optional[dict] = None
+        self.best_model_state: dict | None = None
 
     def __call__(self, val_loss: float, model: torch.nn.Module) -> None:
         """

@@ -67,13 +67,13 @@ class Trainer(abc.ABC):
         Loss function for training. 
     optimizer : torch.optim.Optimizer
         Optimizer for training.
-    scheduler : torch.optim.lr_scheduler.LRScheduler, optional
+    scheduler : torch.optim.lr_scheduler.LRScheduler | None, optional
         Scheduler for learning rate adjustment.
-    validator : validator.Validator, optional
+    validator : validator.Validator | None, optional
         Validator for model evaluation during training.
-    publisher : progress.TrainingProgressPublisher, optional
+    publisher : transfer.DataPublisher | None, optional
         Publisher for training progress.
-    init_param_filepath : pathlib.Path, optional
+    init_param_filepath : pathlib.Path | None, optional
         Path to initialize model parameters.
     num_gpu : int, optional
         Number of GPUs to use for training, by default 1.
@@ -87,10 +87,10 @@ class Trainer(abc.ABC):
             model: nn.Module,
             lossfn: nn.Module,
             optimizer: torch.optim.Optimizer,
-            scheduler: typing.Optional[torch.optim.lr_scheduler.LRScheduler] = None,
-            validator: typing.Optional[validator.Validator] = None,
-            publisher: typing.Optional[transfer.DataPublisher] = None,
-            init_param_filepath: typing.Optional[pathlib.Path] = None,
+            scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
+            validator: validator.Validator | None = None,
+            publisher: transfer.DataPublisher | None = None,
+            init_param_filepath: pathlib.Path | None = None,
             num_gpu: int = 1,
             debug: bool = False
     ):
@@ -475,7 +475,7 @@ class ImageClassificationTrainer(Trainer):
         return avg_loss
 
     @typing.override
-    def _publish_progress(self, epoch: int, loss: float, validation_result: typing.Optional[validator.ValidationResult] = None) -> None:
+    def _publish_progress(self, epoch: int, loss: float, validation_result: validator.ValidationResult | None = None) -> None:
         """
         Publish training progress for image classification.
         
@@ -485,7 +485,7 @@ class ImageClassificationTrainer(Trainer):
             Current epoch number
         loss : float
             Training loss for the current epoch
-        validation_result : ValidationResult, optional
+        validation_result : validator.ValidationResult | None, optional
             Results from validation if available
         """
 

@@ -8,7 +8,7 @@ It supports features like:
 - Image loading and saving
 """
 
-from typing import Optional, overload
+from typing import overload
 from pathlib import Path
 from PySide6.QtWidgets import QWidget, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem
 from PySide6.QtGui import QMouseEvent, QWheelEvent, QResizeEvent, QPainter, QPixmap
@@ -24,12 +24,12 @@ class ImageViewer(QGraphicsView):
     
     Parameters
     ----------
-    scene : QGraphicsScene, optional
+    scene : QGraphicsScene | None, optional
         The scene to display. If None, a new transparent scene is created.
-    parent : QWidget, optional
+    parent : QWidget | None, optional
         The parent widget.
     """
-    def __init__(self, /, scene: Optional[QGraphicsScene]=None, parent: Optional[QWidget]=None):
+    def __init__(self, /, scene: QGraphicsScene | None = None, parent: QWidget | None = None):
         super().__init__(scene, parent)
 
         # Create a new scene if none provided
@@ -46,7 +46,7 @@ class ImageViewer(QGraphicsView):
         
         # Initialize panning state
         self._isPanning: bool = False
-        self._lastMousePos: Optional[QPoint] = None
+        self._lastMousePos: QPoint | None = None
         
         # Configure scroll bars and viewport
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)

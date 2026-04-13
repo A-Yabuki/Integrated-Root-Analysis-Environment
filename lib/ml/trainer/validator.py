@@ -30,13 +30,13 @@ class ValidationResult(abc.ABC):
         self.should_stop = should_stop
 
     @abc.abstractmethod
-    def to_dict(self) -> typing.Dict[str, object]:
+    def to_dict(self) -> dict[str, object]:
         """
         Convert validation results to a dictionary format.
         
         Returns
         -------
-        Dict[str, object]
+        dict[str, object]
             Dictionary containing validation metrics with their values.
         """
 
@@ -61,7 +61,7 @@ class SemanticSegmentationValidationResult(ValidationResult):
         self.matrix = matrix
 
     @typing.override
-    def to_dict(self) -> typing.Dict[str, object]:
+    def to_dict(self) -> dict[str, object]:
         """
         Convert semantic segmentation validation results to a dictionary.
         
@@ -70,7 +70,7 @@ class SemanticSegmentationValidationResult(ValidationResult):
 
         Returns
         -------
-        Dict[str, object]
+        dict[str, object]
             Dictionary containing validation metrics including loss, accuracy,
             recall, precision, F1 score, Dice coefficient, mean IoU, and
             Matthews correlation coefficient.
@@ -111,7 +111,7 @@ class ImageClassificationValidationResult(ValidationResult):
         self.matrix = matrix
 
     @typing.override
-    def to_dict(self) -> typing.Dict[str, object]:
+    def to_dict(self) -> dict[str, object]:
         """
         Convert image classification validation results to a dictionary.
         
@@ -120,7 +120,7 @@ class ImageClassificationValidationResult(ValidationResult):
 
         Returns
         -------
-        Dict[str, object]
+        dict[str, object]
             Dictionary containing validation metrics including loss, accuracy,
             per-class precision, recall, and F1 score.
         """
@@ -191,13 +191,15 @@ class SemanticSegmentationValidator(Validator):
         DataLoader containing validation dataset
     class_indices : Iterable[int]
         Indices of classes to validate
+    early_stapping : functions.EarlyStopping | None, optional
+        Early stopping object to stop training when the validation loss does not improve.
     """
 
     def __init__(
             self,
             dataloader: torch.utils.data.DataLoader,
             class_indices: typing.Iterable[int],
-            early_stapping: typing.Optional[functions.EarlyStopping] = None
+            early_stapping: functions.EarlyStopping | None = None
         ) -> None:
         super().__init__(dataloader, early_stapping)
         self.class_indices = class_indices
@@ -268,13 +270,15 @@ class ImageClassificationValidator(Validator):
         DataLoader containing validation dataset
     class_indices : Iterable[int]
         Indices of classes to validate
+    early_stapping : functions.EarlyStopping | None, optional
+        Early stopping object to stop training when the validation loss does not improve.
     """
 
     def __init__(
             self,
             dataloader: torch.utils.data.DataLoader,
             class_indices: typing.Iterable[int],
-            early_stapping: typing.Optional[functions.EarlyStopping] = None
+            early_stapping: functions.EarlyStopping | None = None
         ) -> None:
 
         super().__init__(dataloader, early_stapping)

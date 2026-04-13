@@ -3,7 +3,6 @@ import logging.handlers
 import os
 import threading
 import time
-import typing
 
 
 class DualRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
@@ -14,11 +13,11 @@ class DualRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
         interval: int = 1,
         backupCount: int = 10,
         maxBytes: int =10 * 1024 * 1024,
-        encoding: typing.Optional[str] = None,
+        encoding: str | None = None,
         delay: bool =False,
         utc: bool = False,
-        atTime: typing.Optional[datetime.time] = None,
-        errors: typing.Optional[str] = None
+        atTime: datetime.time | None = None,
+        errors: str | None = None
     ):
         """
         TimedRotating happens based on the product of when and interval.
@@ -43,15 +42,15 @@ class DualRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
             if more would be created when rollover occurs, the oldest one is deleted.
         maxBytes: int
             when the size is about to be exceeded, the file is closed and a new file is silently opened for output.
-        encoding: Optional[str]
+        encoding: str | None
             if not None, it is used to open the file with that encoding.
         delay: bool
             if true, the file opening is deferred until the first call to emit()
         utc: bool
             if true, times in UTC will be used; otherwise local time is used.
-        atTime: Optional[datetime.time]
+        atTime: datetime.time | None
             if not None, it specifies the time of day when rollover occurs.
-        errors: Optional[str]
+        errors: str | None
             if specified, it's used to determine how encoding errors are handled.
             'strict': raise exception (default)
             'ignore': ignore errors
