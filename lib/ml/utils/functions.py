@@ -1,3 +1,4 @@
+from functools import reduce
 import os
 import typing
 
@@ -49,6 +50,15 @@ def try_gpu(e: torch.Tensor | torch.nn.Module) -> torch.Tensor | torch.nn.Module
         return e.to('cuda', non_blocking=True)
         
     return e
+
+
+def safe_cat(xs: typing.Iterable[torch.Tensor], dim: int=1) -> torch.Tensor:
+    """
+    
+    """
+    dtype = reduce(torch.promote_types, (x.dtype for x in xs))
+    xs = [x.to(dtype) for x in xs]
+    return torch.cat(xs, dim=dim)
 
 
 def get_same_padding_size(in_size: int, kernel_size: int, stride: int) -> int:
