@@ -50,6 +50,18 @@ class OnlineStats:
         self._sigma = 0
 
     @property
+    def count(self) -> int:
+        """
+        Get the number of input values
+
+        Returns
+        -------
+        int
+            The number of input values.
+        """
+        return self._count
+
+    @property
     def mean(self) -> np.floating | npt.NDArray[np.floating]:
         """
         Get the current mean of all input values.
