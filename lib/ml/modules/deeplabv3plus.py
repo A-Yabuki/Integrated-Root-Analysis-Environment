@@ -16,6 +16,7 @@ from .convolutions import SeparableConv2d, ConvTransposePixelShuffle2d
 from .normalizations import get_norm2d
 from .activations import get_act
 from .xception import Xception
+from ..utils.functions import safe_cat
 
 
 class BackboneType(Enum):
@@ -149,7 +150,8 @@ class DeepLabV3Plus(nn.Module):
         
         # Decoder
         features = self.decoder_conv1(features)
-        features = torch.cat([features, low_level_features], dim=1)
+        # Under autocast, conv paths may be fp16 while InstanceNorm branches stay fp32; torch.cat requires one dtype.
+        features = safe_cat((features, low_level_features), dim=1)
         features = self.additional_conv(features)
         
         # Output

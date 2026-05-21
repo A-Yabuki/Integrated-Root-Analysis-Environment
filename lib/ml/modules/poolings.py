@@ -4,6 +4,7 @@ import torch
 import typing
 
 from .convolutions import SeparableConv2d
+from ..utils.functions import safe_cat
 
 
 class AtrousSpatialPyramidPooling2d(nn.Module):
@@ -87,7 +88,7 @@ class AtrousSpatialPyramidPooling2d(nn.Module):
 
         outs.append(out_global)
 
-        out_ = torch.cat(outs, dim=1)
+        out_ = safe_cat(outs, dim=1)
         out_ = self.conv_encoder_output(out_)
         return out_
 

@@ -8,12 +8,11 @@ a feature extractor in various computer vision tasks.
 
 import torch
 import torch.nn as nn
-import typing
 
 from .convolutions import SeparableConv2d
 from .normalizations import get_norm2d
 from .activations import get_act
-from ..functions.functions import get_padding_size
+from ..utils.functions import get_padding_size
 
 
 class Xception(nn.Module):
