@@ -1,5 +1,15 @@
+"""
+Training abstractions and default training loop implementation.
+
+This module provides:
+- training event types for hooks and callbacks,
+- helper result containers for training and validation,
+- a lightweight stop/resume/abort token,
+- a generic Trainer base class with event dispatch,
+- an image-based trainer implementation using mixed-precision training.
+"""
+
 import gc
-import os
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import dataclass
@@ -9,16 +19,16 @@ from typing import Any, Callable, override
 import numpy as np
 import numpy.typing as npt
 import torch
-from torch.utils.data import DataLoader
 from torch import nn, optim
-from torch.utils.data.dataloader import DataLoader
+from torch.utils.data import DataLoader
 
 from ..utils.functions import release_gpu_cache, try_gpu
-from ..utils.weights import init_weight, load_weight
-from ...logic.metrics import MultiClassConfusionMatrix
+from ..utils.weights import init_weight
 
 
 class TrainingEventType(IntEnum):
+    """Event types emitted by Trainer during the training lifecycle."""
+
     TRAIN_START = auto()
     TRAIN_PAUSE = auto()
     TRAIN_ABORT = auto()
@@ -31,14 +41,20 @@ class TrainingEventType(IntEnum):
 
 @dataclass
 class IntermediateTrainingResult:
+    """Training metrics produced after a single epoch."""
+
     loss: np.floating
 
 @dataclass
 class IntermediateValidationResult:
+    """Validation metrics produced after a single epoch."""
+
     loss: np.floating
-    result: list[npt.NDArray, npt.NDArray]
+    result: list[tuple[npt.NDArray, npt.NDArray]]
 
 class StopToken:
+    """Lightweight signal object used to pause, resume, or abort training."""
+
     _REQUEST_NONE: int = 0
     _REQUEST_SUSPEND: int = 1
     _REQUEST_ABORT: int = 2
@@ -48,27 +64,39 @@ class StopToken:
         self.request: int = self._REQUEST_NONE
 
     def request_suspend(self) -> None:
+        """Request that training be suspended."""
         self.request = self._REQUEST_SUSPEND
     
     def request_resume(self) -> None:
+        """Request that training resume after suspension."""
         self.request = self._REQUEST_RESUME
     
     def request_abort(self) -> None:
+        """Request that training be aborted gracefully."""
         self.request = self._REQUEST_ABORT
     
     def should_suspend(self) -> bool:
+        """Return True if a suspend request is pending."""
         return self.request == self._REQUEST_SUSPEND
     
     def should_resume(self) -> bool:
+        """Return True if a resume request is pending."""
         return self.request == self._REQUEST_RESUME
     
     def should_abort(self) -> bool:
+        """Return True if an abort request is pending."""
         return self.request == self._REQUEST_ABORT
 
 
 class Trainer(ABC):
+    """Abstract base class for model training workflows.
+
+    The Trainer provides event dispatch, callback-style handlers, and a
+    consistent `train()` method for concrete implementations.
+    """
 
     class Adviser:
+        """Early-stopping advisor that tracks validation improvements."""
 
         def __init__(self,
             patience: int = 5,
@@ -94,7 +122,7 @@ class Trainer(ABC):
         
         def __call__(self, train_loss: float, val_loss: float, model: torch.nn.Module) -> None:
             """
-            Call this method at the end of each epoch.
+            Update early-stopping state after each validation epoch.
 
             Parameters
             ----------
@@ -134,9 +162,11 @@ class Trainer(ABC):
         self._handlers: dict[TrainingEventType, list[Callable]] = defaultdict(list)
 
     def add_event_handler(self, event_type: TrainingEventType, handler: Callable) -> None:
+        """Register a callback handler for a Trainer event."""
         self._handlers[event_type].append(handler)
 
     def remove_event_handler(self, event_type: str, handler: Callable) -> None:
+        """Remove a previously registered event handler."""
         self._handlers[event_type].remove(handler)
 
     def setup(
@@ -150,13 +180,10 @@ class Trainer(ABC):
             debug: bool = False
         ):
         """
-        Set up the model and training environment.
-        
-        This method handles:
-        - GPU setup
-        - Model initialization
-        - Training mode setting
-        - Performance optimizations
+        Prepare the model, optimizer, and training environment.
+
+        This method configures device placement, optional weight initialization,
+        training mode, and debug settings required before training begins.
         """
         if num_gpu > 0:
             model = try_gpu(model)
@@ -177,7 +204,7 @@ class Trainer(ABC):
         if init_required:
             init_weight(model)
 
-        # sets the module in training mode
+        # Put the model in training mode before training begins.
         model.train(True)
 
         # pytorch official documentation:
@@ -207,23 +234,22 @@ class Trainer(ABC):
             delta: float = 0.0
         ) -> None:
         """
-        Train the model for the specified number of epochs.
-        
-        This method implements the main training loop, including:
-        - Model setup
-        - Training iterations
-        - Validation (if validator is provided)
-        - Progress publishing
-        - Learning rate scheduling
-        - Resource cleanup
+        Run the training loop for the configured number of epochs.
 
         Parameters
         ----------
-        dataloader : torch.utils.data.DataLoader
-            DataLoader for training data
-
+        training_dataloader : torch.utils.data.DataLoader
+            DataLoader for training batches.
+        validation_dataloader : torch.utils.data.DataLoader
+            DataLoader for validation batches.
+        num_epochs : int
+            Number of epochs to run.
         stop_token : StopToken | None
-            StopToken for stopping the training
+            Optional signal object for pause/abort control.
+        patience : int
+            Early stopping patience in epochs. If negative, early stopping is disabled.
+        delta : float
+            Minimum validation improvement threshold for early stopping.
         """
         self._emit(TrainingEventType.TRAIN_START)
 
@@ -237,7 +263,8 @@ class Trainer(ABC):
                 v_result = self._validate(validation_dataloader)
 
                 self._emit(TrainingEventType.EPOCH_END, epoch, self.model, t_result, v_result)
-                adviser(t_result.loss, v_result.loss, self.model)
+                if adviser is not None:
+                    adviser(t_result.loss, v_result.loss, self.model)
 
                 if adviser is not None and adviser.best_score_updated:
                     self._emit(TrainingEventType.BEST_SCORE_MARK, epoch, self.model, t_result, v_result)
@@ -258,6 +285,7 @@ class Trainer(ABC):
             release_gpu_cache()  # free GPU memory
     
     def teardown(self) -> None:
+        """Reset the trainer state and drop references to model and optimizer."""
         self.model = None
         self.optimizer = None
         self.lossfn = None
@@ -266,37 +294,43 @@ class Trainer(ABC):
 
     @abstractmethod
     def _train(self, dataloader: DataLoader) -> IntermediateTrainingResult:
+        """Train the model for one epoch using the provided dataloader."""
         ...
 
     @abstractmethod
     def _validate(self, dataloader: DataLoader) -> IntermediateValidationResult:
+        """Evaluate the model on validation data and return results."""
         ...
 
     def _emit(self, event_type: TrainingEventType, *data: Any) -> None:
+        """Invoke all handlers registered for a given event type."""
         for handler in self._handlers[event_type]:
             handler(*data)
 
 
 class ImageClassificationTrainer(Trainer):
+    """Default image-based trainer implementation with mixed precision support."""
+
     @override
     def _train(self, dataloader: torch.utils.data.DataLoader) -> IntermediateTrainingResult:
         """
-        Perform one epoch of semantic segmentation training.
-        
+        Perform one epoch of image-based training with mixed precision.
+
         This implementation includes:
-        - Mixed precision training
-        - Gradient scaling
-        - Proper handling of image and label data
-        
+        - gradient scaling for mixed precision,
+        - zeroing optimizer gradients,
+        - forward/backward passes,
+        - loss accumulation.
+
         Parameters
         ----------
         dataloader : torch.utils.data.DataLoader
-            DataLoader for training data
-            
+            DataLoader yielding `(input, label)` batches.
+
         Returns
         -------
-        np.floating
-            Average loss for the epoch
+        IntermediateTrainingResult
+            Training result containing the average epoch loss.
         """
         # pytorch official documentation:
         #  [https://pytorch.org/docs/stable/amp.html#torch.cuda.amp.GradScaler]
@@ -352,27 +386,25 @@ class ImageClassificationTrainer(Trainer):
     @override
     def _validate(self, dataloader: DataLoader) -> IntermediateValidationResult:
         """
-        Validate semantic segmentation model performance.
-        
-        Performs forward pass on validation data and calculates various metrics
-        including per-class confusion matrices.
+        Evaluate the model on validation data and return validation metrics.
+
+        This implementation performs a forward pass on the validation set,
+        computes loss values, and constructs per-sample prediction results.
 
         Parameters
         ----------
-        model : nn.Module
-            Semantic segmentation model to validate
-        lossfn : nn.Module
-            Loss function to use for validation
-            
+        dataloader : torch.utils.data.DataLoader
+            DataLoader yielding `(input, label)` validation batches.
+
         Returns
         -------
-        SemanticSegmentationValidationResult
-            Validation results including loss and confusion matrix
-            
+        IntermediateValidationResult
+            Validation result containing average loss and prediction tuples.
+
         Raises
         ------
         ValueError
-            If validation dataloader is empty
+            If the validation dataloader contains no batches.
         """
         if len(dataloader) == 0:
             raise ValueError("Dataloader has no data.")
