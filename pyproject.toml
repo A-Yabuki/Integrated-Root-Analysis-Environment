@@ -31,6 +31,13 @@ respect-gitignore = false
 indent-style = "space"
 line-ending = "lf"
 
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "I",   # isort
+]
+
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
 ignore-var-parameters = true
