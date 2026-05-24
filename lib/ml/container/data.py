@@ -20,7 +20,7 @@ import torchvision.transforms as tf
 from torchvision.transforms import v2 as v2
 
 
-from ...img.colour import ColorSpace
+from ...img.colour import ColorSpace, binarize, color_to_bgr
 from ...img.meta import ImageMeta
 from ...img import cv2ext
 
@@ -178,6 +178,26 @@ class IDataLoader(ABC):
         """
         ...
 
+
+class SupervisedDataLoader(IDataLoader):
+    def __init__(self, classes: list[MLClass], use_disk_cache: bool, cache_dir: Path):
+        self._colors = [(cls.value, color_to_bgr(cls.color)) for cls in classes]
+        self._use_disk_cache = use_disk_cache
+        self._cache_manager = DiskCacheManager(cache_dir)
+
+    def load(self, data_path: Path, label_path: Path) -> SupervisedMLData:
+        img = cv2ext.imread(str(data_path), cv2.IMREAD_COLOR_BGR)
+        label = cv2ext.imread(str(label_path), cv2.IMREAD_COLOR_BGR)
+        l = np.zeros(label.shape[:2])
+        for value, color in self._colors:
+            tmp = binarize(label, color, color)
+            l[tmp!=0] = value
+        mlimg = MatMLData(img, use_disk_cache=self._use_disk_cache, cache_manager=self._cache_manager)
+        mllabel = MatMLData(l, use_disk_cache=self._use_disk_cache, cache_manager=self._cache_manager)
+        mldata = SupervisedMLData(mlimg, mllabel, use_disk_cache=self._use_disk_cache, cache_manager=self._cache_manager)
+        mldata.compress()
+        return mldata
+    
 
 class MLData(ICompressible):
     """
