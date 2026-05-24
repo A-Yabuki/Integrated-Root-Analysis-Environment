@@ -65,14 +65,7 @@ class ImageStatistics:
 @dataclass
 class ModelSetting:
     model: str
-    architecture: dict[str, Any]#DeepLabV3Architecture
-
-
-@validate_dataclass
-@dataclass
-class DeepLabV3Architecture:
-    mid_layer_num: int
-    mid_layer_scale: int
+    architecture: dict[str, Any]
 
 
 ### TRAINING_SETTINGS
@@ -88,18 +81,15 @@ class TrainingSetting:
 @dataclass
 class OptimizerSetting:
     method: str
-    learning_rate: float
-    momentum: float | None
-    weight_decay: float | None
+    options: dict[str, Any]
     scheduler: SchedulerSetting | None
 
 
 @validate_dataclass
 @dataclass
 class SchedulerSetting:
-    step_size: int
-    gamma: float
-    last_epoch: int
+    method: str
+    options: dict[str, Any]
 
 
 @validate_dataclass
