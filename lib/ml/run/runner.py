@@ -1,0 +1,111 @@
+"""
+This module defines the `TrainingRunner` class, which serves as a high-level interface to drive the training process using a `Trainer` instance. 
+It encapsulates the training loop and provides methods to pause, resume, and abort training using a `StopToken`. 
+The `TrainingRunnerConfig` dataclass is used to simplify the initialization of the runner by grouping related parameters together.
+"""
+
+from dataclasses import dataclass
+import threading
+
+import torch
+
+from .trainer import Trainer, StopToken
+from ..container.meta import EarlyStopSetting
+ 
+@dataclass
+class TrainingRunnerConfig:
+    """
+    Configuration object for TrainingRunner to simplify its interface.
+
+    Attributes
+    ----------
+    trainer:
+        Trainer instance that performs training steps.
+    training_dataloader:
+        DataLoader for training batches.
+    validation_dataloader:
+        DataLoader for validation batches.
+    stop_token:
+        Optional StopToken used to pause/resume/abort training.
+    early_stop_setting:
+        Optional EarlyStopSetting (patience/delta) used by the runner.
+    """
+
+    trainer: Trainer
+    training_dataloader: torch.utils.data.DataLoader
+    validation_dataloader: torch.utils.data.DataLoader
+    stop_token: StopToken | None = None
+    early_stop_setting: EarlyStopSetting | None = None
+
+class TrainingRunner:
+    """
+    Runner object that drives `Trainer` using a `TrainingRunnerConfig`.
+
+    The constructor now accepts a single `TrainingRunnerConfig` to keep the
+    initializer simple and extensible.
+    """
+
+    def __init__(self, config: TrainingRunnerConfig) -> None:
+        # store the config for later inspection if needed
+        self.config = config
+        self.trainer: Trainer = config.trainer
+        self._training_dataloader = config.training_dataloader
+        self._validation_dataloader = config.validation_dataloader
+        self._stop_token = config.stop_token
+        # expose early stop settings on the runner for clarity
+        self._early_stop_setting = config.early_stop_setting
+        self._training_thread: threading.Thread | None = None
+
+    def _train_loop(self, epoch: int) -> None:
+        """Internal thread target for running training."""
+        patience = -1
+        delta = 0.0
+        if self._early_stop_setting is not None:
+            patience = self._early_stop_setting.patience
+            delta = self._early_stop_setting.delta
+
+        self.trainer.train(
+            self._training_dataloader,
+            self._validation_dataloader,
+            epoch,
+            self._stop_token,
+            patience,
+            delta,
+        )
+
+    def run(self, epoch: int) -> threading.Thread:
+        """
+        Start training in a separate thread.
+
+        The returned thread can be joined by the caller if synchronous behavior is needed.
+
+        Parameters
+        ----------
+        epoch: int
+            The number of epochs to train for.
+        """
+        if self._training_thread is not None and self._training_thread.is_alive():
+            raise RuntimeError("Training is already running")
+
+        # Run in the current thread for simplicity; can be changed to a new thread if needed
+        thread = threading.Thread(target=self._train_loop, args=(epoch,), daemon=True)
+        self._training_thread = thread
+        thread.start()
+        return thread
+
+    def pause(self) -> None:
+        if self._stop_token is not None:
+            self._stop_token.request_suspend()
+
+    def resume(self) -> None:
+        if self._stop_token is not None:
+            self._stop_token.request_resume()
+
+    def abort(self) -> None:
+        if self._stop_token is not None:
+            self._stop_token.request_abort()
+
+    def join(self, timeout: float | None = None) -> None:
+        """Wait for the training thread to complete."""
+        if self._training_thread is not None:
+            self._training_thread.join(timeout)
