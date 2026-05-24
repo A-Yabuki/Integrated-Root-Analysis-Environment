@@ -2,7 +2,6 @@ import torch
 import torch.nn as nn
 from torchvision.models import vit_b_16, ViT_B_16_Weights
 
-
 class ViTSegmentation(nn.Module):
     def __init__(self, num_classes: int, image_size: int = 224):
         """
@@ -20,7 +19,7 @@ class ViTSegmentation(nn.Module):
 
         # Pretrained Vision Transformer
         self.encoder = vit_b_16(weights=None)#weights=ViT_B_16_Weights.DEFAULT)
-        self.encoder.head = nn.Identity()  # Remove classification head
+        self.encoder.heads = nn.Identity()  # Remove classification head
 
         # Get patch size
         self.patch_size = self.encoder.patch_size
