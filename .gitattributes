@@ -4,4 +4,5 @@
 *.ps1 eol=crlf
 *.sh eol=lf
 *.py eol=lf
+*.toml eol=lf
 **/.git* text eol=lf
