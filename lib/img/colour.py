@@ -6,11 +6,11 @@ import numpy.typing as npt
 
 
 class ColorSpace(StrEnum):
-    RGB = "RGB" #Red, Green, Blue
-    HSV = "HSV" # Hue, Saturation, Value
-    HLS = "HLS" # Hue, Lightness, Saturation
+    RGB = "RGB"  # Red, Green, Blue
+    HSV = "HSV"  # Hue, Saturation, Value
+    HLS = "HLS"  # Hue, Lightness, Saturation
     LAB = "LAB"
-    YCrCb= "YCrCb"
+    YCrCb = "YCrCb"
     XYZ = "XYZ"
 
 
@@ -25,7 +25,7 @@ def change_gamma(img: npt.NDArray[np.uint8], gamma: float) -> npt.NDArray[np.uin
 
     gamma: float
         gamma value
-    
+
     Returns
     -------
     gamma-changed-image: 'np.ndarray[np.uint8] (H, W, 3)'
@@ -35,14 +35,14 @@ def change_gamma(img: npt.NDArray[np.uint8], gamma: float) -> npt.NDArray[np.uin
     for i in range(256):
         lut_g[i, :] = 255 * pow(float(i) / 255, 1.0 / gamma)
 
-    gamma_img = cv2.LUT(img.astype(np.uint8), lut_g.astype(np.uint8))    
+    gamma_img = cv2.LUT(img.astype(np.uint8), lut_g.astype(np.uint8))
     return gamma_img
 
 
 def enhance_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int) -> npt.NDArray[np.uint8]:
     """
     Enhance contrast of a given image.
-    
+
     Parameters
     ----------
     img: 'np.ndarray[np.uint8] (H, W, 3)'
@@ -58,12 +58,12 @@ def enhance_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int)
     -------
     image: 'np.ndarray[np.uint8] (H, W, 3)'
         high contrast image
-    
+
     """
 
     lut_hc = np.zeros((256, 1), dtype=np.uint8)
     diff_table = max_table - min_table
-    
+
     # create high contrast LUT
     for i in range(0, min_table):
         lut_hc[i, :] = 0
@@ -80,7 +80,7 @@ def enhance_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int)
 def reduce_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int) -> npt.NDArray[np.uint8]:
     """
     Reduce contrast of a given image.
-    
+
     Parameters
     ----------
     img: 'np.ndarray[np.uint8] (H, W, 3)'
@@ -99,7 +99,7 @@ def reduce_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int) 
     """
 
     lut_lc = np.zeros((256, 1), dtype=np.uint8)
-    
+
     diff_table = max_table - min_table
     # create low contrast LUT
     for i in range(256):
@@ -107,17 +107,13 @@ def reduce_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int) 
 
     # apply
     low_cont_img = cv2.LUT(img.astype(np.uint8), lut_lc.astype(np.uint8))
-    return low_cont_img 
+    return low_cont_img
 
 
-def clahe(
-        img: npt.NDArray[np.uint8],
-        clip_limit: float=2.0,
-        tile_grid_size: tuple[int, int]=(8, 8)
-) -> npt.NDArray[np.uint8]:
+def clahe(img: npt.NDArray[np.uint8], clip_limit: float = 2.0, tile_grid_size: tuple[int, int] = (8, 8)) -> npt.NDArray[np.uint8]:
     """
     Apply CLAHE (Contrast Limited Adaptive Histogram Equalization) to a given image.
-    
+
     Parameters
     ----------
     img: 'np.ndarray[np.uint8] (H, W, 3)'
@@ -140,9 +136,9 @@ def clahe(
 
 
 def binarize(
-        src: npt.NDArray[np.uint8],
-        lower_thresh: int | tuple[int, int, int],
-        upper_thresh: int | tuple[int, int, int]
+    src: npt.NDArray[np.uint8],
+    lower_thresh: int | tuple[int, int, int],
+    upper_thresh: int | tuple[int, int, int],
 ) -> npt.NDArray[np.uint8]:
     """
     set to 255 (all 1 -bits) if src is within the specified 1D, 2D, 3D, ... box and 0 otherwise.
@@ -167,11 +163,11 @@ def binarize(
 def unique_colors(src: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
     """
     Extract unique colors in the image.
-    
+
     Parameters
     ----------
     src: np.ndarray[np.uint8] 2D or 3D
-    
+
     Returns
     -------
     dst: npt.NDArray[np.uint8]
@@ -180,7 +176,7 @@ def unique_colors(src: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
     color_ch = 1
     if src.ndim == 3:
         color_ch = src.shape[2]
-    
+
     flatten = src.reshape(-1, color_ch)
     return np.unique(flatten, axis=0)
 
@@ -200,7 +196,7 @@ def color_to_bgr(color: str) -> tuple[int, int, int]:
     bgr: tuple[int, int, int]
         BGR values
     """
-    return tuple(int(color[i:i+2], 16) for i in (5, 3, 1))
+    return tuple(int(color[i : i + 2], 16) for i in (5, 3, 1))
 
 
 def bgr_to_color(bgr: tuple[int, int, int]) -> str:

@@ -1,16 +1,18 @@
 """
 ShortcutManager class to register and manage shortcuts
 """
+
 from typing import Callable
-from PySide6.QtWidgets import QWidget
+
 from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QWidget
 
 
 class ShortcutManager:
     """
     ShortcutManager class to register and manage shortcuts
     """
-    
+
     def __init__(self, parent: QWidget):
         self.parent = parent
         self.shortcuts = {}

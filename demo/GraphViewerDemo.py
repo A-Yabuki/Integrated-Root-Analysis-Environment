@@ -1,9 +1,12 @@
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QApplication
-from PySide6.QtCore import QTimer
 from datetime import datetime, timedelta
-import pandas as pd
+
 import numpy as np
+import pandas as pd
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+
 from lib.ui.widgets.graph_viewer import GraphData, GraphViewer
+
 
 class RealTimeGraphDemo(QWidget):
     """
@@ -40,7 +43,7 @@ class RealTimeGraphDemo(QWidget):
         self.update_interval = 50  # milliseconds
         times = [self.start_time + timedelta(seconds=i / 10) for i in range(self.data_points)]
         values = [0] * self.data_points
-        self.graph_data = GraphData(pd.DataFrame({'sin(t)': values}, index=times))
+        self.graph_data = GraphData(pd.DataFrame({"sin(t)": values}, index=times))
 
         # Setup UI
         layout = QVBoxLayout(self)
@@ -70,7 +73,7 @@ class RealTimeGraphDemo(QWidget):
         new_values = np.sin(np.array(elapsed_seconds))
 
         # Update data through GraphData
-        self.graph_data.update_data(pd.DataFrame({'sin(t)': new_values}, index=new_times))
+        self.graph_data.update_data(pd.DataFrame({"sin(t)": new_values}, index=new_times))
 
 
 if __name__ == "__main__":

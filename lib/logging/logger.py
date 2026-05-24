@@ -10,8 +10,8 @@ class AsyncLogger:
     """
     Asynchronous logging
     """
-    def __init__(
-        self, logger_name: str, level: int, *handlers: logging.Handler) -> None:
+
+    def __init__(self, logger_name: str, level: int, *handlers: logging.Handler) -> None:
         """
 
         Parameters
@@ -32,7 +32,7 @@ class AsyncLogger:
         self._logger = logging.getLogger(logger_name)
         self._logger.setLevel(level)
         self._logger.addHandler(self._queue_handler)
-        
+
         # Start the listener
         self._listener.start()
 
@@ -43,28 +43,28 @@ class AsyncLogger:
         """Stops the queue listener safely."""
         if not self._is_running:
             return
-            
+
         # Remove the queue handler from the logger
         self._logger.removeHandler(self._queue_handler)
-        
+
         # Wait for queue to be empty
         while not self._log_queue.empty():
             time.sleep(0.1)
-        
+
         # Stop the listener and wait for queued messages to be processed
         try:
             self._listener.stop()
         except AttributeError:
             # Ignore if listener is already stopped
             pass
-        
+
         # Close all handlers
         for handler in self._handlers:
             try:
                 handler.close()
             except Exception:
                 pass
-                
+
         self._is_running = False
 
     def log(self, level: int, msg: str, exc_info: BaseException | None = None, stacklevel: int = 1) -> None:
@@ -84,7 +84,7 @@ class AsyncLogger:
         """
         if not self._is_running:
             return
-        
+
         stacklevel += 1
         self._logger.log(level, msg, exc_info=exc_info, stacklevel=stacklevel)
 
@@ -98,5 +98,5 @@ class AsyncLogger:
         """
         if not self._is_running:
             return
-            
+
         self._logger.setLevel(min_level)

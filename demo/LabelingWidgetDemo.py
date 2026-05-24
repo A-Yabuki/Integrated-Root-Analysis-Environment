@@ -4,8 +4,9 @@ LabelingWidgetDemo.py
 This is a demo script for LabelingWidget.
 """
 
-from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
 from lib.ui.widgets.labeling_widget import LabelingWidget
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ def get_parentname(path: str) -> str:
     """
     if isfile(path):
         return os.path.dirname(path)
-    
+
     else:
         return os.path.split(path)[0]
 
@@ -97,7 +97,7 @@ def hasext(path: str, ext: str) -> bool:
     return get_ext(path) == ext
 
 
-def append_datetime_suffix(path: str, dtime: datetime.datetime, format_: str = '%Y%m%d-%H%M%S') -> str:
+def append_datetime_suffix(path: str, dtime: datetime.datetime, format_: str = "%Y%m%d-%H%M%S") -> str:
     """
     Append datetime as suffix to the name of any directory or file.
 

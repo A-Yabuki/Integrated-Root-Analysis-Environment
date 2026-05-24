@@ -68,7 +68,7 @@ class StandardTrainingTrainerHooks:
     def attach(self, trainer: Trainer) -> None:
         """
         Attach event handlers to the trainer. Call once per instance to avoid duplicate registrations.
-       
+
         Parameters
         ----------
         trainer:

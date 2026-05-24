@@ -2,10 +2,11 @@
 Unit conversion functions.
 """
 
+
 def ppi2mmpp(ppi: float) -> float:
     """
     Convert given pixels per inch value to millimeters per pixel value.
-    
+
     Parameters
     ----------
     ppi: float
@@ -26,7 +27,7 @@ def ppi2mmpp(ppi: float) -> float:
 def px2mm(px: float, ppi: float) -> float:
     """
     Calculate the length of a line in millimeters from given pixel number.
-    
+
     Parameters
     ----------
     px: float
@@ -46,7 +47,7 @@ def px2mm(px: float, ppi: float) -> float:
 def px2mm2(px: float, ppi: float) -> float:
     """
     Calculate the area of a square in square millimeters from given pixel number.
-    
+
     Parameters
     ----------
     px: float

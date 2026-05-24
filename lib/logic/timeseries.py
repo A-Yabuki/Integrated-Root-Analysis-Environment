@@ -4,15 +4,15 @@ Time series analysis functions.
 This module provides functions to analyze time series data.
 """
 
+import cvxpy as cp
 import numpy as np
 import numpy.typing as npt
-import cvxpy as cp
 import scipy as scipy
 
 from .exceptions import UnsuitableSolutionException
 
 
-def l1_trend(y: npt.NDArray[np.float32], vlambda: float = 0.05, debug: bool=False) -> npt.NDArray[np.float32]:
+def l1_trend(y: npt.NDArray[np.float32], vlambda: float = 0.05, debug: bool = False) -> npt.NDArray[np.float32]:
     """
     l1 trend filter
     https://web.stanford.edu/~boyd/papers/pdf/l1_trend_filter.pdf
@@ -39,12 +39,11 @@ def l1_trend(y: npt.NDArray[np.float32], vlambda: float = 0.05, debug: bool=Fals
 
     # Form second difference matrix.
     e = np.ones((1, n))
-    d = scipy.sparse.spdiags(np.vstack((e, -2*e, e)), range(3), n-2, n)
+    d = scipy.sparse.spdiags(np.vstack((e, -2 * e, e)), range(3), n - 2, n)
 
     # Solve l1 trend filtering problem.
     x = cp.Variable(shape=n)
-    obj = cp.Minimize(0.5 * cp.sum_squares(y - x)
-                      + vlambda * cp.norm(d @ x, 1))
+    obj = cp.Minimize(0.5 * cp.sum_squares(y - x) + vlambda * cp.norm(d @ x, 1))
     prob = cp.Problem(obj)
 
     # ECOS and SCS solvers fail to converge before
@@ -52,7 +51,7 @@ def l1_trend(y: npt.NDArray[np.float32], vlambda: float = 0.05, debug: bool=Fals
     prob.solve(solver=cp.CVXOPT, verbose=True)
 
     if debug:
-        print('Solver status: {}'.format(prob.status))
+        print("Solver status: {}".format(prob.status))
 
     # Check for error.
     if prob.status != cp.OPTIMAL:
@@ -60,5 +59,5 @@ def l1_trend(y: npt.NDArray[np.float32], vlambda: float = 0.05, debug: bool=Fals
 
     if debug:
         print("optimal objective value: {}".format(obj.value))
-    
+
     return x.value

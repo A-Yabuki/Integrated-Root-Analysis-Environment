@@ -1,8 +1,8 @@
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-import json
 
 import pytest
 
@@ -148,4 +148,3 @@ def test_from_dict_raises_for_invalid_primitive_value():
 
     with pytest.raises(TypeError):
         from_dict(User, src)
-

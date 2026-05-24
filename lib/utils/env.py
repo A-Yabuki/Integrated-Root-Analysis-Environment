@@ -2,14 +2,15 @@
 Environment related utilities.
 """
 
-import platform
 import enum
+import platform
 
 
 class _PlatformEnum(enum.StrEnum):
     """
     Platform
     """
+
     UNKNOWN = ""
     WINDOWS = "Windows"
     LINUX = "Linux"
@@ -70,7 +71,7 @@ def get_cpu_affinity() -> list[int] | None:
     affinity : list[int] | None
         List of CPU core indices the process is allowed to run on.
         None if not supported on the current OS.
-    
+
     Raises
     ------
     NotImplementedError
@@ -79,6 +80,7 @@ def get_cpu_affinity() -> list[int] | None:
     system = platform.system()
     if system == "Linux" or system == "Windows":
         import psutil
+
         p = psutil.Process()
         return p.cpu_affinity()
     elif system == "Darwin":

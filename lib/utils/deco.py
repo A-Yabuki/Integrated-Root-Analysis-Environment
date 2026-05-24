@@ -1,29 +1,27 @@
 import cProfile
 import dataclasses
 import functools
-import io
 import inspect
+import io
 import pstats
 import time
 import tracemalloc
 import typing
 
 try:
-    from typeguard import TypeCheckError
-    from typeguard import check_type
+    from typeguard import TypeCheckError, check_type
 except ImportError:  # pragma: no cover - optional until installed
     TypeCheckError = Exception  # type: ignore[misc,assignment]
     check_type = None  # type: ignore[misc,assignment]
 
 _STRICT_TYPEGUARD_CONFIG: typing.Optional[typing.Any] = None
 try:
-    from typeguard import CollectionCheckStrategy
-    from typeguard import TypeCheckConfiguration
+    from typeguard import CollectionCheckStrategy, TypeCheckConfiguration
 
     _STRICT_TYPEGUARD_CONFIG = TypeCheckConfiguration(
         collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
     )
-except (ImportError, AttributeError):  # pragma: no cover
+except ImportError, AttributeError:  # pragma: no cover
     _STRICT_TYPEGUARD_CONFIG = None
 
 
@@ -41,6 +39,7 @@ def timeit(func: typing.Callable[..., typing.Any]) -> typing.Callable[..., typin
     Callable[..., Any]
         A wrapper function that measures execution time.
     """
+
     @functools.wraps(func)
     def wrapper(*args, **kwargs) -> float:
         start_time = time.perf_counter()
@@ -48,10 +47,10 @@ def timeit(func: typing.Callable[..., typing.Any]) -> typing.Callable[..., typin
         end_time = time.perf_counter()
 
         consumed_time = end_time - start_time
-        print(f"{func.__name__} took {consumed_time :.4f} seconds")
+        print(f"{func.__name__} took {consumed_time:.4f} seconds")
 
         return result
-    
+
     return wrapper
 
 
@@ -65,7 +64,7 @@ def validate(rules: dict[str, typing.Any]) -> typing.Callable[..., typing.Any]:
         A dictionary specifying validation rules for function arguments.
         Each key is an argument name, and the value is a dictionary with
         optional 'type', 'min', and 'max' keys.
-        
+
         e.g)
             rules =
                 {
@@ -78,6 +77,7 @@ def validate(rules: dict[str, typing.Any]) -> typing.Callable[..., typing.Any]:
     Callable[..., Any]
         A wrapper function that validates arguments.
     """
+
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
@@ -85,26 +85,28 @@ def validate(rules: dict[str, typing.Any]) -> typing.Callable[..., typing.Any]:
             sig = inspect.signature(func)
             bound = sig.bind(*args, **kwargs)
             bound.apply_defaults()
-            
+
             for name, rule in rules.items():
                 if name not in bound.arguments:
                     continue  # Skip if specified arg is not given.
                 value = bound.arguments[name]
 
                 # Type validation
-                if 'type' in rule and not isinstance(value, rule['type']):
+                if "type" in rule and not isinstance(value, rule["type"]):
                     raise TypeError(f"'{name}' must be of type {rule['type'].__name__}, got {type(value).__name__}")
-                
+
                 # Range validation (min)
-                if 'min' in rule and value < rule['min']:
+                if "min" in rule and value < rule["min"]:
                     raise ValueError(f"'{name}' must be >= {rule['min']}, got {value}")
-                
+
                 # Range validation (max)
-                if 'max' in rule and value > rule['max']:
+                if "max" in rule and value > rule["max"]:
                     raise ValueError(f"'{name}' must be <= {rule['max']}, got {value}")
-            
+
             return func(*args, **kwargs)
+
         return wrapper
+
     return decorator
 
 
@@ -132,9 +134,7 @@ def _merged_type_hints_for_dataclass(dc_cls: type) -> dict[str, typing.Any]:
 
 def _instance_dataclass_field_names(dc_cls: type) -> frozenset[str]:
     instance_kind = dataclasses._FIELD  # noqa: SLF001
-    return frozenset(
-        f.name for f in dataclasses.fields(dc_cls) if f._field_type is instance_kind
-    )
+    return frozenset(f.name for f in dataclasses.fields(dc_cls) if f._field_type is instance_kind)
 
 
 def _annotation_label(hint: typing.Any) -> str:
@@ -188,27 +188,23 @@ def validate_dataclass(cls: type) -> type:
         When ``typeguard`` is not installed.
     """
     if check_type is None:
-        raise ImportError(
-            "validate_dataclass requires the 'typeguard' package; install with: pip install typeguard"
-        ) from None
+        raise ImportError("validate_dataclass requires the 'typeguard' package; install with: pip install typeguard") from None
     if not dataclasses.is_dataclass(cls):
         raise TypeError("validate_dataclass must be applied to a dataclass type")
 
     original_post_init = getattr(cls, "__post_init__", None)
 
     def _validate_field(name: str, value: typing.Any, hint: typing.Any) -> None:
-        kwargs: dict[str, typing.Any] = {} #{"argname": name}
+        kwargs: dict[str, typing.Any] = {}  # {"argname": name}
         if _STRICT_TYPEGUARD_CONFIG is not None:
             kwargs["forward_ref_policy"] = _STRICT_TYPEGUARD_CONFIG.forward_ref_policy
             kwargs["collection_check_strategy"] = _STRICT_TYPEGUARD_CONFIG.collection_check_strategy
             kwargs["typecheck_fail_callback"] = _STRICT_TYPEGUARD_CONFIG.typecheck_fail_callback
-            #["config"] = _STRICT_TYPEGUARD_CONFIG
+            # ["config"] = _STRICT_TYPEGUARD_CONFIG
         try:
             check_type(value, hint, **kwargs)
         except TypeCheckError:
-            raise TypeError(
-                f"'{name}' must be of type {_annotation_label(hint)}, got {type(value).__name__}"
-            ) from None
+            raise TypeError(f"'{name}' must be of type {_annotation_label(hint)}, got {type(value).__name__}") from None
 
     def _validate_all_fields(instance: typing.Any) -> None:
         dc_cls = type(instance)
@@ -245,7 +241,7 @@ def validate_dataclass(cls: type) -> type:
     return cls
 
 
-def watchmem(verbose: bool=False) -> typing.Callable[..., typing.Any]:
+def watchmem(verbose: bool = False) -> typing.Callable[..., typing.Any]:
     """
     Decorator to measure memory usage of a function.
 
@@ -259,6 +255,7 @@ def watchmem(verbose: bool=False) -> typing.Callable[..., typing.Any]:
     Callable[..., Any]
         A wrapper function that measures memory usage.
     """
+
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
@@ -270,7 +267,7 @@ def watchmem(verbose: bool=False) -> typing.Callable[..., typing.Any]:
             snapshot2 = tracemalloc.take_snapshot()
             tracemalloc.stop()
 
-            stats = snapshot2.compare_to(snapshot1, 'lineno')
+            stats = snapshot2.compare_to(snapshot1, "lineno")
             total_memory = sum(stat.size_diff for stat in stats)
 
             print(f"[MEMORY] {func.__name__} used {total_memory / 1024:.2f} KiB")
@@ -281,7 +278,9 @@ def watchmem(verbose: bool=False) -> typing.Callable[..., typing.Any]:
                     print(stat)
 
             return result
+
         return wrapper
+
     return decorator
 
 
@@ -299,6 +298,7 @@ def profile(func: typing.Callable[..., typing.Any]) -> typing.Callable[..., typi
     Callable[..., Any]
         A wrapper function that profiles the function's performance.
     """
+
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         profiler = cProfile.Profile()
@@ -307,11 +307,12 @@ def profile(func: typing.Callable[..., typing.Any]) -> typing.Callable[..., typi
         profiler.disable()
 
         stream = io.StringIO()
-        stats = pstats.Stats(profiler, stream=stream).sort_stats('cumulative')
+        stats = pstats.Stats(profiler, stream=stream).sort_stats("cumulative")
         stats.print_stats(10)  # print top 10
         print(stream.getvalue())
 
         return result
+
     return wrapper
 
 
@@ -333,6 +334,7 @@ def retry(retries=3, delay=1, exceptions=(Exception,)):
     Callable[..., Any]
         A wrapper function that retries the function call.
     """
+
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
@@ -340,8 +342,10 @@ def retry(retries=3, delay=1, exceptions=(Exception,)):
                 try:
                     return func(*args, **kwargs)
                 except exceptions as e:
-                    print(f"[RETRY] Attempt {i+1} failed: {e}")
+                    print(f"[RETRY] Attempt {i + 1} failed: {e}")
                     time.sleep(delay)
             return func(*args, **kwargs)  # throw exception at last try.
+
         return wrapper
+
     return decorator

@@ -1,17 +1,18 @@
 """
-This module defines the `TrainingRunner` class, which serves as a high-level interface to drive the training process using a `Trainer` instance. 
-It encapsulates the training loop and provides methods to pause, resume, and abort training using a `StopToken`. 
+This module defines the `TrainingRunner` class, which serves as a high-level interface to drive the training process using a `Trainer` instance.
+It encapsulates the training loop and provides methods to pause, resume, and abort training using a `StopToken`.
 The `TrainingRunnerConfig` dataclass is used to simplify the initialization of the runner by grouping related parameters together.
 """
 
-from dataclasses import dataclass
 import threading
+from dataclasses import dataclass
 
 import torch
 
-from .trainer import Trainer, StopToken
 from ..container.meta import EarlyStopSetting
- 
+from .trainer import StopToken, Trainer
+
+
 @dataclass
 class TrainingRunnerConfig:
     """
@@ -36,6 +37,7 @@ class TrainingRunnerConfig:
     validation_dataloader: torch.utils.data.DataLoader
     stop_token: StopToken | None = None
     early_stop_setting: EarlyStopSetting | None = None
+
 
 class TrainingRunner:
     """

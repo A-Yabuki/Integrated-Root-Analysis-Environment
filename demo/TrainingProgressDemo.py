@@ -6,10 +6,13 @@ output methods and GUI integration, including real-time updates to multiple outp
 """
 
 import time
+
 import numpy as np
 import pandas as pd
+from lib.utils.linkage import ConsoleWriter, DataPublisher, Packet, QtUpdateNotifier
+
 from lib.ui.widgets.graph_viewer import GraphViewer, OnlineLineChart
-from lib.utils.linkage import DataPublisher, Packet, ConsoleWriter, QtUpdateNotifier
+
 
 def simulate_training(progress_manager: DataPublisher, epochs: int = 1000):
     """
@@ -26,12 +29,12 @@ def simulate_training(progress_manager: DataPublisher, epochs: int = 1000):
         # Simulate training for one epoch
         train_loss = np.random.rand() * 0.5
         val_loss = train_loss + np.random.rand() * 0.1
-        accuracy = 0.7 + np.random.rand() * 0.2
+        # accuracy = 0.7 + np.random.rand() * 0.2
 
         d = {
-            'epoch': epoch + 1,
-            'train_loss': train_loss,
-            'val_loss': val_loss,
+            "epoch": epoch + 1,
+            "train_loss": train_loss,
+            "val_loss": val_loss,
             #'accuracy': accuracy,
             #'timestamp': time.time()
         }
@@ -44,9 +47,11 @@ def simulate_training(progress_manager: DataPublisher, epochs: int = 1000):
 
         # Simulate training time
         time.sleep(0.5)
-        
+
+
 if __name__ == "__main__":
     import sys
+
     from PySide6.QtWidgets import QApplication
 
     publisher = DataPublisher()
@@ -54,19 +59,14 @@ if __name__ == "__main__":
     cliwriter = ConsoleWriter(10)
     publisher.subscribe(notifier)
     publisher.subscribe(cliwriter)
-    
+
     from threading import Thread
-    training_thread = Thread(
-        target=simulate_training,
-        args=(publisher,),
-        daemon=True
-    )
+
+    training_thread = Thread(target=simulate_training, args=(publisher,), daemon=True)
 
     training_thread.start()
     app = QApplication(sys.argv)
-    chart = OnlineLineChart(
-            xLabel="Epoch", yLabel="Loss", title="Training Progress")
+    chart = OnlineLineChart(xLabel="Epoch", yLabel="Loss", title="Training Progress")
     window = GraphViewer(notifier, chart)
     window.show()
     sys.exit(app.exec())
-    

@@ -2,9 +2,10 @@
 This module provides a custom exception hook for handling uncaught exceptions in Python.
 """
 
+import sys
 import threading
 import traceback
-import sys
+
 
 def debughook(exc_type, exc_value, exc_traceback):
     """

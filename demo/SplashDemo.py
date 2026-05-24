@@ -1,10 +1,11 @@
 import sys
-from PySide6.QtWidgets import QApplication
+
 from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+
 from lib.ui.widgets.splash import AnimatedSplash
 
 if __name__ == "__main__":
-
     app = QApplication(sys.argv)
 
     # Create and show the splash screen

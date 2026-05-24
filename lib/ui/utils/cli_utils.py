@@ -29,14 +29,13 @@ def clear_cli() -> None:
         if is_windows_terminal():
             # Enable ANSI escape sequence
             enable_esc_in_windows_terminal()
-            print("\033[2J\033[H", end='')
+            print("\033[2J\033[H", end="")
         else:
             # stdout is cmd
-            os.system('cls')
+            os.system("cls")
     else:
         # Linux/macOS/Unix family environment
-        print("\033[2J\033[H", end='')
-
+        print("\033[2J\033[H", end="")
 
 
 def print_bold(text: str, end: str = "\n") -> None:
@@ -72,4 +71,4 @@ def is_windows_terminal() -> bool:
 
 def enable_esc_in_windows_terminal() -> None:
     """Enable escape sequence in windows terminal"""
-    os.system('')
+    os.system("")

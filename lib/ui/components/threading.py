@@ -7,7 +7,9 @@ emit signals when the task is completed.
 """
 
 from typing import Any, Callable
+
 from PySide6.QtCore import QObject, Signal
+
 
 class BackgroundWorker(QObject):
     """

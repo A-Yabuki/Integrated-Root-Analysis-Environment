@@ -26,10 +26,7 @@ def detect_edges(gray: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
     return edges
 
 
-def detect_lines(
-        gray: npt.NDArray[np.uint8],
-        min_line_length: int,
-        max_line_gap: int) -> npt.NDArray[int]:
+def detect_lines(gray: npt.NDArray[np.uint8], min_line_length: int, max_line_gap: int) -> npt.NDArray[int]:
     """
     Detect lines from a gray-scaled image with the Hough Line Transform.
     See url below for details on Hough Line Transforms:
@@ -55,27 +52,20 @@ def detect_lines(
 
     edges = detect_edges(gray)
     cv2ext.imshow(edges, "w")
-    lines = cv2.HoughLinesP(
-        edges,
-        1,
-        np.pi/180,
-        threshold=70,
-        minLineLength=min_line_length,
-        maxLineGap=max_line_gap
-    )
+    lines = cv2.HoughLinesP(edges, 1, np.pi / 180, threshold=70, minLineLength=min_line_length, maxLineGap=max_line_gap)
 
     if lines is not None:
-        lines = lines.squeeze(axis=1) # (N, 1, 4) → (N, 4)
+        lines = lines.squeeze(axis=1)  # (N, 1, 4) → (N, 4)
 
     return lines
 
 
 def draw_detected_lines(
-        src: npt.NDArray[np.uint8],
-        lines: list[tuple[int, int, int, int]],
-        line_color: np.uint8 | tuple[np.uint8, np.uint8, np.uint8],
-        thickness: int
-    ) -> npt.NDArray[np.uint8]:
+    src: npt.NDArray[np.uint8],
+    lines: list[tuple[int, int, int, int]],
+    line_color: np.uint8 | tuple[np.uint8, np.uint8, np.uint8],
+    thickness: int,
+) -> npt.NDArray[np.uint8]:
     """
 
     Parameters
@@ -105,8 +95,7 @@ def draw_detected_lines(
     return dst
 
 
-def detect_kps_and_compute_fds(src: npt.NDArray[np.uint8], method: str='akaze') \
-        -> tuple[cv2.KeyPoint, npt.NDArray[np.uint8]]:
+def detect_kps_and_compute_fds(src: npt.NDArray[np.uint8], method: str = "akaze") -> tuple[cv2.KeyPoint, npt.NDArray[np.uint8]]:
     """
     detect key points and compute feature descriptors.
     Parameters
@@ -123,16 +112,16 @@ def detect_kps_and_compute_fds(src: npt.NDArray[np.uint8], method: str='akaze') 
         KeyPoints and Feature Descriptors detected in a given image.
     """
     match method:
-        case 'brisk':
+        case "brisk":
             feature = cv2.BRISK_create()
 
-        case 'orb':
+        case "orb":
             feature = cv2.ORB_create()
 
-        case 'kaze':
+        case "kaze":
             feature = cv2.KAZE_create()
 
-        case 'akaze':
+        case "akaze":
             feature = cv2.AKAZE_create()
 
         case _:

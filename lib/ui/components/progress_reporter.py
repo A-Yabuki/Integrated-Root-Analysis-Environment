@@ -1,14 +1,17 @@
 import abc
 import contextlib
-import tqdm
 import typing
 
+import tqdm
+
 from .progress_bar_wrapper import ProgressBarWrapper
+
 
 class AbstractProgressReporter(abc.ABC, contextlib.ContextDecorator):
     """
     Base class for reporting progress.
     """
+
     pass
 
 
@@ -16,6 +19,7 @@ class GuiProgressReporter(typing.Iterator, AbstractProgressReporter):
     """
     Notify progress with the progress bar.
     """
+
     def __init__(self, processes: typing.Sequence, progress_bar: ProgressBarWrapper):
         self._processes = processes
         self._progress_bar = progress_bar
@@ -50,6 +54,7 @@ class CliProgressReporter(AbstractProgressReporter, tqdm.tqdm):
     """
     tqdm wrapper
     """
+
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
 
@@ -67,9 +72,8 @@ class ProgressReporterFactory:
             "cli"... output to Command Line
             "gui"... output to Graphical User Interface
         """
-        if not mode in (self.CLI, self.GUI):
-            raise ValueError(
-                f"Given argument is invalid. \nmode must be 'cli' or 'gui' but {mode} was given.")
+        if mode not in (self.CLI, self.GUI):
+            raise ValueError(f"Given argument is invalid. \nmode must be 'cli' or 'gui' but {mode} was given.")
         self._mode = mode
 
     def __call__(self, iterable: typing.Iterable[typing.Any]) -> AbstractProgressReporter:

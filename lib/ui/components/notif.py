@@ -8,7 +8,9 @@ QtUpdateNotifier
 """
 
 from PySide6.QtCore import QObject, Signal
+
 from ...utils.transfer import DataSubscriber, Packet
+
 
 class QtUpdateNotifier(QObject, DataSubscriber):
     """
@@ -27,6 +29,7 @@ class QtUpdateNotifier(QObject, DataSubscriber):
     update(data: Packet)
         Emit the updated signal with the received data
     """
+
     updated: Signal = Signal(Packet)
 
     def __init__(self) -> None:

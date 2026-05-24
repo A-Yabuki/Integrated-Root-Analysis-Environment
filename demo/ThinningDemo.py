@@ -3,8 +3,9 @@ Test the thinning function.
 """
 
 import cv2
-import lib.img.morphology as morphology
+
 import lib.img.cv2ext as cv2ext
+import lib.img.morphology as morphology
 
 
 def main():
@@ -31,7 +32,7 @@ def main():
     component_stats = morphology.measure_component_lengths(graph)
 
     # Show result
-    print(f"Connected component analysis results:\n")
+    print("Connected component analysis results:\n")
     print(f"Total number of connected components: {len(component_stats)}\n")
     print("-" * 50)
     print("\n")
@@ -46,7 +47,7 @@ def main():
 
     # Compute nearest edge distances
     nearest_edge_stats = morphology.compute_nearest_edge_distances(graph)
-    print(f"Nearest edge distance statistics:\n")
+    print("Nearest edge distance statistics:\n")
     print("-" * 30)
     print("\n")
     print(f"  Mean distance: {nearest_edge_stats['mean']:.1f} pixels\n")

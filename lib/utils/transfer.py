@@ -27,16 +27,18 @@ from typing import Any
 
 
 @dataclass
-class PacketHeader:    
+class PacketHeader:
     name: str
     seq_no: int
     last_seq_no: int | None = None
     partial: bool = False
     timestamp: datetime = datetime.now()
 
+
 @dataclass
 class PacketData(ABC):
     data: Any
+
 
 @dataclass
 class Packet(ABC):
@@ -60,11 +62,11 @@ class DataPublisher:
     publish(data: Packet)
         Send data to all subscribers
     """
-    
+
     def __init__(self):
         """Initialize an empty set of subscribers."""
         self.subscribers = set()
-    
+
     def subscribe(self, subscriber: DataSubscriber) -> None:
         """
         Remove a subscriber from the notification list.
@@ -75,7 +77,7 @@ class DataPublisher:
             The subscriber object to remove
         """
         self.subscribers.add(subscriber)
-    
+
     def unsubscribe(self, subscriber):
         """
         Notify all subscribers with new data.
@@ -112,7 +114,7 @@ class DataSubscriber:
     update(data: Packet)
         Abstract method to handle data updates
     """
-    
+
     @abstractmethod
     def update(self, packet: Packet) -> None:
         """

@@ -2,11 +2,10 @@ from PySide6.QtWidgets import QProgressBar
 
 
 class ProgressBarWrapper:
-
     def __init__(self, progress_bar: QProgressBar):
         """
         Progress Bar Wrapper
-        
+
         Parameters
         ----------
         progress_bar: QProgressBar
@@ -53,11 +52,11 @@ class ProgressBarWrapper:
 
     def update(self, value: int) -> None:
         """
-        Update the progress value 
-        
+        Update the progress value
+
         Parameters
         ----------
-        value: int        
+        value: int
         """
         if (value < self._start) or (value > self._end):
             return

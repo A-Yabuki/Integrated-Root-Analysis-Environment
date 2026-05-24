@@ -3,24 +3,29 @@ Graphics components for image processing.
 
 This module provides custom graphics components for image processing.
 """
+
 from typing import Iterable
-from PySide6.QtGui import QPainter, QPixmap, QImage
+
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
-        QGraphicsItem, QGraphicsItemGroup,
-        QGraphicsPathItem, QGraphicsPixmapItem,
-        QGraphicsScene
-    )
-from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QPointF
+    QGraphicsItem,
+    QGraphicsItemGroup,
+    QGraphicsPathItem,
+    QGraphicsPixmapItem,
+    QGraphicsScene,
+)
+
 
 def renderScene(scene: QGraphicsScene, imageFormat: int) -> QImage:
     """
     Render the entire scene to a QImage.
-    
+
     Parameters
     ----------
     imageFormat : int
         The format to use for the output image
-        
+
     Returns
     -------
     QImage
@@ -40,7 +45,7 @@ def renderScene(scene: QGraphicsScene, imageFormat: int) -> QImage:
 class CustomGraphicsItemGroup(QGraphicsItemGroup):
     """
     A custom graphics item group for managing layers.
-    
+
     This class extends QGraphicsItemGroup to provide additional functionality for managing layers.
 
     Parameters
@@ -48,9 +53,10 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     parent : QGraphicsItem, optional
         The parent item.
     """
-    def __init__(self, /, parent: QGraphicsItem | None=None) -> None:
+
+    def __init__(self, /, parent: QGraphicsItem | None = None) -> None:
         super().__init__(parent=parent)
-    
+
     def sceneCenter(self) -> QPointF:
         """
         Get the center of the layer.
@@ -61,7 +67,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
             The center of the layer
         """
         return self.sceneBoundingRect().center()
-    
+
     def center(self) -> QPointF:
         """
         Get the center of the layer.
@@ -76,7 +82,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def sceneBoundingRect(self) -> QRectF:
         """
         Get the bounding rectangle of the layer.
-        
+
         Returns
         -------
         QRectF
@@ -88,7 +94,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def boundingRect(self) -> QRectF:
         """
         Get the bounding rectangle of the layer.
-        
+
         Returns
         -------
         QRectF
@@ -96,11 +102,11 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
         """
         rect = self._getMaximumRect([item.boundingRect() for item in self.childItems()])
         return rect
-        
+
     def addToGroupTop(self, item: QGraphicsItem):
         """
         Add an item to the group at the top.
-        
+
         Parameters
         ----------
         item : QGraphicsItem
@@ -113,7 +119,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def removeFromGroupAndScene(self, item: QGraphicsItem):
         """
         Remove an item from the layer and the scene.
-        
+
         Parameters
         ----------
         item : QGraphicsItem
@@ -130,16 +136,16 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
         """
         for item in self.childItems():
             self.removeFromGroupAndScene(item)
-    
+
     def contains(self, point: QPoint | QPointF) -> bool:
         """
         Check if the group contains a point.
-        
+
         Parameters
         ----------
         point : QPoint or QPointF
             The point to check
-        
+
         Returns
         -------
         bool
@@ -150,7 +156,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def toPixmap(self) -> QPixmap:
         """
         Convert the group content to a QPixmap.
-        
+
         Returns
         -------
         QPixmap
@@ -174,11 +180,11 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
 
         painter.end()
         return canvas
-    
+
     def toImage(self) -> QImage:
         """
         Convert the group content to an image.
-        
+
         Returns
         -------
         QImage
@@ -190,7 +196,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def toTop(self, index: int) -> None:
         """
         Move an item to the top of the group.
-        
+
         Parameters
         ----------
         index : int
@@ -204,7 +210,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def toBottom(self, index: int) -> None:
         """
         Move an item to the bottom of the group.
-        
+
         Parameters
         ----------
         index : int
@@ -218,7 +224,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def swap(self, index1: int, index2: int) -> None:
         """
         Swap the positions of two items in the group.
-        
+
         Parameters
         ----------
         index1 : int
@@ -228,7 +234,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
         """
         item1 = self.childItems()[index1]
         item2 = self.childItems()[index2]
-        
+
         z1 = item1.zValue()
         z2 = item2.zValue()
         item1.setZValue(z2)
@@ -237,7 +243,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def _zmove(self, shift_z: float) -> None:
         """
         Shift the z-value of all items in the group.
-        
+
         Parameters
         ----------
         shift_z : float
@@ -250,7 +256,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def _zmin(self) -> float:
         """
         Get the minimum z-value of all items in the group.
-        
+
         Returns
         -------
         float
@@ -265,7 +271,7 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def _zmax(self) -> float:
         """
         Get the maximum z-value of all items in the group.
-        
+
         Returns
         -------
         float
@@ -280,17 +286,17 @@ class CustomGraphicsItemGroup(QGraphicsItemGroup):
     def _getMaximumRect(self, rects: Iterable[QRect | QRectF]) -> QRectF:
         """
         Get the maximum rectangle of all items in the group.
-        
+
         Returns
         -------
         QRectF
             The maximum rectangle of all items in the group
         """
         # Initialize the rectangle
-        topLeftX = float('inf')
-        topLeftY = float('inf')
-        bottomRightX = float('-inf')
-        bottomRightY = float('-inf')
+        topLeftX = float("inf")
+        topLeftY = float("inf")
+        bottomRightX = float("-inf")
+        bottomRightY = float("-inf")
 
         for rect in rects:
             # Get the rectangle of the item

@@ -1,8 +1,8 @@
 from __future__ import annotations
-import datetime as dt
-import time
-import numbers
 
+import datetime as dt
+import numbers
+import time
 
 # Unix time 0
 _POSIX_DATETIME_MIN = dt.datetime(year=1970, month=1, day=1, tzinfo=dt.UTC)
@@ -51,7 +51,6 @@ def is_dst(t: dt.datetime):
     stamp = time.mktime(tmp)
     lt = time.localtime(stamp)
     return lt.tm_isdst > 0
-
 
 
 def utcequal(t1: dt.time | dt.datetime, t2: dt.time | dt.datetime) -> bool:
@@ -108,8 +107,7 @@ class UnixTime:
         elif isinstance(t, numbers.Real):
             sec = float(t)
             if sec < 0:
-                raise ValueError(
-                    f"Argument 't' must not be negative, but {sec} was given.")
+                raise ValueError(f"Argument 't' must not be negative, but {sec} was given.")
 
             self._sec = sec
 
@@ -117,7 +115,7 @@ class UnixTime:
             self._sec = to_posix_timestamp(t)
 
         else:
-            raise TypeError(f"Argument 't' must be of type 'numbers.Real', 'datetime.datetime' or 'UnixTime'")
+            raise TypeError("Argument 't' must be of type 'numbers.Real', 'datetime.datetime' or 'UnixTime'")
 
     def __str__(self) -> str:
         return time.ctime(self._sec)

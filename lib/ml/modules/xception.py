@@ -9,19 +9,19 @@ a feature extractor in various computer vision tasks.
 import torch
 import torch.nn as nn
 
+from ..utils.functions import get_padding_size
+from .activations import get_act
 from .convolutions import SeparableConv2d
 from .normalizations import get_norm2d
-from .activations import get_act
-from ..utils.functions import get_padding_size
 
 
 class Xception(nn.Module):
     """
     Xception backbone architecture.
-    
+
     This class implements the Xception architecture, which is a deep convolutional
     neural network that uses depthwise separable convolutions throughout.
-    
+
     Parameters
     ----------
     mid_layers : int
@@ -44,60 +44,53 @@ class Xception(nn.Module):
         mid_stride: int = 16,
         normalization: str = "instance",
         activation: str = "relu",
-        return_branch: bool = False
+        return_branch: bool = False,
     ) -> None:
         super().__init__()
         self.return_branch = return_branch
-        
+
         if mid_stride not in (8, 16, 32, 64):
             raise ValueError(f"mid_stride must be one of (8, 16, 32, 64), got {mid_stride}")
-        
+
         # calculate stride
         layer_stride = 1
         conv1_stride = 2
         block_b_stride = 2
         block_c_stride = 2
-        layer_stride *= (conv1_stride * block_b_stride * block_c_stride)
-        
+        layer_stride *= conv1_stride * block_b_stride * block_c_stride
+
         block_a_stride = min(mid_stride // layer_stride, 2)
-        layer_stride *= block_a_stride 
-        
+        layer_stride *= block_a_stride
+
         conv2_stride = mid_stride // layer_stride
         layer_stride *= conv2_stride
 
         # entry flow
         self.entry_flow = self._EntryFlow(
-            3, 32, 728, 48,
+            3,
+            32,
+            728,
+            48,
             mid_stride=mid_stride,
             normalization=normalization,
-            activation=activation
+            activation=activation,
         )
 
         # middle flow
-        self.middle_flow = self._MiddleFlow(
-            728,
-            layer=mid_layers,
-            normalization=normalization,
-            activation=activation
-        )
+        self.middle_flow = self._MiddleFlow(728, layer=mid_layers, normalization=normalization, activation=activation)
 
         # exit flow
-        self.exit_flow = self._ExitFlow(
-            728, 1024, 1536, 2048,
-            stride=1,
-            normalization=normalization,
-            activation=activation
-        )
+        self.exit_flow = self._ExitFlow(728, 1024, 1536, 2048, stride=1, normalization=normalization, activation=activation)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """
         Forward pass through the Xception backbone.
-        
+
         Parameters
         ----------
         x : torch.Tensor
             Input tensor of shape [B, C, H, W]
-            
+
         Returns
         -------
         torch.Tensor | tuple[torch.Tensor, torch.Tensor]
@@ -109,7 +102,7 @@ class Xception(nn.Module):
         x, branch = self.entry_flow(x)
         x = self.middle_flow(x)
         x = self.exit_flow(x)
-        
+
         if self.return_branch:
             return x, branch
         return x
@@ -117,10 +110,11 @@ class Xception(nn.Module):
     class _EntryFlow(nn.Module):
         """
         Entry Flow of the Xception Model.
-        
+
         This module processes the input through the initial layers of Xception,
         including the first convolution and three separable blocks.
         """
+
         def __init__(
             self,
             in_channels: int,
@@ -129,45 +123,70 @@ class Xception(nn.Module):
             branch_size: int,
             mid_stride: int = 16,
             normalization: str = "instance",
-            activation: str = "relu"
+            activation: str = "relu",
         ) -> None:
             super().__init__()
 
             if mid_stride not in (8, 16, 32, 64):
-                raise ValueError(f"the value of mid_stride must be one of the values (8, 16, 32, 64)")
-            
+                raise ValueError("the value of mid_stride must be one of the values (8, 16, 32, 64)")
+
             layer_stride = 1
             conv1_stride = 2
             block_b_stride = 2
             block_c_stride = 2
-            layer_stride *= (conv1_stride * block_b_stride * block_c_stride)
-            
+            layer_stride *= conv1_stride * block_b_stride * block_c_stride
+
             block_a_stride = min(mid_stride // layer_stride, 2)
-            layer_stride *= block_a_stride 
-            
+            layer_stride *= block_a_stride
+
             conv2_stride = mid_stride // layer_stride
             layer_stride *= conv2_stride
-            
-            self.conv1 = nn.Conv2d(
-                in_channels, mid_channels, kernel_size=3, stride=conv1_stride, padding=1, bias=False)
+
+            self.conv1 = nn.Conv2d(in_channels, mid_channels, kernel_size=3, stride=conv1_stride, padding=1, bias=False)
 
             self.conv2 = nn.Conv2d(
-                mid_channels, mid_channels * 2, kernel_size=3, stride=conv2_stride, padding=1, bias=False)
+                mid_channels,
+                mid_channels * 2,
+                kernel_size=3,
+                stride=conv2_stride,
+                padding=1,
+                bias=False,
+            )
 
             self.block_a = Xception._SeparableBlock(
-                mid_channels * 2, mid_channels * 4, kernel_size=3, stride=block_a_stride,
-                shortcut=True, branch=False, normalization=normalization, activation=activation)
+                mid_channels * 2,
+                mid_channels * 4,
+                kernel_size=3,
+                stride=block_a_stride,
+                shortcut=True,
+                branch=False,
+                normalization=normalization,
+                activation=activation,
+            )
 
             self.block_b = Xception._SeparableBlock(
-                mid_channels * 4, mid_channels * 8, kernel_size=3, stride=block_b_stride,
-                shortcut=True, branch=True, normalization=normalization, activation=activation)
+                mid_channels * 4,
+                mid_channels * 8,
+                kernel_size=3,
+                stride=block_b_stride,
+                shortcut=True,
+                branch=True,
+                normalization=normalization,
+                activation=activation,
+            )
 
             self.block_c = Xception._SeparableBlock(
-                mid_channels * 8, out_channels, kernel_size=3, stride=block_c_stride,
-                shortcut=True, branch=False, normalization=normalization, activation=activation)
+                mid_channels * 8,
+                out_channels,
+                kernel_size=3,
+                stride=block_c_stride,
+                shortcut=True,
+                branch=False,
+                normalization=normalization,
+                activation=activation,
+            )
 
-            self.conv_to_decoder = nn.Conv2d(
-                mid_channels * 8, branch_size, kernel_size=1, stride=1, padding=0, bias=False)
+            self.conv_to_decoder = nn.Conv2d(mid_channels * 8, branch_size, kernel_size=1, stride=1, padding=0, bias=False)
 
         def forward(self, in_: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
             mid_, branch = self.block_b(self.block_a(self.conv2(self.conv1(in_))))
@@ -178,44 +197,53 @@ class Xception(nn.Module):
     class _MiddleFlow(nn.Module):
         """
         Middle Flow of the Xception model.
-        
+
         This module contains multiple separable blocks that process the features
         extracted by the Entry Flow.
         """
+
         def __init__(
             self,
             channels: int,
             layer: int = 16,
             normalization: str = "instance",
-            activation: str = "relu"
+            activation: str = "relu",
         ) -> None:
             super().__init__()
 
             self.choices = nn.ModuleDict({})
 
             for i in range(1, layer):
-                self.choices.update({
-                    f'middle{i}': Xception._SeparableBlock(
-                        channels, channels, kernel_size=3, shortcut=False, branch=False,
-                        normalization=normalization, activation=activation
-                    )
-                })
+                self.choices.update(
+                    {
+                        f"middle{i}": Xception._SeparableBlock(
+                            channels,
+                            channels,
+                            kernel_size=3,
+                            shortcut=False,
+                            branch=False,
+                            normalization=normalization,
+                            activation=activation,
+                        )
+                    }
+                )
 
             self.layer = layer
 
         def forward(self, in_: torch.Tensor) -> torch.Tensor:
             out_ = in_
             for i in range(1, self.layer):
-                out_ = self.choices[f'middle{i}'](out_)
+                out_ = self.choices[f"middle{i}"](out_)
             return out_
 
     class _ExitFlow(nn.Module):
         """
         Exit Flow of the Xception model.
-        
+
         This module processes the final features through separable blocks and
         convolutions to produce the final feature representation.
         """
+
         def __init__(
             self,
             in_channels: int,
@@ -224,20 +252,23 @@ class Xception(nn.Module):
             out_channels: int,
             stride: int = 1,
             normalization: str = "instance",
-            activation: str = "relu"
+            activation: str = "relu",
         ) -> None:
             super().__init__()
             self.block1 = Xception._SeparableBlock(
-                in_channels, mid1_channels, kernel_size=3, stride=stride,
-                shortcut=True, branch=False, normalization=normalization, activation=activation
+                in_channels,
+                mid1_channels,
+                kernel_size=3,
+                stride=stride,
+                shortcut=True,
+                branch=False,
+                normalization=normalization,
+                activation=activation,
             )
 
-            self.conv1 = SeparableConv2d(
-                mid1_channels, mid2_channels, kernel_size=3, stride=1, padding=1, bias=False)
-            self.conv2 = SeparableConv2d(
-                mid2_channels, mid2_channels, kernel_size=3, stride=1, padding=1, bias=False)
-            self.conv3 = SeparableConv2d(
-                mid2_channels, out_channels, kernel_size=3, stride=stride, padding=1, bias=False)
+            self.conv1 = SeparableConv2d(mid1_channels, mid2_channels, kernel_size=3, stride=1, padding=1, bias=False)
+            self.conv2 = SeparableConv2d(mid2_channels, mid2_channels, kernel_size=3, stride=1, padding=1, bias=False)
+            self.conv3 = SeparableConv2d(mid2_channels, out_channels, kernel_size=3, stride=stride, padding=1, bias=False)
 
         def forward(self, in_: torch.Tensor) -> torch.Tensor:
             out_ = self.conv3(self.conv2(self.conv1(self.block1(in_))))
@@ -246,10 +277,11 @@ class Xception(nn.Module):
     class _SeparableBlock(nn.Module):
         """
         Separable Block used in Xception.
-        
+
         This module implements a block of separable convolutions with optional
         shortcut connections and branch outputs.
         """
+
         def __init__(
             self,
             in_channels: int,
@@ -272,11 +304,29 @@ class Xception(nn.Module):
             self.branch = branch
 
             self.conv1 = SeparableConv2d(
-                in_channels, mid_channels, kernel_size=kernel_size, stride=1, padding=padding_size, bias=False)
+                in_channels,
+                mid_channels,
+                kernel_size=kernel_size,
+                stride=1,
+                padding=padding_size,
+                bias=False,
+            )
             self.conv2 = SeparableConv2d(
-                mid_channels, mid_channels, kernel_size=kernel_size, stride=1, padding=padding_size, bias=False)
+                mid_channels,
+                mid_channels,
+                kernel_size=kernel_size,
+                stride=1,
+                padding=padding_size,
+                bias=False,
+            )
             self.conv3 = SeparableConv2d(
-                mid_channels, out_channels, kernel_size=kernel_size, stride=stride, padding=padding_size, bias=False)
+                mid_channels,
+                out_channels,
+                kernel_size=kernel_size,
+                stride=stride,
+                padding=padding_size,
+                bias=False,
+            )
 
             self.bn1 = get_norm2d(normalization, mid_channels)
             self.bn2 = get_norm2d(normalization, mid_channels)
@@ -287,8 +337,7 @@ class Xception(nn.Module):
             self.act3 = get_act(activation)
 
             if self.shortcut:
-                self.conv_shortcut = nn.Conv2d(
-                    in_channels, out_channels, kernel_size=1, stride=stride, padding=0, bias=False)
+                self.conv_shortcut = nn.Conv2d(in_channels, out_channels, kernel_size=1, stride=stride, padding=0, bias=False)
 
         def forward(self, in_: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
             mid_1 = self.act1(self.bn1(self.conv1(in_)))
@@ -301,4 +350,4 @@ class Xception(nn.Module):
             if self.branch:
                 return out_, mid_2
 
-            return out_ 
+            return out_

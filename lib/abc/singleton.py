@@ -1,5 +1,4 @@
 class _MetaSingleton(type):
-
     __instances = {}
 
     def __call__(cls, *args, **kwargs):
@@ -13,6 +12,7 @@ class _MetaSingleton(type):
 class Singleton(metaclass=_MetaSingleton):
     """
     This class represents Singleton pattern.
-    All classes inheriting this becomes singleton.     
+    All classes inheriting this becomes singleton.
     """
+
     pass

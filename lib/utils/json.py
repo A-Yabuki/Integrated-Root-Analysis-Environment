@@ -1,29 +1,28 @@
 """
-json module for dataclass instances. 
-It provides functions to encode and decode dataclass instances to and from JSON format. 
-The module supports nested dataclasses, optional fields, lists, sets, dictionaries, tuples, enums, and primitive types. 
+json module for dataclass instances.
+It provides functions to encode and decode dataclass instances to and from JSON format.
+The module supports nested dataclasses, optional fields, lists, sets, dictionaries, tuples, enums, and primitive types.
 It also provides functions to read from and write to files.
 """
 
-from collections import namedtuple
-from datetime import datetime
-from dateutil import parser
-from enum import Enum, IntEnum, StrEnum
 import json
 import os
-from dataclasses import is_dataclass, fields, Field
-from typing import (
-    get_origin, get_args, get_type_hints,
-    Any, Union, Protocol, ClassVar
-)
+from dataclasses import Field, fields, is_dataclass
+from datetime import datetime
+from enum import Enum, IntEnum, StrEnum
 from types import NoneType, UnionType
+from typing import Any, ClassVar, Protocol, Union, get_args, get_origin, get_type_hints
+
+from dateutil import parser
 
 
 class DataclassInstance(Protocol):
     """
     Protocol for dataclass instances.
     """
+
     __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
+
 
 def _is_optional(tp: type) -> bool:
     return get_origin(tp) in (Union, UnionType) and NoneType in get_args(tp)
@@ -36,13 +35,13 @@ def _decode_value(tp: type, value: Any) -> Any:
 
     - User defined types
         - dataclass
-    
+
     - Sequences
         - List
         - set
         - dict
         - tuple
-    
+
     - combined types
         - Optional
         - Union
@@ -59,7 +58,7 @@ def _decode_value(tp: type, value: Any) -> Any:
         The type to decode to
     value : Any
         The value to decode
-    
+
     Returns
     -------
     Any
@@ -102,10 +101,7 @@ def _decode_value(tp: type, value: Any) -> Any:
     # dict
     if origin is dict:
         key_type, val_type = args
-        return {
-            _decode_value(key_type, k): _decode_value(val_type, v)
-            for k, v in value.items()
-        }
+        return {_decode_value(key_type, k): _decode_value(val_type, v) for k, v in value.items()}
 
     # tuple
     if origin is tuple:
@@ -139,13 +135,13 @@ def _decode_value(tp: type, value: Any) -> Any:
         else:
             raise TypeError(f"cannot decode {value} as {tp}")
 
-    # bool    
+    # bool
     if tp is bool:
         if type(value) is bool:
             return value
         else:
             raise TypeError(f"cannot decode {value} as {tp}")
-    
+
     # str
     if tp is str:
         if type(value) is str:
@@ -153,7 +149,7 @@ def _decode_value(tp: type, value: Any) -> Any:
         else:
             raise TypeError(f"cannot decode {value} as {tp}")
 
-    # Any     
+    # Any
     return value
 
 
@@ -166,7 +162,7 @@ def _decode_dataclass(cls: type, data: dict) -> DataclassInstance:
         The dataclass type to decode to
     data : dict
         The dictionary to decode from
-    
+
     Returns
     -------
     DataclassInstance
@@ -185,10 +181,10 @@ def _decode_dataclass(cls: type, data: dict) -> DataclassInstance:
 
         if name in data:
             kwargs[name] = _decode_value(tp, data[name])
-        
+
         elif not _is_optional(tp) or tp is NoneType:
             raise KeyError(f"Key: {name} is required, but not found. You must assign a value of type: {tp} to the key.")
-    
+
     return cls(**kwargs)
 
 
@@ -196,16 +192,16 @@ def _encode_value(tp: type, value: Any) -> Any:
     """
     Encode a value to a JSON-serializable format.
     This function supports the following types:
-    
+
     - User defined types
         - dataclass
-    
+
     - Sequences
         - List
         - set
         - dict
         - tuple
-    
+
     - combined types
         - Optional
         - Union
@@ -222,7 +218,7 @@ def _encode_value(tp: type, value: Any) -> Any:
         The type to encode to
     value : Any
         The value to encode
-    
+
     Returns
     -------
     Any
@@ -231,7 +227,7 @@ def _encode_value(tp: type, value: Any) -> Any:
     origin = get_origin(tp)
     args = get_args(tp)
 
-     # None
+    # None
     if value is None:
         return None
 
@@ -262,10 +258,7 @@ def _encode_value(tp: type, value: Any) -> Any:
     # dict
     if origin is dict:
         key_type, val_type = args
-        return {
-            _encode_value(key_type, k): _encode_value(val_type, v)
-            for k, v in value.items()
-        }
+        return {_encode_value(key_type, k): _encode_value(val_type, v) for k, v in value.items()}
 
     # tuple
     if origin is tuple:
@@ -294,7 +287,7 @@ def _encode_dataclass(src: DataclassInstance) -> dict[str, Any]:
     ----------
     src : DataclassInstance
         The dataclass instance to encode
-    
+
     Returns
     -------
     dict[str, Any]
@@ -323,7 +316,7 @@ def from_dict(cls: type, src: dict) -> DataclassInstance:
         The dataclass type to decode to
     src : dict
         The dictionary to decode from
-    
+
     Returns
     -------
     DataclassInstance
@@ -341,7 +334,7 @@ def from_str(cls: type, src: str) -> DataclassInstance:
         The dataclass type to decode to
     src : str
         The JSON string to decode from
-    
+
     Returns
     -------
     DataclassInstance
@@ -360,7 +353,7 @@ def from_file(cls: type, src: Union[bytes, str, os.PathLike]) -> DataclassInstan
         The dataclass type to decode to
     src : str
         The JSON file to decode from
-    
+
     Returns
     -------
     DataclassInstance
@@ -379,7 +372,7 @@ def to_dict(src: DataclassInstance) -> dict[str, Any]:
     ----------
     src : DataclassInstance
         The dataclass instance to encode
-    
+
     Returns
     -------
     dict[str, Any]
@@ -395,7 +388,7 @@ def to_str(src: DataclassInstance) -> str:
     ----------
     src : DataclassInstance
         The dataclass instance to encode
-    
+
     Returns
     -------
     str

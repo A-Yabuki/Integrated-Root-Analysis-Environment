@@ -1,9 +1,10 @@
-from functools import reduce
 import os
 import typing
+from functools import reduce
 
 import numpy as np
 import torch
+
 
 def ddp_setup(rank: int, world_size: int):
     """
@@ -38,7 +39,7 @@ def try_gpu(e: torch.Tensor | torch.nn.Module) -> torch.Tensor | torch.nn.Module
     Parameters
     ----------
     e: Tensor | Module
-    
+
     Returns
     -------
     out: Tensor | Module
@@ -47,15 +48,13 @@ def try_gpu(e: torch.Tensor | torch.nn.Module) -> torch.Tensor | torch.nn.Module
         # non_blocking...
         # allows cpu to do other tasks
         # while transmitting data between CPU and GPU.
-        return e.to('cuda', non_blocking=True)
-        
+        return e.to("cuda", non_blocking=True)
+
     return e
 
 
-def safe_cat(xs: typing.Iterable[torch.Tensor], dim: int=1) -> torch.Tensor:
-    """
-    
-    """
+def safe_cat(xs: typing.Iterable[torch.Tensor], dim: int = 1) -> torch.Tensor:
+    """ """
     dtype = reduce(torch.promote_types, (x.dtype for x in xs))
     xs = [x.to(dtype) for x in xs]
     return torch.cat(xs, dim=dim)
@@ -64,18 +63,18 @@ def safe_cat(xs: typing.Iterable[torch.Tensor], dim: int=1) -> torch.Tensor:
 def get_same_padding_size(in_size: int, kernel_size: int, stride: int) -> int:
     """
     Calculate padding size to be the same as input size.
-    
+
     Parameters
     ----------
     in_size: int
         input size. must be even.
-    
+
     kernel_size: int
         kernel size. must be odd.
-    
+
     stride: int
         stride
-        
+
     Returns
     -------
     padding_size: int
@@ -86,12 +85,12 @@ def get_same_padding_size(in_size: int, kernel_size: int, stride: int) -> int:
 def get_padding_size(kernel_size: int) -> int:
     """
     Calculate padding size.
-    
+
     Parameters
     ----------
     kernel_size: int
         kernel size. must be odd.
-        
+
     Returns
     -------
     padding_size: int
@@ -102,18 +101,18 @@ def get_padding_size(kernel_size: int) -> int:
 def get_out_size(in_size: int, kernel_size: int, stride: int) -> int:
     """
     Calculate output size.
-    
+
     Parameters
     ----------
     in_size: int
         input size. must be even.
-    
+
     kernel_size: int
         kernel size. must be odd.
-    
+
     stride: int
         stride
-        
+
     Returns
     -------
     out_size: int
@@ -174,8 +173,8 @@ class EarlyStopping:
         patience: int = 5,
         verbose: bool = False,
         delta: float = 0.0,
-        path: str = 'checkpoint.pt',
-        trace_func: typing.Callable[[str], None] = print
+        path: str = "checkpoint.pt",
+        trace_func: typing.Callable[[str], None] = print,
     ) -> None:
         self.patience: int = patience
         self.verbose: bool = verbose
@@ -206,7 +205,7 @@ class EarlyStopping:
             self._save_checkpoint(val_loss, model)
         elif score < self.best_score + self.delta:
             self.counter += 1
-            self.trace_func(f'EarlyStopping counter: {self.counter} / {self.patience}')
+            self.trace_func(f"EarlyStopping counter: {self.counter} / {self.patience}")
             if self.counter >= self.patience:
                 self.early_stop = True
         else:
@@ -226,7 +225,7 @@ class EarlyStopping:
             Model to save.
         """
         if self.verbose:
-            self.trace_func(f'Validation loss decreased ({self.val_loss_min:.6f} → {val_loss:.6f}). Saving model...')
+            self.trace_func(f"Validation loss decreased ({self.val_loss_min:.6f} → {val_loss:.6f}). Saving model...")
         torch.save(model.state_dict(), self.path)
         self.val_loss_min = val_loss
         self.best_model_state = model.state_dict()

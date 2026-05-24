@@ -1,10 +1,11 @@
-import torch.nn as nn
-import torch.nn.functional as F
-import torch
 import typing
 
-from .convolutions import SeparableConv2d
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
 from ..utils.functions import safe_cat
+from .convolutions import SeparableConv2d
 
 
 class AtrousSpatialPyramidPooling2d(nn.Module):
@@ -18,7 +19,7 @@ class AtrousSpatialPyramidPooling2d(nn.Module):
         stride: int | tuple[int, int],
         dilations: typing.Sequence[int] | typing.Sequence[tuple[int, int]],
         bias: bool = False,
-        padding_mode: str = 'zeros',
+        padding_mode: str = "zeros",
         device: typing.Any = None,
         dtype: typing.Any = None,
     ) -> None:
@@ -48,22 +49,44 @@ class AtrousSpatialPyramidPooling2d(nn.Module):
 
         self.pyramids = nn.ModuleDict()
         self.pyramids.add_module(
-                f"{self._layer_prefix}{0}",
-                nn.Conv2d(
-                    in_channels, out_channels, kernel_size=1, stride=1, padding=0,
-                    bias=False, device=device, dtype=dtype
-                ))
+            f"{self._layer_prefix}{0}",
+            nn.Conv2d(
+                in_channels,
+                out_channels,
+                kernel_size=1,
+                stride=1,
+                padding=0,
+                bias=False,
+                device=device,
+                dtype=dtype,
+            ),
+        )
 
         for i, dilation in enumerate(dilations, start=1):
             self.pyramids.add_module(
                 f"{self._layer_prefix}{i}",
                 SeparableConv2d(
-                    in_channels, out_channels, kernel_size=kernel_size, stride=stride, padding=dilation,
-                    dilation=dilation, bias=bias, padding_mode=padding_mode, device=device, dtype=dtype
-                ))
+                    in_channels,
+                    out_channels,
+                    kernel_size=kernel_size,
+                    stride=stride,
+                    padding=dilation,
+                    dilation=dilation,
+                    bias=bias,
+                    padding_mode=padding_mode,
+                    device=device,
+                    dtype=dtype,
+                ),
+            )
 
         self.conv_encoder_output = nn.Conv2d(
-            (out_channels * 4 + in_channels), out_channels, kernel_size=1, bias=bias, device=device, dtype=dtype)
+            (out_channels * 4 + in_channels),
+            out_channels,
+            kernel_size=1,
+            bias=bias,
+            device=device,
+            dtype=dtype,
+        )
 
     def forward(self, in_: torch.Tensor) -> torch.Tensor:
         """
@@ -93,7 +116,7 @@ class AtrousSpatialPyramidPooling2d(nn.Module):
         return out_
 
 
-class KernelSharingAtrousSpatialPyramidPooling2d(AtrousSpatialPyramidPooling2d):  
+class KernelSharingAtrousSpatialPyramidPooling2d(AtrousSpatialPyramidPooling2d):
     def __init__(
         self,
         in_channels: int,
@@ -102,9 +125,9 @@ class KernelSharingAtrousSpatialPyramidPooling2d(AtrousSpatialPyramidPooling2d):
         stride: int | tuple[int, int],
         dilations: typing.Sequence[int] | typing.Sequence[tuple[int, int]],
         bias: bool = False,
-        padding_mode: str = 'zeros',
+        padding_mode: str = "zeros",
         device: typing.Any = None,
-        dtype: typing.Any = None
+        dtype: typing.Any = None,
     ) -> None:
         """
         Kernel Sharing Atrous Spatial Pyramid Pooling
@@ -130,10 +153,17 @@ class KernelSharingAtrousSpatialPyramidPooling2d(AtrousSpatialPyramidPooling2d):
         dtype: Any
         """
         super(KernelSharingAtrousSpatialPyramidPooling2d, self).__init__(
-                in_channels, out_channels, kernel_size, stride, dilations, bias,
-                padding_mode, device, dtype
-            )
+            in_channels,
+            out_channels,
+            kernel_size,
+            stride,
+            dilations,
+            bias,
+            padding_mode,
+            device,
+            dtype,
+        )
 
         self.shared_weight = list(self.pyramids.values())[1].depth_wise_conv.weight
         for pyramid in list(self.pyramids.values())[2:]:
-            pyramid.depth_wise_conv.weight  = self.shared_weight
+            pyramid.depth_wise_conv.weight = self.shared_weight

@@ -5,19 +5,23 @@ The LabelingWidget class adds the ability to draw on top of the image using a pe
 """
 
 from __future__ import annotations
+
 from enum import IntEnum
 from pathlib import Path
+
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPen, QPainterPath, QMouseEvent
-from PySide6.QtWidgets import QWidget, QGraphicsScene, QGraphicsPathItem, QGraphicsPixmapItem
-from .image_viewer import ImageViewer
+from PySide6.QtGui import QColor, QMouseEvent, QPainterPath, QPen
+from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsScene, QWidget
+
 from ..components.graphics import CustomGraphicsItemGroup
 from ..components.shortcut import ShortcutManager
+from .image_viewer import ImageViewer
+
 
 class LabelingWidget(ImageViewer):
     """
     A graphics view widget for labeling images.
-    
+
     Parameters
     ----------
     scene : QGraphicsScene | None, optional
@@ -25,6 +29,7 @@ class LabelingWidget(ImageViewer):
     parent : QWidget | None, optional
         The parent widget.
     """
+
     class Mode(IntEnum):
         SELECT = 0
         LABELING = 1
@@ -41,8 +46,12 @@ class LabelingWidget(ImageViewer):
         self._color = Qt.white
         self._width = 3
         self._pen = QPen(
-            self._color, self._width,
-            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            self._color,
+            self._width,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
         self._redoStack = CustomGraphicsItemGroup()
 
         self._shortcutManager = ShortcutManager(self)
@@ -54,7 +63,7 @@ class LabelingWidget(ImageViewer):
     def setMode(self, mode: LabelingWidget.Mode) -> None:
         """
         Set the mode of the labeling widget.
-        
+
         Parameters
         ----------
         mode : LabelingWidget.Mode
@@ -106,7 +115,7 @@ class LabelingWidget(ImageViewer):
     def saveLabel(self, filePath: str) -> None:
         """
         Save the content of a layer to an image file.
-        
+
         Parameters
         ----------
         filePath : str
@@ -120,7 +129,7 @@ class LabelingWidget(ImageViewer):
     def canUndo(self) -> bool:
         """
         Check if there are operations to undo.
-        
+
         Returns
         -------
         bool
@@ -131,7 +140,7 @@ class LabelingWidget(ImageViewer):
     def canRedo(self) -> bool:
         """
         Check if there are operations to redo.
-        
+
         Returns
         -------
         bool
@@ -171,7 +180,7 @@ class LabelingWidget(ImageViewer):
         if self._mode == LabelingWidget.Mode.SELECT:
             super().mousePressEvent(event)
             return
-        
+
         if self._mode == LabelingWidget.Mode.LABELING:
             if event.button() == Qt.LeftButton:
                 self._isDrawing = True
@@ -215,7 +224,7 @@ class LabelingWidget(ImageViewer):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         """
         Handle mouse release events.
-        
+
         Parameters
         ----------
         event : QMouseEvent
@@ -233,7 +242,7 @@ class LabelingWidget(ImageViewer):
                     path = self._currentPath.path()
                     path.lineTo(scenePos)
                     self._currentPath.setPath(path)
-            
+
                 self._isDrawing = False
                 self._currentPath = None
                 event.accept()

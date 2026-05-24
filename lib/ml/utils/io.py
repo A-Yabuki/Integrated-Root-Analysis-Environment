@@ -1,9 +1,10 @@
 import subprocess
 import typing
 import webbrowser
+
 import torch
-from torch.utils.tensorboard import SummaryWriter
 from torch import nn
+from torch.utils.tensorboard import SummaryWriter
 
 
 def write_tfevents(model: nn.Module, sample_input: typing.Any, out_path: str) -> None:

@@ -1,9 +1,10 @@
-import cv2
 import itertools
+import typing
+
+import cv2
 import numpy as np
 import numpy.typing as npt
 import scipy
-import typing
 
 from . import feature
 
@@ -34,8 +35,7 @@ def affine(src: npt.NDArray[np.uint8], angle: int, scale: float):
     return dst
 
 
-def fit(src: npt.NDArray[np.uint8], base: npt.NDArray[np.uint8]) \
-        -> tuple[npt.NDArray[np.uint8], tuple[int, int]]:
+def fit(src: npt.NDArray[np.uint8], base: npt.NDArray[np.uint8]) -> tuple[npt.NDArray[np.uint8], tuple[int, int]]:
     """
     Using the Phase Only Correlation method,
     apply affine transforms so that the coordinates of the subject in the image are the same.
@@ -88,8 +88,7 @@ def crop(src: npt.NDArray[np.uint8], crop_height: int, crop_width: int) -> list[
     crop_pos_vertical = range(crop_height, height, crop_height)
     crop_pos_horizontal = range(crop_width, width, crop_width)
     cropped_srcs = np.split(src, crop_pos_vertical, axis=0)
-    dst = itertools.chain.from_iterable(
-        [np.split(cropped_image, crop_pos_horizontal, axis=1) for cropped_image in cropped_srcs])
+    dst = itertools.chain.from_iterable([np.split(cropped_image, crop_pos_horizontal, axis=1) for cropped_image in cropped_srcs])
     return dst
 
 
@@ -139,8 +138,7 @@ def chunk(src: npt.NDArray[np.uint8], height: int, width: int) -> npt.NDArray[np
         return src.reshape(num_chunks_y, num_chunks_x, height, width, channels)
 
 
-def b_spline_transform(src: npt.NDArray[np.uint8], displacement_field: npt.NDArray[np.uint8], order:int = 3) \
-        -> npt.NDArray[np.uint8]:
+def b_spline_transform(src: npt.NDArray[np.uint8], displacement_field: npt.NDArray[np.uint8], order: int = 3) -> npt.NDArray[np.uint8]:
     """
     Map the input array to new coordinates by B-Spline interpolation
 
@@ -161,13 +159,13 @@ def b_spline_transform(src: npt.NDArray[np.uint8], displacement_field: npt.NDArr
         result
     """
     # create coordinates for the output image.
-    coordinates = np.meshgrid(*[np.arange(size) for size in src.shape], indexing='ij')
+    coordinates = np.meshgrid(*[np.arange(size) for size in src.shape], indexing="ij")
 
     # apply displacement filed
     coordinates = np.array(coordinates) + displacement_field
 
     # apply transform
-    transformed = scipy.ndimage.map_coordinates(src, coordinates, order=order, mode='reflect', prefilter=True)
+    transformed = scipy.ndimage.map_coordinates(src, coordinates, order=order, mode="reflect", prefilter=True)
 
     return transformed
 
@@ -186,8 +184,8 @@ def elastic_linear_registration(fixed: npt.NDArray[np.uint8], moving: npt.NDArra
     warped: npt.NDArray[np.uint8]
         warped 'moving'
     """
-    fixed_kps, fixed_fds = feature.detect_kps_and_compute_fds(fixed, 'akaze')
-    moving_kps, moving_fds = feature.detect_kps_and_compute_fds(moving, 'akaze')
+    fixed_kps, fixed_fds = feature.detect_kps_and_compute_fds(fixed, "akaze")
+    moving_kps, moving_fds = feature.detect_kps_and_compute_fds(moving, "akaze")
 
     # Brute Force matching
     # crossCheck...
@@ -195,15 +193,14 @@ def elastic_linear_registration(fixed: npt.NDArray[np.uint8], moving: npt.NDArra
     # > trainDescriptors is searched for the closest feature points to queryDescriptors,
     # > and matching is determined only if the results are consistent between the two.
     # > If there are multiple features with the same distance, the queryDescriptors will be used.
-    bf = cv2.BFMatcher(cv2.NORM_HAMMING)#, crossCheck=True)
+    bf = cv2.BFMatcher(cv2.NORM_HAMMING)  # , crossCheck=True)
 
     # apply k-nearest neighbor algorithm
     # DMatch...
     # > distance: the distance between feature descriptors.
     # > queryIdx: query descriptors (when give arguments as match(desc1, desc2), this is the index of desc1)
     # > trainIdx: train descriptors (when give arguments as match(desc1, desc2), this is the index of desc2)
-    matches: typing.Sequence[typing.Sequence[cv2.DMatch]] \
-        = bf.knnMatch(fixed_fds, moving_fds, k=2)
+    matches: typing.Sequence[typing.Sequence[cv2.DMatch]] = bf.knnMatch(fixed_fds, moving_fds, k=2)
 
     # ratio test
     # > When matching by 2 nearest neighbor search,
@@ -216,18 +213,14 @@ def elastic_linear_registration(fixed: npt.NDArray[np.uint8], moving: npt.NDArra
             good_matches.append([m])
 
     # select kps
-    fixed_matched_kps = np.float32(
-        [fixed_kps[m[0].queryIdx].pt for m in good_matches]).reshape(-1, 1, 2)
+    fixed_matched_kps = np.float32([fixed_kps[m[0].queryIdx].pt for m in good_matches]).reshape(-1, 1, 2)
 
-    moving_matched_kps = np.float32(
-        [moving_kps[m[0].trainIdx].pt for m in good_matches]).reshape(-1, 1, 2)
+    moving_matched_kps = np.float32([moving_kps[m[0].trainIdx].pt for m in good_matches]).reshape(-1, 1, 2)
 
     # calculate homography
-    H, status = cv2.findHomography(
-        fixed_matched_kps, moving_matched_kps, cv2.RANSAC, 5.0)
+    H, status = cv2.findHomography(fixed_matched_kps, moving_matched_kps, cv2.RANSAC, 5.0)
 
     # warp transform
-    warped = cv2.warpPerspective(
-        moving, H, (moving.shape[1], moving.shape[0]))
+    warped = cv2.warpPerspective(moving, H, (moving.shape[1], moving.shape[0]))
 
     return warped

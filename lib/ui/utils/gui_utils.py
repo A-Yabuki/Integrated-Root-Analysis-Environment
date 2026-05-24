@@ -9,8 +9,7 @@ import numpy.typing as npt
 from PySide6 import QtGui as Qtg
 
 
-def qimage_to_numpy_array(
-        qimage: Qtg.QImage, f: "Qtg.QImage.Format" = Qtg.QImage.Format_RGB888) -> npt.NDArray[np.uint8]:
+def qimage_to_numpy_array(qimage: Qtg.QImage, f: "Qtg.QImage.Format" = Qtg.QImage.Format_RGB888) -> npt.NDArray[np.uint8]:
     """
     Convert QImage to numpy array (h, w, RGB)
 

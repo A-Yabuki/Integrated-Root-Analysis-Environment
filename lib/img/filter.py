@@ -1,5 +1,6 @@
-import cv2
 import math
+
+import cv2
 import numpy as np
 import numpy.typing as npt
 import scipy
@@ -79,45 +80,45 @@ def sharpen(src: npt.NDArray[np.uint8], ksize: int = 3, k: float = 2.0) -> npt.N
     Apply unsharp masking.
 
     unsharp mask = equal filter - {(equal filter - smoothing filter) * k}
-    
+
     let ksize = 3, unsharp mask is as follows
         [[0,0,0]]   [[1/9,1/9,1/9]]
         [[0,1,0]] - [[1/9,1/9,1/9]]
         [[0,0,0]]   [[1/9,1/9,1/9]]
-    
+
     Parameters
     ----------
     src : np.ndarray[np.uint8] 2D, 3D
-    
+
     ksize: int
         kernel size
-    
+
     k : float
         coefficient (default = 2.0)
-    
+
     Returns
     -------
     dst : np.ndarray[np.uint8] 2D, 3D
     """
     if ksize % 2 == 0:
         raise ValueError("Assertion failed: ksize is odd")
-    
-    msize = ksize ** 2
-    
+
+    msize = ksize**2
+
     # unsharp mask
     sharp_operator = np.ones((ksize, ksize), dtype=np.float64) * (-k / msize)
-    
-    ycenter = xcenter = math.ceil(ksize/2)
-    sharp_operator[ycenter, xcenter] = ((msize - 1) * k / msize)
-    
+
+    ycenter = xcenter = math.ceil(ksize / 2)
+    sharp_operator[ycenter, xcenter] = (msize - 1) * k / msize
+
     # apply unsharp mask to the given image.
     filtered = cv2.filter2D(src, -1, sharp_operator)
     dst = cv2.convertScaleAbs(filtered)
-    
+
     return dst
 
 
-def b_spline(src: npt.NDArray[np.uint8], order:int = 3) -> npt.NDArray[np.uint8]:
+def b_spline(src: npt.NDArray[np.uint8], order: int = 3) -> npt.NDArray[np.uint8]:
     """
     Apply B-spline filter
     Parameters

@@ -14,8 +14,8 @@ def cvt_numeric_string_to_integer(value: str) -> list[typing.Any]:
     parts : list[Any]
         elements ... [str, int, str, int, ...]
     """
-    
-    numbers = re.compile(r'(\d+)')
+
+    numbers = re.compile(r"(\d+)")
     parts = numbers.split(value)
     parts[1::2] = map(int, parts[1::2])
     return parts

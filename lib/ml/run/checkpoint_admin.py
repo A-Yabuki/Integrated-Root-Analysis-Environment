@@ -7,26 +7,25 @@ Extend file naming rules, metadata assembly, or types as needed.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import datetime
-import os
 from pathlib import Path
-from typing import Any
 
 from torch import nn
 
 from ..container.checkpoint import CheckPoint
 from ..container.meta import (
+    EarlyStopSetting,
     InputSetting,
+    LossSetting,
     ModelSetting,
+    OptimizerSetting,
     TrainingGenre,
     TrainingMeta,
     TrainingResult,
     TrainingSetting,
     TrainingType,
-    EarlyStopSetting,
-    LossSetting,
-    OptimizerSetting,
 )
 from .trainer import IntermediateTrainingResult, IntermediateValidationResult
 

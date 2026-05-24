@@ -1,6 +1,7 @@
+from typing import Any
+
 import torch
 import torch.nn as nn
-from typing import Any
 
 
 class SeparableConv2d(nn.Module):
@@ -13,9 +14,9 @@ class SeparableConv2d(nn.Module):
         padding: str | int | tuple[int, int] = 0,
         dilation: int | tuple[int, int] = 1,
         bias: bool = False,
-        padding_mode: str = 'zeros',
+        padding_mode: str = "zeros",
         device: Any = None,
-        dtype: Any = None
+        dtype: Any = None,
     ) -> None:
         """
         Separable Convolution 2D
@@ -46,11 +47,29 @@ class SeparableConv2d(nn.Module):
         super(SeparableConv2d, self).__init__()
 
         self.depth_wise_conv = nn.Conv2d(
-            in_channels, in_channels, kernel_size=kernel_size, stride=stride, padding=padding,
-            dilation=dilation, groups=in_channels, bias=bias, padding_mode=padding_mode, device=device, dtype=dtype)
+            in_channels,
+            in_channels,
+            kernel_size=kernel_size,
+            stride=stride,
+            padding=padding,
+            dilation=dilation,
+            groups=in_channels,
+            bias=bias,
+            padding_mode=padding_mode,
+            device=device,
+            dtype=dtype,
+        )
 
         self.point_wise_conv = nn.Conv2d(
-            in_channels, out_channels, kernel_size=1, stride=1, padding=0, bias=bias, device=device, dtype=dtype)
+            in_channels,
+            out_channels,
+            kernel_size=1,
+            stride=1,
+            padding=0,
+            bias=bias,
+            device=device,
+            dtype=dtype,
+        )
 
     def forward(self, in_: torch.Tensor) -> torch.Tensor:
         out_ = self.depth_wise_conv(in_)
@@ -68,9 +87,9 @@ class ConvTransposePixelShuffle2d(nn.Module):
         padding: str | int | tuple[int, int] = 0,
         dilation: int | tuple[int, int] = 1,
         bias: bool = False,
-        padding_mode: str = 'zeros',
+        padding_mode: str = "zeros",
         device: Any = None,
-        dtype: Any = None
+        dtype: Any = None,
     ) -> None:
         """
         Upsample with Pixel Shuffle
@@ -95,12 +114,21 @@ class ConvTransposePixelShuffle2d(nn.Module):
         device: Any
         dtype: Any
         """
-        
+
         super(ConvTransposePixelShuffle2d, self).__init__()
 
         self.conv = nn.Conv2d(
-            in_channels, out_channels*(stride**2), kernel_size=kernel_size, stride=1, padding=padding,
-            bias=bias, dilation=dilation, padding_mode=padding_mode, device=device, dtype=dtype)
+            in_channels,
+            out_channels * (stride**2),
+            kernel_size=kernel_size,
+            stride=1,
+            padding=padding,
+            bias=bias,
+            dilation=dilation,
+            padding_mode=padding_mode,
+            device=device,
+            dtype=dtype,
+        )
 
         self.pxshuf = nn.modules.PixelShuffle(stride)
 

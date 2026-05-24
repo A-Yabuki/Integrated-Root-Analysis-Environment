@@ -12,9 +12,9 @@ References
     https://arxiv.org/abs/1905.02244
 """
 
-import torchvision.models as models
-import torch.nn as nn
 import torch
+import torch.nn as nn
+import torchvision.models as models
 
 
 class MobileNetV3Small(nn.Module):

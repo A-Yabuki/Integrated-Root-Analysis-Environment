@@ -9,15 +9,15 @@ class DualRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
     def __init__(
         self,
         filename: str,
-        when: str = 'D',
+        when: str = "D",
         interval: int = 1,
         backupCount: int = 10,
-        maxBytes: int =10 * 1024 * 1024,
+        maxBytes: int = 10 * 1024 * 1024,
         encoding: str | None = None,
-        delay: bool =False,
+        delay: bool = False,
         utc: bool = False,
         atTime: datetime.time | None = None,
-        errors: str | None = None
+        errors: str | None = None,
     ):
         """
         TimedRotating happens based on the product of when and interval.
@@ -57,8 +57,16 @@ class DualRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
             'replace': escape characters which couldn't encode.
         """
         super().__init__(
-            filename, when=when, interval=interval, backupCount=backupCount,
-            encoding=encoding, delay=delay, utc=utc, atTime=atTime, errors=errors)
+            filename,
+            when=when,
+            interval=interval,
+            backupCount=backupCount,
+            encoding=encoding,
+            delay=delay,
+            utc=utc,
+            atTime=atTime,
+            errors=errors,
+        )
         self.maxBytes = maxBytes
         # instance-specific lock to prevent multiple threads from rolling over simultaneously
         self._rollover_lock = threading.Lock()
@@ -99,7 +107,7 @@ class DualRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
                 self.stream.close()  # Close the current log file safely
             except Exception:
                 raise
-                #logging.warning(f"Failed to close log file: {e}")
+                # logging.warning(f"Failed to close log file: {e}")
 
             current_time = int(time.time())
 

@@ -1,9 +1,10 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Union
 from enum import StrEnum, auto
-from .data import MLClass
+from typing import Any, Union
+
 from ...utils.deco import validate_dataclass
+from .data import MLClass
 
 
 class TrainingType(StrEnum):

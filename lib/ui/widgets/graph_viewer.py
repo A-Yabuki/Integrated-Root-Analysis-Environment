@@ -14,12 +14,13 @@ GraphViewer
 
 import pandas as pd
 from PySide6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis
-from PySide6.QtWidgets import QWidget, QVBoxLayout
-from PySide6.QtGui import QPainter
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from ..components.notif import QtUpdateNotifier
 from ...utils.transfer import Packet
+from ..components.notif import QtUpdateNotifier
+
 
 class OnlineLineChart:
     """
@@ -46,6 +47,7 @@ class OnlineLineChart:
     chart : QChart
         The underlying Qt chart object
     """
+
     def __init__(
         self,
         xLabel: str,
@@ -82,18 +84,15 @@ class OnlineLineChart:
     def initialized(self) -> bool:
         return self._initialized
 
-
     @property
     def data(self) -> pd.DataFrame:
         if self._data is None:
             return None
         return self._data.copy(True)
 
-
     @property
     def chart(self) -> QChart:
         return self._chart
-
 
     def _setupChart(self):
         """
@@ -116,7 +115,6 @@ class OnlineLineChart:
         self._axisY.setTitleText(self._yLabel)
         self._chart.addAxis(self._axisX, Qt.AlignBottom)
         self._chart.addAxis(self._axisY, Qt.AlignLeft)
-
 
     def initialize(self, df: pd.DataFrame):
         """
@@ -144,7 +142,6 @@ class OnlineLineChart:
 
         self.append(df)
         self._initialized = True
-
 
     def append(self, df: pd.DataFrame):
         """
@@ -177,7 +174,6 @@ class OnlineLineChart:
             all_x = self._data[self._xName].values
             if len(all_x) > 0:
                 self._axisX.setRange(min(all_x), max(all_x))
-
 
     def clear(self) -> None:
         """
@@ -223,7 +219,6 @@ class GraphViewer(QWidget):
         self._setupMouseEvents()
         self.notifier.updated.connect(self._updateGraph)
 
-
     def _setupUi(self, chart: OnlineLineChart):
         """
         Initialize the graph viewer widget.
@@ -234,14 +229,13 @@ class GraphViewer(QWidget):
             The chart to be displayed
         """
         layout = QVBoxLayout(self)
-        
+
         self.chart = chart
         self.chartView = QChartView(self.chart.chart)
         self.chartView.setRenderHint(QPainter.Antialiasing)
         self.chartView.setFixedSize(640, 480)
 
         layout.addWidget(self.chartView)
-
 
     def _setupMouseEvents(self):
         """
@@ -253,7 +247,6 @@ class GraphViewer(QWidget):
         self.chartView.setRubberBand(QChartView.RectangleRubberBand)
         self.chartView.setInteractive(True)
 
-
     def _updateGraph(self, packet: Packet):
         """
         Update the graph with new data.
@@ -263,15 +256,13 @@ class GraphViewer(QWidget):
         packet : Packet
             The data packet containing the DataFrame and metadata.
         """
-        
+
         if not self.chart.initialized or (packet.header.partial is True and packet.header.seq_no == 0):
             self.chart.initialize(packet.data.data)
             self.setChart(self.chart.chart)
-        
+
         else:
             self.chart.append(packet.data.data)
-        
-
 
     def setChart(self, chart: OnlineLineChart):
         """

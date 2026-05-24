@@ -8,20 +8,22 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QMovie
 from PySide6.QtWidgets import QLabel, QWidget
 
+
 class AnimatedSplash(QWidget):
     """
     AnimatedSplash class
 
     This class creates a splash screen that displays an animated GIF image.
     """
-    def __init__(self, filepath: str, duration: int=3000, parent: QWidget=None) -> None:
+
+    def __init__(self, filepath: str, duration: int = 3000, parent: QWidget = None) -> None:
         """
         Animated splash screen with a GIF image.
-        
+
         PyQt's default splash screen does not support animated GIFs, so this custom widget
         uses a QLabel with a QMovie to display the GIF animation. The splash screen will
         automatically close after a specified duration.
-        
+
         Parameters
         ----------
         filepath : str

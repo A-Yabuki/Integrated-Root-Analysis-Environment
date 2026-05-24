@@ -1,7 +1,9 @@
 import numpy as np
 import pytest
-from lib.logic.timeseries import l1_trend
+
 from lib.logic.exceptions import UnsuitableSolutionException
+from lib.logic.timeseries import l1_trend
+
 
 def test_l1_trend_basic():
     # Simple trend with noise
@@ -12,11 +14,13 @@ def test_l1_trend_basic():
     # The result should be smoother than the input
     assert np.std(result - y) < np.std(y - np.mean(y))
 
+
 def test_l1_trend_constant():
     # Constant input should return (almost) the same constant
     y = np.ones(50, dtype=np.float32) * 5
     result = l1_trend(y, vlambda=10)
     np.testing.assert_allclose(result, 5, atol=1e-2)
+
 
 def test_l1_trend_short_series():
     # Very short series (edge case)
@@ -24,11 +28,15 @@ def test_l1_trend_short_series():
     result = l1_trend(y, vlambda=1)
     assert result.shape == y.shape
 
+
 def test_l1_trend_solver_failure(monkeypatch):
     # Simulate solver failure by patching prob.status
     class DummyProb:
         status = "not_optimal"
-        def solve(self, **kwargs): pass
+
+        def solve(self, **kwargs):
+            pass
+
     def dummy_problem(*args, **kwargs):
         return DummyProb()
 
@@ -36,6 +44,7 @@ def test_l1_trend_solver_failure(monkeypatch):
     y = np.ones(10, dtype=np.float32)
     with pytest.raises(UnsuitableSolutionException):
         l1_trend(y, vlambda=1)
+
 
 def test_l1_trend_debug_output(capsys):
     # Check debug output

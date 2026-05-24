@@ -8,20 +8,22 @@ It supports features like:
 - Image loading and saving
 """
 
-from typing import overload
 from pathlib import Path
-from PySide6.QtWidgets import QWidget, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem
-from PySide6.QtGui import QMouseEvent, QWheelEvent, QResizeEvent, QPainter, QPixmap
+from typing import overload
+
 from PySide6.QtCore import QPoint, QRectF, Qt
+from PySide6.QtGui import QMouseEvent, QPainter, QPixmap, QResizeEvent, QWheelEvent
+from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QWidget
+
 
 class ImageViewer(QGraphicsView):
     """
     A graphics view widget for displaying images.
-    
+
     This class extends QGraphicsView to provide image viewing capabilities with:
     - Image showing
     - Mouse wheel zooming
-    
+
     Parameters
     ----------
     scene : QGraphicsScene | None, optional
@@ -29,6 +31,7 @@ class ImageViewer(QGraphicsView):
     parent : QWidget | None, optional
         The parent widget.
     """
+
     def __init__(self, /, scene: QGraphicsScene | None = None, parent: QWidget | None = None):
         super().__init__(scene, parent)
 
@@ -43,11 +46,11 @@ class ImageViewer(QGraphicsView):
         self._scaleFactor: float = 1.15  # Zoom factor for mouse wheel
         self._zoomThreshAngle: int = 0
         self._imageItem: QGraphicsPixmapItem = None
-        
+
         # Initialize panning state
         self._isPanning: bool = False
         self._lastMousePos: QPoint | None = None
-        
+
         # Configure scroll bars and viewport
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -103,10 +106,7 @@ class ImageViewer(QGraphicsView):
             imageHeight = image.pixmap().height()
 
             # Set position to center the pixmap on the layer
-            image.setPos(
-                center.x() - imageWidth / 2,
-                center.y() - imageHeight / 2
-            )
+            image.setPos(center.x() - imageWidth / 2, center.y() - imageHeight / 2)
 
         if self._imageItem is not None:
             self.scene().removeItem(self._imageItem)
@@ -135,14 +135,13 @@ class ImageViewer(QGraphicsView):
         """
         Handle mouse press events for panning.
         Middle button or Alt + Left button initiates panning.
-        
+
         Parameters
         ----------
         event : QMouseEvent
             The mouse event containing button and position information
         """
-        if event.button() == Qt.MiddleButton or \
-           (event.button() == Qt.LeftButton and event.modifiers() == Qt.AltModifier):
+        if event.button() == Qt.MiddleButton or (event.button() == Qt.LeftButton and event.modifiers() == Qt.AltModifier):
             self._isPanning = True
             self._lastMousePos = event.pos()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -153,14 +152,13 @@ class ImageViewer(QGraphicsView):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         """
         Handle mouse release events for panning.
-        
+
         Parameters
         ----------
         event : QMouseEvent
             The mouse event containing button information
         """
-        if event.button() == Qt.MiddleButton or \
-           (event.button() == Qt.LeftButton and event.modifiers() == Qt.AltModifier):
+        if event.button() == Qt.MiddleButton or (event.button() == Qt.LeftButton and event.modifiers() == Qt.AltModifier):
             self._isPanning = False
             self._lastMousePos = None
             self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -172,7 +170,7 @@ class ImageViewer(QGraphicsView):
         """
         Handle mouse move events for panning.
         Updates the view position when panning is active.
-        
+
         Parameters
         ----------
         event : QMouseEvent
@@ -184,10 +182,8 @@ class ImageViewer(QGraphicsView):
             self._lastMousePos = event.pos()
 
             # Update the scrollbars
-            self.horizontalScrollBar().setValue(
-                self.horizontalScrollBar().value() - delta.x())
-            self.verticalScrollBar().setValue(
-                self.verticalScrollBar().value() - delta.y())
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
 
             event.accept()
         else:
@@ -197,7 +193,7 @@ class ImageViewer(QGraphicsView):
         """
         Handle mouse wheel events for zooming in/out around the cursor position.
         Maintains the scene coordinates under the cursor while zooming.
-        
+
         Parameters
         ----------
         event : QWheelEvent
@@ -206,7 +202,7 @@ class ImageViewer(QGraphicsView):
         # Get cursor position in both view and scene coordinates
         viewPos = event.position()
         scenePos = self.mapToScene(viewPos.toPoint())
-        
+
         # Check if cursor is within view bounds
         viewRect = self.rect()
         if not viewRect.contains(viewPos.toPoint()):
@@ -224,17 +220,17 @@ class ImageViewer(QGraphicsView):
         else:
             # ignore
             return
-        
+
         # Apply zoom
         self.scale(factor, factor)
-        
+
         # Get new cursor position after zoom
         new_pos = self.mapToScene(viewPos.toPoint())
-        
+
         # Calculate and apply the adjustment to maintain cursor position
         cursor_delta = new_pos - scenePos
         self.translate(cursor_delta.x(), cursor_delta.y())
-        
+
         # Update scene rectangle to fit content
         self.updateSceneRect()
         event.accept()

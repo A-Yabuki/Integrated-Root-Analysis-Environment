@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
-from torchvision.models import vit_b_16, ViT_B_16_Weights
+from torchvision.models import vit_b_16
+
 
 class ViTSegmentation(nn.Module):
     def __init__(self, num_classes: int, image_size: int = 224):
@@ -18,7 +19,7 @@ class ViTSegmentation(nn.Module):
         self.num_classes = num_classes
 
         # Pretrained Vision Transformer
-        self.encoder = vit_b_16(weights=None)#weights=ViT_B_16_Weights.DEFAULT)
+        self.encoder = vit_b_16(weights=None)  # weights=ViT_B_16_Weights.DEFAULT)
         self.encoder.heads = nn.Identity()  # Remove classification head
 
         # Get patch size
@@ -36,7 +37,7 @@ class ViTSegmentation(nn.Module):
         self.decoder_projection = nn.Conv2d(
             in_channels=768,  # ViT embedding size
             out_channels=256,
-            kernel_size=1
+            kernel_size=1,
         )
 
         # Decoder (simple upsampling)
@@ -45,7 +46,7 @@ class ViTSegmentation(nn.Module):
             nn.ReLU(inplace=True),
             nn.Conv2d(256, 256, kernel_size=3, padding=1),
             nn.ReLU(inplace=True),
-            nn.Conv2d(256, self.num_classes, kernel_size=1)
+            nn.Conv2d(256, self.num_classes, kernel_size=1),
         )
 
         # Upsampling to match the original image size

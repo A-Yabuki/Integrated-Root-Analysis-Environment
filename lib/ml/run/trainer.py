@@ -45,12 +45,14 @@ class IntermediateTrainingResult:
 
     loss: np.floating
 
+
 @dataclass
 class IntermediateValidationResult:
     """Validation metrics produced after a single epoch."""
 
     loss: np.floating
     result: list[tuple[npt.NDArray, npt.NDArray]]
+
 
 class StopToken:
     """Lightweight signal object used to pause, resume, or abort training."""
@@ -66,23 +68,23 @@ class StopToken:
     def request_suspend(self) -> None:
         """Request that training be suspended."""
         self.request = self._REQUEST_SUSPEND
-    
+
     def request_resume(self) -> None:
         """Request that training resume after suspension."""
         self.request = self._REQUEST_RESUME
-    
+
     def request_abort(self) -> None:
         """Request that training be aborted gracefully."""
         self.request = self._REQUEST_ABORT
-    
+
     def should_suspend(self) -> bool:
         """Return True if a suspend request is pending."""
         return self.request == self._REQUEST_SUSPEND
-    
+
     def should_resume(self) -> bool:
         """Return True if a resume request is pending."""
         return self.request == self._REQUEST_RESUME
-    
+
     def should_abort(self) -> bool:
         """Return True if an abort request is pending."""
         return self.request == self._REQUEST_ABORT
@@ -98,11 +100,12 @@ class Trainer(ABC):
     class Adviser:
         """Early-stopping advisor that tracks validation improvements."""
 
-        def __init__(self,
+        def __init__(
+            self,
             patience: int = 5,
             delta: float = 0.0,
             verbose: bool = False,
-            trace_func: Callable[[str], None] = print
+            trace_func: Callable[[str], None] = print,
         ):
             # Tactics
             self.patience: int = patience
@@ -119,7 +122,7 @@ class Trainer(ABC):
             self.early_stopping: bool = False
             self.val_loss_min: float = np.inf
             self.best_model_state: dict | None = None
-        
+
         def __call__(self, train_loss: float, val_loss: float, model: torch.nn.Module) -> None:
             """
             Update early-stopping state after each validation epoch.
@@ -139,7 +142,7 @@ class Trainer(ABC):
                 self.best_score_updated = True
                 self.best_score = score
                 if self.verbose:
-                    self.trace_func(f'Validation loss decreased ({self.val_loss_min:.6f} → {val_loss:.6f}).')
+                    self.trace_func(f"Validation loss decreased ({self.val_loss_min:.6f} → {val_loss:.6f}).")
 
                 self.val_loss_min = val_loss
                 self.counter = 0
@@ -148,7 +151,7 @@ class Trainer(ABC):
                 self.best_score_updated = False
                 self.counter += 1
                 if self.verbose:
-                    self.trace_func(f'EarlyStopping counter: {self.counter} / {self.patience}')
+                    self.trace_func(f"EarlyStopping counter: {self.counter} / {self.patience}")
                 if self.counter >= self.patience:
                     self.early_stopping = True
 
@@ -170,15 +173,15 @@ class Trainer(ABC):
         self._handlers[event_type].remove(handler)
 
     def setup(
-            self,
-            model: nn.Module,
-            lossfn: nn.Module,
-            optimizer: optim.Optimizer,
-            scheduler: optim.lr_scheduler.LRScheduler | None,
-            init_required: bool = False,
-            num_gpu: int = 1,
-            debug: bool = False
-        ):
+        self,
+        model: nn.Module,
+        lossfn: nn.Module,
+        optimizer: optim.Optimizer,
+        scheduler: optim.lr_scheduler.LRScheduler | None,
+        init_required: bool = False,
+        num_gpu: int = 1,
+        debug: bool = False,
+    ):
         """
         Prepare the model, optimizer, and training environment.
 
@@ -225,14 +228,14 @@ class Trainer(ABC):
         self.debug = debug
 
     def train(
-            self,
-            training_dataloader: DataLoader,
-            validation_dataloader: DataLoader,
-            num_epochs: int,
-            stop_token: StopToken | None = None,
-            patience: int = -1,
-            delta: float = 0.0
-        ) -> None:
+        self,
+        training_dataloader: DataLoader,
+        validation_dataloader: DataLoader,
+        num_epochs: int,
+        stop_token: StopToken | None = None,
+        patience: int = -1,
+        delta: float = 0.0,
+    ) -> None:
         """
         Run the training loop for the configured number of epochs.
 
@@ -253,8 +256,7 @@ class Trainer(ABC):
         """
         self._emit(TrainingEventType.TRAIN_START)
 
-        adviser = Trainer.Adviser(
-            patience, delta, self.debug) if patience >= 0 else None
+        adviser = Trainer.Adviser(patience, delta, self.debug) if patience >= 0 else None
         try:
             for epoch in range(1, num_epochs):
                 self._emit(TrainingEventType.EPOCH_START, epoch)
@@ -272,7 +274,7 @@ class Trainer(ABC):
                 if adviser is not None and adviser.early_stopping:
                     self._emit(TrainingEventType.TRAIN_END, epoch, self.model, t_result, v_result)
                     break
-                
+
                 if stop_token is not None and stop_token.should_abort():
                     self._emit(TrainingEventType.TRAIN_ABORT, epoch)
                     break
@@ -283,7 +285,7 @@ class Trainer(ABC):
             # Clean up resources
             gc.collect()  # garbage collection
             release_gpu_cache()  # free GPU memory
-    
+
     def teardown(self) -> None:
         """Reset the trainer state and drop references to model and optimizer."""
         self.model = None
@@ -381,7 +383,6 @@ class ImageClassificationTrainer(Trainer):
             losses[idx] = loss.data.cpu().numpy()
 
         return IntermediateTrainingResult(np.mean(losses))
-
 
     @override
     def _validate(self, dataloader: DataLoader) -> IntermediateValidationResult:

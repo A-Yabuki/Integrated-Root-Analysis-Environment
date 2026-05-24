@@ -1,4 +1,5 @@
 import io
+
 import numpy as np
 import numpy.typing as npt
 
@@ -16,4 +17,4 @@ def decompress_mem_npz(b: bytes) -> npt.ArrayLike:
 
 
 def load_csv(filepath: str):
-    return np.loadtxt(open(filepath, 'rb'), delimiter=",", skiprows=1)
+    return np.loadtxt(open(filepath, "rb"), delimiter=",", skiprows=1)
