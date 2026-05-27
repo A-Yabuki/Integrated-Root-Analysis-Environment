@@ -9,6 +9,9 @@ from PIL import ExifTags, Image
 _KEY_ORIENTATION = "Image Orientation"
 _KEY_RESOLUTION = "Image XResolution"
 _KEY_SIZE = "Image Size"
+_KEY_HEIGHT = "Image Height"
+_KEY_WIDTH = "Image Width"
+_KEY_CHANNELS = "Image Channels"
 _KEY_COLOR_SPACE = "Image ColorSpace"
 _KEY_FORMAT = "Image Format"
 
@@ -83,6 +86,9 @@ def _read_meta(img_path: str) -> dict[str, Any]:
             _KEY_RESOLUTION: dpi_value,
             # Size/Color space/format derive directly from the decoded image to avoid stale EXIF values.
             _KEY_SIZE: img.size,
+            _KEY_HEIGHT: img.height,
+            _KEY_WIDTH: img.width,
+            _KEY_CHANNELS: len(img.split()),
             _KEY_COLOR_SPACE: img.mode,
             _KEY_FORMAT: img.format,
         }
@@ -115,6 +121,9 @@ class ImageMeta:
     key_orientation = _KEY_ORIENTATION
     key_resolution = _KEY_RESOLUTION
     key_size = _KEY_SIZE
+    key_height = _KEY_HEIGHT
+    key_width = _KEY_WIDTH
+    key_channels = _KEY_CHANNELS
     key_color_space = _KEY_COLOR_SPACE
     key_format = _KEY_FORMAT
 
@@ -175,6 +184,27 @@ class ImageMeta:
         if size is None:
             raise KeyError("Image size metadata is unavailable for this image.")
         return size
+
+    @property
+    def height(self) -> int:
+        height = self._meta.get(self.__class__.key_height)
+        if height is None:
+            raise KeyError("Image height metadata is unavailable for this image.")
+        return height
+
+    @property
+    def width(self) -> int:
+        width = self._meta.get(self.__class__.key_width)
+        if width is None:
+            raise KeyError("Image width metadata is unavailable for this image.")
+        return width
+
+    @property
+    def channels(self) -> int:
+        channels = self._meta.get(self.__class__.key_channels)
+        if channels is None:
+            raise KeyError("Image channels metadata is unavailable for this image.")
+        return channels
 
     @property
     def color_space(self) -> str:
