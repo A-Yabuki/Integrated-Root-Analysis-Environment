@@ -1,4 +1,6 @@
 from enum import IntEnum
+from numbers import Rational
+import re
 from typing import Any
 
 import cv2
@@ -7,7 +9,10 @@ import numpy.typing as npt
 from PIL import ExifTags, Image
 
 _KEY_ORIENTATION = "Image Orientation"
-_KEY_RESOLUTION = "Image XResolution"
+_KEY_XRESOLUTION = "Image XResolution"
+_KEY_YRESOLUTION = "Image YResolution"
+_KEY_RESOLUTION_UNIT = "Image Resolution Unit"
+_KEY_DPI = "Image DPI"
 _KEY_SIZE = "Image Size"
 _KEY_HEIGHT = "Image Height"
 _KEY_WIDTH = "Image Width"
@@ -17,14 +22,19 @@ _KEY_FORMAT = "Image Format"
 
 
 class Orientation(IntEnum):
-    Original = (1,)
-    Mirror = (2,)
-    Rotate180 = (3,)
-    MirrorAndRotate180 = (4,)
-    MirrorAndRotate270 = (5,)
-    Rotate90 = (6,)
-    MirrorAndRotate90 = (7,)
-    Rotate270 = (8,)
+    Original = 1
+    Mirror = 2
+    Rotate180 = 3
+    MirrorAndRotate180 = 4
+    MirrorAndRotate270 = 5
+    Rotate90 = 6
+    MirrorAndRotate90 = 7
+    Rotate270 = 8
+
+
+class ResolutionUnit(IntEnum):
+    Inches = 2
+    Centimeters = 3
 
 
 _orientation_dict = {
@@ -47,7 +57,27 @@ _orientation_dict = {
 }
 
 
-def _read_meta(img_path: str) -> dict[str, Any]:
+def get_dpi(x_res: float | None, y_res: float | None, unit: ResolutionUnit) -> tuple[float, float]:
+    scale = 1
+    match unit:
+        case ResolutionUnit.Centimeters:
+            # pixels/cm -> pixels/inch
+            scale = 2.54
+        case ResolutionUnit.Inches:
+             # inch
+            pass
+        case _:
+            # In general, default is "inches".
+            pass
+    
+    x_dpi = x_res * scale
+    y_dpi = y_res * scale
+
+    return x_dpi, y_dpi
+
+
+
+def read_meta(img_path: str) -> dict[str, Any]: 
     """
     Read metadata of an image using Pillow.
 
@@ -64,26 +94,29 @@ def _read_meta(img_path: str) -> dict[str, Any]:
         exif_data = img.getexif() or {}
         tag_map = {ExifTags.TAGS.get(tag_id, tag_id): value for tag_id, value in exif_data.items()}
 
-        orientation = tag_map.get("Orientation")
-        x_resolution = tag_map.get("XResolution")
-        dpi_value: int | None = None
+        raw_orientation = tag_map.get(ExifTags.Base.Orientation)
+        raw_x_resolution = tag_map.get(ExifTags.Base.XResolution)
+        raw_y_resolution = tag_map.get(ExifTags.Base.YResolution)        
+        raw_resolution_unit = tag_map.get(ExifTags.Base.ResolutionUnit)
+        
+        orientation = Orientation(raw_orientation) \
+            if raw_orientation in Orientation else Orientation.Original
 
-        if x_resolution is not None:
-            try:
-                dpi_value = int(x_resolution)
-            except TypeError, ZeroDivisionError:
-                if isinstance(x_resolution, tuple) and len(x_resolution) == 2:
-                    numerator, denominator = x_resolution
-                    if denominator not in (0, None):
-                        dpi_value = int(numerator / denominator)
-        if dpi_value is None:
-            dpi = img.info.get("dpi")
-            if dpi and len(dpi) > 0:
-                dpi_value = int(dpi[0])
+        resolution_unit = ResolutionUnit(raw_resolution_unit) \
+            if raw_resolution_unit in ResolutionUnit else ResolutionUnit.Inches
+
+        # Data type of EXIF value in PIL is Rational or IFD Rational, so convert to float
+        x_resolution = float(raw_x_resolution) if raw_x_resolution is not None else None
+        y_resolution = float(raw_y_resolution) if raw_y_resolution is not None else None
+
+        dpi = get_dpi(x_resolution, y_resolution, resolution_unit)
 
         meta = {
             _KEY_ORIENTATION: orientation,
-            _KEY_RESOLUTION: dpi_value,
+            _KEY_XRESOLUTION: x_resolution,
+            _KEY_YRESOLUTION: y_resolution,
+            _KEY_RESOLUTION_UNIT: resolution_unit,
+            _KEY_DPI: dpi,
             # Size/Color space/format derive directly from the decoded image to avoid stale EXIF values.
             _KEY_SIZE: img.size,
             _KEY_HEIGHT: img.height,
@@ -96,7 +129,7 @@ def _read_meta(img_path: str) -> dict[str, Any]:
     return meta
 
 
-def _rotate_to_original_orientation(img: npt.NDArray[np.uint8], orientation: Orientation) -> npt.NDArray[np.uint8]:
+def rotate_to_original_orientation(img: npt.NDArray[np.uint8], orientation: Orientation) -> npt.NDArray[np.uint8]:
     """
     Rotate an image.
 
@@ -119,7 +152,10 @@ def _rotate_to_original_orientation(img: npt.NDArray[np.uint8], orientation: Ori
 
 class ImageMeta:
     key_orientation = _KEY_ORIENTATION
-    key_resolution = _KEY_RESOLUTION
+    key_xresolution = _KEY_XRESOLUTION
+    key_yresolution = _KEY_YRESOLUTION
+    key_resolution_unit = _KEY_RESOLUTION_UNIT
+    key_dpi = _KEY_DPI
     key_size = _KEY_SIZE
     key_height = _KEY_HEIGHT
     key_width = _KEY_WIDTH
@@ -139,7 +175,7 @@ class ImageMeta:
             file path
         """
         self._filepath = filepath
-        self._meta: dict[str, Any] = _read_meta(filepath)
+        self._meta: dict[str, Any] = read_meta(filepath)
 
     def rotate_to_original_orientation(self, img: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
         """
@@ -154,7 +190,7 @@ class ImageMeta:
         rotated image : np.ndarray[np.uint8] 2D, 3D
         """
 
-        return _rotate_to_original_orientation(img, self.orientation)
+        return rotate_to_original_orientation(img, self.orientation)
 
     @property
     def filepath(self) -> str:
@@ -163,59 +199,54 @@ class ImageMeta:
     @property
     def orientation(self) -> Orientation:
         orientation_value = self._meta.get(self.__class__.key_orientation)
-        if orientation_value is None:
-            return Orientation.Original
-
-        try:
-            return Orientation(int(orientation_value))
-        except KeyError, ValueError:
-            return Orientation.Original
+        return orientation_value
 
     @property
-    def dpi(self) -> int:
-        dpi_value = self._meta.get(self.__class__.key_resolution)
-        if dpi_value is None:
-            raise KeyError("DPI metadata is unavailable for this image.")
-        return int(dpi_value)
+    def x_resolution(self) -> float | None:
+        x_resolution = self._meta.get(self.__class__.key_xresolution, None)
+        return x_resolution
+
+    @property
+    def y_resolution(self) -> float | None:
+        y_resolution = self._meta.get(self.__class__.key_yresolution, None)
+        return y_resolution
+
+    @property
+    def resolution_unit(self) -> ResolutionUnit:
+        unit = self._meta.get(self.__class__.key_resolution_unit, None)
+        return unit
+
+    @property
+    def dpi(self) -> tuple[float, float] | tuple[None, None]:
+        dpi_value = self._meta.get(self.__class__.key_dpi)
+        return dpi_value
 
     @property
     def size(self) -> tuple[int, int]:
         size = self._meta.get(self.__class__.key_size)
-        if size is None:
-            raise KeyError("Image size metadata is unavailable for this image.")
         return size
 
     @property
     def height(self) -> int:
         height = self._meta.get(self.__class__.key_height)
-        if height is None:
-            raise KeyError("Image height metadata is unavailable for this image.")
         return height
 
     @property
     def width(self) -> int:
         width = self._meta.get(self.__class__.key_width)
-        if width is None:
-            raise KeyError("Image width metadata is unavailable for this image.")
         return width
 
     @property
     def channels(self) -> int:
         channels = self._meta.get(self.__class__.key_channels)
-        if channels is None:
-            raise KeyError("Image channels metadata is unavailable for this image.")
         return channels
 
     @property
     def color_space(self) -> str:
         color_space = self._meta.get(self.__class__.key_color_space)
-        if color_space is None:
-            raise KeyError("Color space metadata is unavailable for this image.")
         return color_space
 
     @property
     def file_format(self) -> str:
         file_format = self._meta.get(self.__class__.key_format)
-        if file_format is None:
-            raise KeyError("File format metadata is unavailable for this image.")
         return file_format
