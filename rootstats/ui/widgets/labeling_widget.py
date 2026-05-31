@@ -13,8 +13,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QMouseEvent, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsScene, QWidget
 
-from ..components.graphics import CustomGraphicsItemGroup
-from ..components.shortcut import ShortcutManager
+from rootstats.ui.components.graphics import CustomGraphicsItemGroup
+from rootstats.ui.components.shortcut import ShortcutManager
 from .image_viewer import ImageViewer
 
 

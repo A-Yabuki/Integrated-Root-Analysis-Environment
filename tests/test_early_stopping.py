@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-from lib.ml.functions.functions import EarlyStopping
+from rootstats.ml.utils.functions import EarlyStopping
 
 
 # Dummy model for testing

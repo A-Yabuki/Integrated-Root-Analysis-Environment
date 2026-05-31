@@ -2,7 +2,7 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from lib.logic.metrics import (
+from rootstats.logic.metrics import (
     ConfusionMatrix,
     MultiClassConfusionMatrix,
     accuracy,

@@ -25,7 +25,7 @@ dependencies = [
 indent-width = 4
 line-length = 150
 exclude = [".venv"]
-respect-gitignore = false
+respect-gitignore = true
 
 [tool.ruff.format]
 indent-style = "space"

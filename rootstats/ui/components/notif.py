@@ -9,7 +9,7 @@ QtUpdateNotifier
 
 from PySide6.QtCore import QObject, Signal
 
-from ...utils.transfer import DataSubscriber, Packet
+from rootstats.utils.transfer import DataSubscriber, Packet
 
 
 class QtUpdateNotifier(QObject, DataSubscriber):

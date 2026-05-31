@@ -7,7 +7,7 @@ This module provides utilities for command-line interfaces.
 import os
 import sys
 
-from ...utils import env
+from rootstats.utils import env
 
 
 def reset_cli() -> None:

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.utils.json import from_dict, from_file, from_str, to_dict, to_file, to_str
+from rootstats.utils.json import from_dict, from_file, from_str, to_dict, to_file, to_str
 
 
 class UserStatus(StrEnum):

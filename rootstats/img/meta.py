@@ -1,6 +1,5 @@
 from enum import IntEnum
 from numbers import Rational
-import re
 from typing import Any
 
 import cv2

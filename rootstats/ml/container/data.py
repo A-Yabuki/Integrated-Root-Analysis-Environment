@@ -20,11 +20,11 @@ import torch
 import torchvision.transforms as tf
 from torchvision.transforms import v2 as v2
 
-from ...img import cv2ext
-from ...img.colour import ColorSpace, binarize, color_to_bgr
-from ...img.meta import ImageMeta
-from ...utils import fileio
-from ...utils.cache import DiskCacheManager
+from rootstats.img import cv2ext
+from rootstats.img.colour import ColorSpace, binarize, color_to_bgr
+from rootstats.img.meta import ImageMeta
+from rootstats.utils import fileio
+from rootstats.utils.cache import DiskCacheManager
 
 # Global cache manager instance
 _cache_manager = DiskCacheManager(cleanup_on_exit=True)

@@ -19,7 +19,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from ...logic.metrics import (
+from rootstats.logic.metrics import (
     MultiClassConfusionMatrix,
     accuracy,
     f1_score,

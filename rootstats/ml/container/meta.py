@@ -3,8 +3,8 @@ from datetime import datetime
 from enum import StrEnum, auto
 from typing import Any, Union
 
-from ...utils.deco import validate_dataclass
-from .data import MLClass
+from rootstats.utils.deco import validate_dataclass
+from ..container.data import MLClass
 
 
 class TrainingType(StrEnum):

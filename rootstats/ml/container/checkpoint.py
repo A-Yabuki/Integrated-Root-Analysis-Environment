@@ -4,7 +4,7 @@ from typing import Any
 
 import torch
 
-from ...utils import json as js
+from rootstats.utils import json as js
 from .meta import TrainingMeta
 
 

@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from lib.logging.filehandler import DualRotatingFileHandler
-from lib.logging.logger import AsyncLogger
+from rootstats.logging.filehandler import DualRotatingFileHandler
+from rootstats.logging.logger import AsyncLogger
 
 
 @pytest.fixture

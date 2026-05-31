@@ -11,9 +11,9 @@ import tempfile
 from pathlib import Path
 
 # Add the lib directory to the path
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "rootstats"))
 
-from lib.utils.cache import DiskCacheManager
+from rootstats.utils.cache import DiskCacheManager
 
 
 def test_disk_cache_manager():

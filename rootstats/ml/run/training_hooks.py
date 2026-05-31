@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from torch import nn
 
-from ...logic.metrics import MultiClassConfusionMatrix
-from ...utils.transfer import DataPublisher, Packet, PacketData, PacketHeader
+from rootstats.logic.metrics import MultiClassConfusionMatrix
+from rootstats.utils.transfer import DataPublisher, Packet, PacketData, PacketHeader
 from ..container.data import MLClass
 from ..container.meta import (
     EarlyStopSetting,

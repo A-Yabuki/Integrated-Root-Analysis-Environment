@@ -3,7 +3,7 @@ import sys
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from lib.ui.widgets.splash import AnimatedSplash
+from rootstats.ui.widgets.splash import AnimatedSplash
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)

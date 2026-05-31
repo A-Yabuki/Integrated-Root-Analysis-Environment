@@ -14,12 +14,12 @@ from pathlib import Path
 import numpy as np
 
 # Add the lib directory to the path
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "rootstats"))
 
-from lib.ml.models.data import LazySupervisedMLDataset, MatMLData, SupervisedMLData
+from rootstats.ml.container.data import LazySupervisedMLDataset, MatMLData, SupervisedMLData
 
-from lib.utils.cache import DiskCacheManager
-from lib.utils.mem import get_memory_usage
+from rootstats.utils.cache import DiskCacheManager
+from rootstats.utils.mem import get_memory_usage
 
 
 def create_test_data(size: tuple = (1000, 1000, 3)) -> np.ndarray:

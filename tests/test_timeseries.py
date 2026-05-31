@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from lib.logic.exceptions import UnsuitableSolutionException
-from lib.logic.timeseries import l1_trend
+from rootstats.logic.exceptions import UnsuitableSolutionException
+from rootstats.logic.timeseries import l1_trend
 
 
 def test_l1_trend_basic():

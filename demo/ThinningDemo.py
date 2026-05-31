@@ -4,8 +4,8 @@ Test the thinning function.
 
 import cv2
 
-import lib.img.cv2ext as cv2ext
-import lib.img.morphology as morphology
+import rootstats.img.cv2ext as cv2ext
+import rootstats.img.morphology as morphology
 
 
 def main():

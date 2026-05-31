@@ -18,7 +18,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from ...utils.transfer import Packet
+from rootstats.utils.transfer import Packet
 from ..components.notif import QtUpdateNotifier
 
 
