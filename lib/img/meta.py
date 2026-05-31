@@ -58,6 +58,8 @@ _orientation_dict = {
 
 
 def get_dpi(x_res: float | None, y_res: float | None, unit: ResolutionUnit) -> tuple[float, float]:
+    if x_res is None or y_res is None:
+        return None, None
     scale = 1
     match unit:
         case ResolutionUnit.Centimeters:

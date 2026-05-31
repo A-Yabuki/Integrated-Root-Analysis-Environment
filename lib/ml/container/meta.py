@@ -51,7 +51,7 @@ class ImageInput:
     size: tuple[int, int]
     num_channel: int
     color_space: str
-    resolution: int | None
+    resolution: tuple[float | None, float | None]
 
 
 @validate_dataclass
