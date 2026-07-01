@@ -254,7 +254,7 @@ class Trainer(ABC):
         delta : float
             Minimum validation improvement threshold for early stopping.
         """
-        self._emit(TrainingEventType.TRAIN_START)
+        self._emit(TrainingEventType.TRAIN_START, num_epochs, self.model)
 
         adviser = Trainer.Adviser(patience, delta, self.debug) if patience >= 0 else None
         try:
@@ -281,6 +281,8 @@ class Trainer(ABC):
 
                 if self.scheduler is not None:
                     self.scheduler.step()
+
+            self._emit(TrainingEventType.TRAIN_END, num_epochs, self.model)
         finally:
             # Clean up resources
             gc.collect()  # garbage collection

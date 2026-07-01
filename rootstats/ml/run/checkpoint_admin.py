@@ -1,59 +1,42 @@
 """
-Persistence and resume checkpoint management for TrainingMeta / CheckPoint on a per-session basis.
+Checkpoint output directory management and ``TrainingMeta`` assembly for training runs.
 
-This is a base implementation extracted from TrainingRunnerBuilder.
-Extend file naming rules, metadata assembly, or types as needed.
+Coordinates resume anchors, absolute epoch numbering across restarts, and zip
+persistence via :class:`~rootstats.ml.container.checkpoint.CheckPoint`.
+Used by :mod:`rootstats.ml.run.builder` and :mod:`rootstats.ml.run.training_hooks`.
 """
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from torch import nn
 
-from ..container.checkpoint import CheckPoint
-from ..container.meta import (
-    EarlyStopSetting,
-    InputSetting,
-    LossSetting,
-    ModelSetting,
-    OptimizerSetting,
+from rootstats.ml.container.checkpoint import CheckPoint
+from rootstats.ml.container.meta import (
     TrainingGenre,
     TrainingMeta,
     TrainingResult,
-    TrainingSetting,
     TrainingType,
 )
-from .trainer import IntermediateTrainingResult, IntermediateValidationResult
 
-
-@dataclass(frozen=True)
-class ResumeSettings:
-    """Minimal settings snapshot extracted from a checkpoint for resume use."""
-
-    input_setting: InputSetting
-    model_setting: ModelSetting
-    optimizer_setting: OptimizerSetting
-    loss_setting: LossSetting
-    early_stop_setting: EarlyStopSetting
+from rootstats.ml.run.trainer import IntermediateTrainingResult, IntermediateValidationResult
 
 
 class TrainingCheckpointAdmin:
     """
-    Handles output directory management, resume anchor tracking, and TrainingMeta assembly and persistence.
+    Manages checkpoint paths, resume state, and ``TrainingMeta`` updates for a session.
 
     Parameters
     ----------
     output_dir:
-        Directory where checkpoint zip files are saved.
+        Directory where ``checkpoint_<epoch>.zip`` files are written.
     device:
-        Torch device string used during training (e.g. ``"cpu"``, ``"cuda"``).
-        This value is passed to ``CheckPoint.load_from`` as ``map_location``.
+        Torch device string stored in metadata and used when loading checkpoints.
     training_type, training_genre:
-        Classification values for the stored ``TrainingMeta``.
+        Task labels written into new ``TrainingMeta`` instances.
     """
 
     def __init__(
@@ -72,44 +55,49 @@ class TrainingCheckpointAdmin:
 
     @property
     def output_dir(self) -> Path:
-        """Return the configured checkpoint output directory."""
+        """Configured directory for checkpoint zip files."""
         return self._output_dir
 
     def set_output_dir(self, output_dir: str | bytes | os.PathLike[str]) -> None:
-        """Set or update the output directory for checkpoint files."""
+        """Change the checkpoint output directory."""
         self._output_dir = Path(output_dir)
 
     @property
     def device(self) -> str:
-        """Return the device string used when loading and saving checkpoints."""
+        """Device string used when loading checkpoint weights."""
         return self._device
 
     def set_device(self, device: str) -> None:
-        """Set or update the device string for checkpoint loading."""
+        """Update the device string for subsequent checkpoint loads."""
         self._device = device
 
     @property
     def start_point(self) -> CheckPoint | None:
-        """Checkpoint used for resuming training, or ``None`` if no resume anchor is set."""
+        """
+        Resume anchor checkpoint.
+
+        When set, model weights are loaded from ``start_point.params`` and epoch
+        numbering continues from ``start_point.meta.result.end_epoch``.
+        """
         return self._start_point
 
     def clear_start_point(self) -> None:
-        """Clear any previously registered resume checkpoint."""
+        """Remove the resume anchor so the next run starts from scratch."""
         self._start_point = None
 
     def load_for_resume(self, source: str | bytes | os.PathLike[str] | CheckPoint) -> CheckPoint:
         """
-        Register a checkpoint for resume. If a path is provided, load the checkpoint from disk.
+        Register a checkpoint as the resume anchor.
 
         Parameters
         ----------
         source:
-            Path to a checkpoint file or an already-loaded ``CheckPoint`` instance.
+            Path to a checkpoint zip or an already-loaded :class:`CheckPoint`.
 
         Returns
         -------
         CheckPoint
-            The loaded or provided checkpoint instance.
+            The checkpoint that was registered.
         """
         if isinstance(source, CheckPoint):
             ckpt = source
@@ -118,43 +106,20 @@ class TrainingCheckpointAdmin:
         self._start_point = ckpt
         return ckpt
 
-    def resume_settings_from(self, checkpoint: CheckPoint) -> ResumeSettings:
-        """
-        Extract a snapshot of training settings from checkpoint metadata for builder reuse.
-
-        Parameters
-        ----------
-        checkpoint:
-            Checkpoint to extract resume settings from.
-
-        Returns
-        -------
-        ResumeSettings
-            Settings required to resume training.
-        """
-        tr = checkpoint.meta.training
-        return ResumeSettings(
-            input_setting=checkpoint.meta.input,
-            model_setting=checkpoint.meta.model,
-            optimizer_setting=tr.optimizer,
-            loss_setting=tr.lossfun,
-            early_stop_setting=tr.early_stop,
-        )
-
     def absolute_epoch_range(self, run_epoch_index: int) -> tuple[int, int]:
         """
-        Convert a run-relative epoch index into an absolute epoch range considering resume state.
+        Map a run-relative epoch index to absolute ``(start_epoch, end_epoch)``.
 
         Parameters
         ----------
         run_epoch_index:
-            Epoch index within the current run.
+            Epoch counter within the current run (0-based or sequential).
 
         Returns
         -------
         tuple[int, int]
-            ``(start_epoch, end_epoch)`` for ``TrainingResult``.
-            If there is no resume checkpoint, returns ``(0, run_epoch_index)``.
+            ``(start_epoch, end_epoch)`` for :class:`~rootstats.ml.container.meta.TrainingResult`.
+            Returns ``(0, run_epoch_index)`` when no resume anchor is set.
         """
         if self._start_point is None:
             return 0, run_epoch_index
@@ -170,23 +135,20 @@ class TrainingCheckpointAdmin:
         save_path: Path,
     ) -> TrainingResult:
         """
-        Build a ``TrainingResult`` object from the current training and validation metrics.
+        Build a :class:`~rootstats.ml.container.meta.TrainingResult` from epoch metrics.
 
         Parameters
         ----------
         run_epoch_index:
             Epoch index within the current run.
-        t_result:
-            Intermediate training result containing loss information.
-        v_result:
-            Intermediate validation result containing validation loss.
+        t_result, v_result:
+            Latest training and validation intermediate results.
         save_path:
-            Destination path of the checkpoint file.
+            Absolute or relative path of the checkpoint file being written.
 
         Returns
         -------
         TrainingResult
-            Constructed training result metadata.
         """
         start_epoch, end_epoch = self.absolute_epoch_range(run_epoch_index)
         return TrainingResult(
@@ -197,55 +159,15 @@ class TrainingCheckpointAdmin:
             final_valloss=float(v_result.loss),
         )
 
-    def build_training_meta(
-        self,
-        *,
-        input_setting: InputSetting,
-        model_setting: ModelSetting,
-        optimizer_setting: OptimizerSetting,
-        loss_setting: LossSetting,
-        early_stop_setting: EarlyStopSetting,
-        training_result: TrainingResult,
-        last_update_time: datetime | None = None,
-    ) -> TrainingMeta:
+    def default_checkpoint_path(self, end_epoch: int) -> Path:
         """
-        Build the ``TrainingMeta`` object used to save checkpoint metadata.
-
-        Parameters
-        ----------
-        input_setting:
-            Input-related settings for the current training session.
-        model_setting:
-            Model configuration settings.
-        optimizer_setting:
-            Optimizer settings used for training.
-        loss_setting:
-            Loss function settings.
-        early_stop_setting:
-            Early stopping configuration.
-        training_result:
-            Result summary for this training run.
-        last_update_time:
-            Optional timestamp for the metadata. Defaults to now.
+        Default filename for a checkpoint at ``end_epoch``.
 
         Returns
         -------
-        TrainingMeta
-            Constructed training metadata.
+        Path
+            ``<output_dir>/checkpoint_<end_epoch>.zip``
         """
-        when = last_update_time if last_update_time is not None else datetime.now()
-        return TrainingMeta(
-            self._training_type,
-            self._training_genre,
-            input_setting,
-            model_setting,
-            TrainingSetting(optimizer_setting, loss_setting, early_stop_setting),
-            training_result,
-            when,
-        )
-
-    def default_checkpoint_path(self, end_epoch: int) -> Path:
-        """Return the default checkpoint file path for a given end epoch."""
         return self._output_dir.absolute() / f"checkpoint_{end_epoch}.zip"
 
     def save_checkpoint(
@@ -255,43 +177,32 @@ class TrainingCheckpointAdmin:
         run_epoch_index: int,
         t_result: IntermediateTrainingResult,
         v_result: IntermediateValidationResult,
-        input_setting: InputSetting,
-        model_setting: ModelSetting,
-        optimizer_setting: OptimizerSetting,
-        loss_setting: LossSetting,
-        early_stop_setting: EarlyStopSetting,
+        training_meta: TrainingMeta,
         save_path: Path | None = None,
     ) -> Path:
         """
-        Assemble ``TrainingMeta`` and save the checkpoint as a zip file.
+        Update ``training_meta`` and persist model weights to a zip checkpoint.
+
+        Mutates ``training_meta.result`` and ``training_meta.last_update_time`` in place.
 
         Parameters
         ----------
         model:
-            Model whose state dict will be saved.
+            Model whose ``state_dict`` is saved.
         run_epoch_index:
             Epoch index within the current run.
-        t_result:
-            Intermediate training metrics.
-        v_result:
-            Intermediate validation metrics.
-        input_setting:
-            Input settings used for the current training session.
-        model_setting:
-            Model configuration for the current training.
-        optimizer_setting:
-            Optimizer settings.
-        loss_setting:
-            Loss function settings.
-        early_stop_setting:
-            Early stopping settings.
+        t_result, v_result:
+            Latest training and validation intermediate results.
+        training_meta:
+            Live metadata object embedded in the checkpoint.
         save_path:
-            Optional checkpoint file path. If omitted, a default path is generated.
+            Optional destination path. When omitted,
+            :meth:`default_checkpoint_path` is used.
 
         Returns
         -------
         Path
-            Path of the saved checkpoint file.
+            Path of the written checkpoint file.
         """
         _, end_epoch = self.absolute_epoch_range(run_epoch_index)
         path = save_path if save_path is not None else self.default_checkpoint_path(end_epoch)
@@ -303,13 +214,9 @@ class TrainingCheckpointAdmin:
             v_result=v_result,
             save_path=path,
         )
-        meta = self.build_training_meta(
-            input_setting=input_setting,
-            model_setting=model_setting,
-            optimizer_setting=optimizer_setting,
-            loss_setting=loss_setting,
-            early_stop_setting=early_stop_setting,
-            training_result=training_result,
-        )
-        CheckPoint(meta, model.state_dict()).save_to(path)
+
+        when = datetime.now()
+        training_meta.result = training_result
+        training_meta.last_update_time = when
+        CheckPoint(training_meta, model.state_dict()).save_to(path)
         return path

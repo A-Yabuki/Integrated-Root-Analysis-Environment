@@ -1,8 +1,8 @@
 """
-Side effects for Trainer events such as checkpoint saving and progress notifications.
+Side effects for :class:`~rootstats.ml.run.trainer.Trainer` events.
 
-TrainingRunnerBuilder focuses on assembling the model and data,
-and this module centralizes registration of handlers with ``Trainer.add_event_handler``.
+Registers handlers for best-score checkpoints and per-epoch progress publishing.
+Used by :func:`~rootstats.ml.run.builder.create_runner` after the trainer is assembled.
 """
 
 from __future__ import annotations
@@ -12,13 +12,7 @@ from torch import nn
 from rootstats.logic.metrics import MultiClassConfusionMatrix
 from rootstats.utils.transfer import DataPublisher, Packet, PacketData, PacketHeader
 from ..container.data import MLClass
-from ..container.meta import (
-    EarlyStopSetting,
-    InputSetting,
-    LossSetting,
-    ModelSetting,
-    OptimizerSetting,
-)
+from ..container.meta import TrainingMeta
 from .checkpoint_admin import TrainingCheckpointAdmin
 from .trainer import (
     IntermediateTrainingResult,
@@ -30,18 +24,18 @@ from .trainer import (
 
 class StandardTrainingTrainerHooks:
     """
-    Typical training session hooks: save checkpoints on best score and publish progress at epoch end.
+    Default training session hooks: checkpoint on best score, progress at epoch end.
 
     Parameters
     ----------
     checkpoint_admin:
-        Responsible for metadata assembly and zip saving.
+        Handles metadata assembly and zip persistence.
     publisher:
-        Destination for progress packets (use a dummy ``DataPublisher()`` if unused).
+        Destination for progress packets (pass an unused ``DataPublisher()`` if not needed).
     classes:
-        Classes used for confusion-matrix-based metrics.
-    input_setting, model_setting, optimizer_setting, loss_setting, early_stop_setting:
-        Current settings embedded in checkpoints (reference objects after builder completion).
+        Class definitions used for confusion-matrix metrics.
+    training_meta:
+        Live ``TrainingMeta`` reference; updated in place when checkpoints are saved.
     """
 
     def __init__(
@@ -50,29 +44,24 @@ class StandardTrainingTrainerHooks:
         publisher: DataPublisher,
         classes: list[MLClass],
         *,
-        input_setting: InputSetting,
-        model_setting: ModelSetting,
-        optimizer_setting: OptimizerSetting,
-        loss_setting: LossSetting,
-        early_stop_setting: EarlyStopSetting,
+        training_meta: TrainingMeta
     ) -> None:
         self._checkpoint_admin = checkpoint_admin
         self._publisher = publisher
         self._classes = classes
-        self._input_setting = input_setting
-        self._model_setting = model_setting
-        self._optimizer_setting = optimizer_setting
-        self._loss_setting = loss_setting
-        self._early_stop_setting = early_stop_setting
+        self._training_meta = training_meta
 
     def attach(self, trainer: Trainer) -> None:
         """
-        Attach event handlers to the trainer. Call once per instance to avoid duplicate registrations.
+        Register event handlers on ``trainer``.
+
+        Call once per trainer instance to avoid duplicate handler registration.
 
         Parameters
         ----------
         trainer:
-            The trainer to which the handlers will be attached."""
+            Trainer that emits ``BEST_SCORE_MARK`` and ``EPOCH_END`` events.
+        """
         trainer.add_event_handler(TrainingEventType.BEST_SCORE_MARK, self._on_best_score)
         trainer.add_event_handler(TrainingEventType.EPOCH_END, self._on_epoch_end)
 
@@ -83,17 +72,13 @@ class StandardTrainingTrainerHooks:
         t_result: IntermediateTrainingResult,
         v_result: IntermediateValidationResult,
     ) -> None:
-        """Handle the best score event by saving a checkpoint with current metadata."""
+        """Persist a checkpoint when validation score improves."""
         self._checkpoint_admin.save_checkpoint(
             model=model,
             run_epoch_index=epoch,
             t_result=t_result,
             v_result=v_result,
-            input_setting=self._input_setting,
-            model_setting=self._model_setting,
-            optimizer_setting=self._optimizer_setting,
-            loss_setting=self._loss_setting,
-            early_stop_setting=self._early_stop_setting,
+            training_meta=self._training_meta
         )
 
     def _on_epoch_end(
@@ -103,7 +88,7 @@ class StandardTrainingTrainerHooks:
         t_result: IntermediateTrainingResult,
         v_result: IntermediateValidationResult,
     ) -> None:
-        """Handle epoch end by computing validation metrics and publishing a progress packet."""
+        """Compute validation metrics and publish a ``TrainingProgress`` packet."""
         matrix = MultiClassConfusionMatrix([i.value for i in self._classes])
         for i, o in v_result.result:
             matrix.add(i, o)

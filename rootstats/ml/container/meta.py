@@ -1,52 +1,128 @@
+"""
+Typed metadata schema for ML training sessions and checkpoints.
+
+``TrainingMeta`` is the root document stored in checkpoint zips. Nested dataclasses
+describe input data, model architecture, optimizer/loss settings, and run results.
+All dataclasses are validated at runtime via :func:`~rootstats.utils.deco.validate_dataclass`.
+"""
+
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum, auto
-from typing import Any, Union
+from typing import Any
 
 from rootstats.utils.deco import validate_dataclass
 from ..container.data import MLClass
 
 
 class TrainingType(StrEnum):
+    """High-level learning objective for a training session."""
+
     classification = auto()
     regression = auto()
 
 
 class TrainingGenre(StrEnum):
+    """Task-specific genre within a :class:`TrainingType`."""
+
     semantic_segmentation = auto()
 
 
 @validate_dataclass
 @dataclass
 class TrainingMeta:
+    """
+    Root metadata record for a training run or checkpoint.
+
+    Attributes
+    ----------
+    type, genre:
+        Task classification labels.
+    device:
+        Torch device string used for training and checkpoint loading.
+    input:
+        Data and loader settings. May be partially filled before ``create_runner``
+        completes and fully populated afterward.
+    model:
+        Model name and architecture options.
+    parameters:
+        Optimizer, loss, and early-stop settings.
+    result:
+        Summary of the last saved checkpoint, or ``None`` before the first save.
+    last_update_time:
+        Timestamp of the most recent metadata update.
+    """
+
     type: TrainingType
     genre: TrainingGenre
-    input: InputSetting
+    device: str
+    input: InputSetting | None
     model: ModelSetting
-    training: TrainingSetting
-    result: TrainingResult
+    parameters: ParameterSetting
+    result: TrainingResult | None
     last_update_time: datetime
 
 
-### INPUT_DATA_SETTINGS
+# --- Input data settings -----------------------------------------------------
+
+
 @validate_dataclass
 @dataclass
 class InputSetting:
-    input_data: ImageInput
-    supervisor_data: Union[ScalarInput, ImageInput] | None
-    classes: list[MLClass]
-    stats: ImageStatistics
+    """
+    Description of training/validation input data and loader options.
+
+    ``input_data`` and ``supervisor_data`` describe the feature and label sources.
+    ``batch_size``, ``classes``, ``stats``, and ``options`` may be set incrementally
+    as a session is prepared by :mod:`rootstats.ml.run.builder`.
+    """
+
+    input_data: ImageInput | None = None
+    supervisor_data: ScalarInput | ImageInput | None = None
+    batch_size: int | None = None
+    classes: list[MLClass] | None = None
+    stats: ImageStatistics | None = None
+    options: InputOptions | None = None
+
+
+@validate_dataclass
+@dataclass
+class InputOptions:
+    """DataLoader and disk-cache options stored in :class:`InputSetting`."""
+
+    num_loader_workers: int
+    use_cache: bool
+    cache_dir: str | None
 
 
 @validate_dataclass
 @dataclass
 class ScalarInput:
+    """Non-image supervisor input (e.g. tabular labels) identified by sample count."""
+
     num_data: int
 
 
 @validate_dataclass
 @dataclass
 class ImageInput:
+    """
+    Image-based input or label source metadata.
+
+    Attributes
+    ----------
+    num_data:
+        Number of image files.
+    size:
+        ``(width, height)`` in pixels.
+    num_channel:
+        Channel count (e.g. 3 for RGB).
+    color_space:
+        Color space identifier from image metadata.
+    resolution:
+        ``(x_dpi, y_dpi)`` when available, otherwise ``None`` components.
+    """
+
     num_data: int
     size: tuple[int, int]
     num_channel: int
@@ -57,22 +133,36 @@ class ImageInput:
 @validate_dataclass
 @dataclass
 class ImageStatistics:
+    """Per-channel mean and standard deviation used for input normalization."""
+
     mean: float | tuple[float, ...] | list[float]
     std: float | tuple[float, ...] | list[float]
 
 
-### MODEL_SETTINGS
+# --- Model settings ----------------------------------------------------------
+
+
 @validate_dataclass
 @dataclass
 class ModelSetting:
+    """
+    Model selection and architecture hyperparameters.
+
+    ``architecture`` holds model-specific keys (e.g. ``mid_layer_num`` for DeepLab).
+    """
+
     model: str
     architecture: dict[str, Any]
 
 
-### TRAINING_SETTINGS
+# --- Training hyperparameters ------------------------------------------------
+
+
 @validate_dataclass
 @dataclass
-class TrainingSetting:
+class ParameterSetting:
+    """Grouped optimizer, loss, and early-stop configuration."""
+
     optimizer: OptimizerSetting
     lossfun: LossSetting
     early_stop: EarlyStopSetting
@@ -81,6 +171,8 @@ class TrainingSetting:
 @validate_dataclass
 @dataclass
 class OptimizerSetting:
+    """Optimizer method, options dict, and optional LR scheduler."""
+
     method: str
     options: dict[str, Any]
     scheduler: SchedulerSetting | None
@@ -89,6 +181,8 @@ class OptimizerSetting:
 @validate_dataclass
 @dataclass
 class SchedulerSetting:
+    """Learning-rate scheduler method and options dict."""
+
     method: str
     options: dict[str, Any]
 
@@ -96,6 +190,8 @@ class SchedulerSetting:
 @validate_dataclass
 @dataclass
 class LossSetting:
+    """Loss function identifier and per-class weights."""
+
     method: str
     weight: list[int]
 
@@ -103,15 +199,26 @@ class LossSetting:
 @validate_dataclass
 @dataclass
 class EarlyStopSetting:
+    """Validation-based early stopping configuration."""
+
     enable: bool
     patience: int
     delta: float
 
 
-### TRAINING_RESULT
+# --- Training result ---------------------------------------------------------
+
+
 @validate_dataclass
 @dataclass
 class TrainingResult:
+    """
+    Summary embedded in a saved checkpoint.
+
+    ``start_epoch`` and ``end_epoch`` are absolute indices that account for
+    resumed training (see :class:`~rootstats.ml.run.checkpoint_admin.TrainingCheckpointAdmin`).
+    """
+
     save_as: str
     start_epoch: int
     end_epoch: int
