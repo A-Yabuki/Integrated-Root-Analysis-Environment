@@ -66,10 +66,10 @@ class CheckPoint:
         with zipfile.ZipFile(path, "r") as zf:
             zf.extractall(parent_dir)
 
-        meta = js.from_file(tmp_meta_path)
+        meta = js.from_file(TrainingMeta, tmp_meta_path)
 
         device = meta.device if device is None else device
-        params = torch.load(tmp_param_path, map_location=torch.device(device), weight_only=True)
+        params = torch.load(tmp_param_path, map_location=torch.device(device), weights_only=True)
 
         os.remove(tmp_meta_path)
         os.remove(tmp_param_path)

@@ -691,7 +691,6 @@ class LazySupervisedMLDataset(torch.utils.data.dataloader.Dataset):
         """
         if not 0 <= idx < len(self):
             raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
-
         # Load data on-demand using the data loader instance
         mldata = self._data_loader.load(*self._data_paths[idx])
 
@@ -817,13 +816,13 @@ class SupervisedImageDataTransform(MLTransform):
         self._image_transforms = v2.Compose(
             [
                 v2.ToImage(),
-                v2.ToDtype(torch.float32, scale=True),
-                v2.Normalize(mean, std, inplace=False),
                 v2.RandomEqualize(p=0.2),
                 v2.ColorJitter(brightness=0.5, contrast=0.1, saturation=0.1, hue=0.1),
                 v2.ElasticTransform(),
                 v2.GaussianBlur(kernel_size=3, sigma=(0.1, 3)),
                 v2.RandomAdjustSharpness(sharpness_factor=2.0, p=0.1),
+                v2.ToDtype(torch.float32, scale=True),
+                v2.Normalize(mean, std, inplace=False),
             ]
         )
 

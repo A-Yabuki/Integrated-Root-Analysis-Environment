@@ -194,16 +194,6 @@ class Trainer(ABC):
             num_available_gpu = torch.cuda.device_count()
             num_gpu = min(num_gpu, num_available_gpu)
 
-        # if filepath_initial_model_state is not None:
-        #     filepath_initial_model_state = os.fspath(filepath_initial_model_state)
-        #     if not os.path.exists(filepath_initial_model_state):
-        #         raise FileNotFoundError(f"Initial parameter file not found: {filepath_initial_model_state}")
-
-        #     # Load initial model weights from the specified file
-        #     load_weight(model, filepath_initial_model_state)
-
-        # else:
-        #     # Initialize model weights if no initial parameters are provided
         if init_required:
             init_weight(model)
 
