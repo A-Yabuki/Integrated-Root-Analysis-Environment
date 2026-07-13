@@ -89,21 +89,24 @@ class TrainingRunner:
         if self._training_thread is not None and self._training_thread.is_alive():
             raise RuntimeError("Training is already running")
 
-        # Run in the current thread for simplicity; can be changed to a new thread if needed
+        # Start a background thread so the training loop can run independently.
         thread = threading.Thread(target=self._train_loop, args=(epoch,), daemon=True)
         self._training_thread = thread
         thread.start()
         return thread
 
     def pause(self) -> None:
+        """Request that the active training loop suspend at the next safe checkpoint."""
         if self._stop_token is not None:
             self._stop_token.request_suspend()
 
     def resume(self) -> None:
+        """Resume training after a previous suspend request."""
         if self._stop_token is not None:
             self._stop_token.request_resume()
 
     def abort(self) -> None:
+        """Request that the active training loop stop as soon as possible."""
         if self._stop_token is not None:
             self._stop_token.request_abort()
 

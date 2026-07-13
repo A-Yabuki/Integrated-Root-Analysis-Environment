@@ -21,13 +21,43 @@ import torchvision.transforms as tf
 from torchvision.transforms import v2 as v2
 
 from rootstats.img import cv2ext
-from rootstats.img.colour import ColorSpace, binarize, color_to_bgr
+from rootstats.img.colour import ColorSpace
 from rootstats.img.meta import ImageMeta
 from rootstats.utils import fileio
 from rootstats.utils.cache import DiskCacheManager
 
 # Global cache manager instance
 _cache_manager = DiskCacheManager(cleanup_on_exit=True)
+
+
+class ICompressible(ABC):
+    """
+    Interface for compressible data.
+
+    This abstract base class defines the interface for data that can be
+    compressed and decompressed. Subclasses should implement the
+    `compress` and `decompress` methods.
+    """
+
+    @abstractmethod
+    def compress(self) -> None:
+        """
+        Compress the data.
+
+        This method should be overridden by subclasses to implement
+        specific compression logic.
+        """
+        ...
+
+    @abstractmethod
+    def decompress(self) -> None:
+        """
+        Decompress the data.
+
+        This method should be overridden by subclasses to implement
+        specific decompression logic.
+        """
+        ...
 
 
 @dataclass
@@ -101,106 +131,9 @@ class MLClass:
     weight: int
     ignore: bool
 
-
-class ICompressible(ABC):
-    """
-    Interface for compressible data.
-
-    This abstract base class defines the interface for data that can be
-    compressed and decompressed. Subclasses should implement the
-    `compress` and `decompress` methods.
-    """
-
-    @abstractmethod
-    def compress(self) -> None:
-        """
-        Compress the data.
-
-        This method should be overridden by subclasses to implement
-        specific compression logic.
-        """
-        ...
-
-    @abstractmethod
-    def decompress(self) -> None:
-        """
-        Decompress the data.
-
-        This method should be overridden by subclasses to implement
-        specific decompression logic.
-        """
-        ...
-
-
-class IDataLoader(ABC):
-    """
-    Interface for data loaders.
-
-    This abstract base class defines the interface for classes that load
-    supervised machine learning data from file paths. This interface is
-    designed to work with PyTorch DataLoader when num_workers > 0, as
-    it requires picklable classes rather than functions or methods.
-
-    Implementations of this interface can store necessary information
-    (such as class definitions, statistics, cache managers, etc.) in
-    their constructor, allowing the load method to access this information
-    when loading data.
-
-    Note:
-        When using DataLoader with num_workers > 0, you must use a class
-        that implements this interface rather than a function or method,
-        as local functions and methods cannot be pickled. The class instance
-        must be picklable, meaning all its attributes must be picklable.
-
-    Example:
-        class MyDataLoader(IDataLoader):
-            def __init__(self, classes, cache_manager):
-                self.classes = classes
-                self.cache_manager = cache_manager
-
-            def load(self, data_path: Path, label_path: Path) -> SupervisedMLData:
-                # Use self.classes and self.cache_manager here
-                ...
-    """
-
-    @abstractmethod
-    def load(self, data_path: Path, label_path: Path) -> MLData:
-        """
-        Load supervised machine learning data from file paths.
-
-        Parameters
-        ----------
-        data_path : Path
-            Path to the data file.
-        label_path : Path
-            Path to the label file.
-
-        Returns
-        -------
-        SupervisedMLData
-            The loaded supervised machine learning data.
-        """
-        ...
-
-
-class SupervisedDataLoader(IDataLoader):
-    def __init__(self, classes: list[MLClass], use_disk_cache: bool, cache_dir: Path):
-        self._colors = [(cls.value, color_to_bgr(cls.color)) for cls in classes]
-        self._use_disk_cache = use_disk_cache
-        self._cache_manager = DiskCacheManager(cache_dir)
-
-    def load(self, data_path: Path, label_path: Path) -> SupervisedMLData:
-        image = cv2ext.imread(str(data_path), cv2.IMREAD_COLOR_BGR)
-        raw_label = cv2ext.imread(str(label_path), cv2.IMREAD_COLOR_BGR)
-        label = np.zeros(raw_label.shape[:2])
-        for value, color in self._colors:
-            tmp = binarize(raw_label, color, color)
-            label[tmp != 0] = value
-        mlimage = MatMLData(image, use_disk_cache=self._use_disk_cache, cache_manager=self._cache_manager)
-        mllabel = MatMLData(label, use_disk_cache=self._use_disk_cache, cache_manager=self._cache_manager)
-        mldata = SupervisedMLData(mlimage, mllabel, use_disk_cache=self._use_disk_cache, cache_manager=self._cache_manager)
-        mldata.compress()
-        return mldata
+@dataclass
+class ImageClassificationClass(MLClass):
+    color: str
 
 
 class MLData(ICompressible):
@@ -410,47 +343,27 @@ class SupervisedMLData(MLData):
         The input data for the learning task.
     label : MLData
         The labels corresponding to the input data.
-    use_disk_cache : bool, optional
-        Whether to use disk caching for memory efficiency, by default True.
-    cache_manager : DiskCacheManager | None, optional
-        Cache manager instance. If None, uses global cache manager.
     """
 
     def __init__(
         self,
         data: MLData,
-        label: MLData,
-        use_disk_cache: bool = True,
-        cache_manager: DiskCacheManager | None = None,
+        label: MLData
     ) -> None:
         self._data = data
         self._label = label
-        self._cache_manager = cache_manager or _cache_manager
-        self._use_disk_cache = use_disk_cache
 
     @property
-    def data(self) -> Any:
+    def data(self) -> (Any, Any):
         """
-        Get the input data.
+        Get the input and label data.
 
         Returns
         -------
         Any
-            The input data stored in the object.
+            The input data and its label data stored in the object.
         """
-        return self._data.data
-
-    @property
-    def label(self) -> Any:
-        """
-        Get the label data.
-
-        Returns
-        -------
-        Any
-            The label data stored in the object.
-        """
-        return self._label.data
+        return (self._data.data, self._label.data)
 
     @override
     def compress(self) -> None:
@@ -478,234 +391,6 @@ class SupervisedMLData(MLData):
         self._label.unload_from_memory()
 
 
-class SupervisedMLDataset(torch.utils.data.dataloader.Dataset):
-    """
-    Memory-efficient dataset for supervised machine learning tasks.
-
-    This class provides an iterable dataset for supervised learning tasks,
-    applying transformations to the data and labels. It uses lazy loading
-    and disk caching to minimize memory usage.
-
-    Parameters
-    ----------
-    dataset : Sequence[SupervisedMLData]
-        The dataset containing supervised learning data.
-    transform : MLTransform
-        The transformation to apply to the data and labels.
-    """
-
-    def __init__(self, dataset: Sequence[SupervisedMLData], transform: MLTransform) -> None:
-        self._data: Sequence[SupervisedMLData] = dataset
-        self._idx: int = 0
-        self._transform: MLTransform = transform
-
-    def __len__(self) -> int:
-        """
-        Get the number of data items.
-
-        Returns
-        -------
-        int
-            The number of items in the dataset.
-        """
-        return len(self._data)
-
-    def __iter__(self) -> SupervisedMLDataset:
-        """
-        Return the iterator object.
-
-        Returns
-        -------
-        SupervisedMLDataset
-            The iterator object itself.
-        """
-        return self
-
-    def __next__(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Get the next data item.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor]
-            The next data item and its label.
-
-        Raises
-        ------
-        StopIteration
-            If there are no more items to return.
-        """
-        if self._idx >= len(self):
-            self._idx = 0  # Reset for next iteration
-            raise StopIteration()
-
-        value = self[self._idx]
-        self._idx += 1
-        return value
-
-    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Get a data item by index with lazy loading.
-
-        Parameters
-        ----------
-        idx : int
-            The index of the data item to retrieve.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor]
-            The data item and its label.
-
-        Raises
-        ------
-        IndexError
-            If the index is out of range.
-        """
-        if not 0 <= idx < len(self):
-            raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
-
-        mldata = self._data[idx]
-
-        # Decompress data (loads from disk cache if needed)
-        mldata.decompress()
-
-        # Apply transformation
-        data, label = self._transform.transform(mldata)
-
-        # Compress data (unloads from memory)
-        mldata.compress()
-
-        return data, label
-
-    def unload_all_from_memory(self) -> None:
-        """Unload all data from memory to free up space."""
-        for mldata in self._data:
-            mldata.unload_from_memory()
-
-
-class LazySupervisedMLDataset(torch.utils.data.dataloader.Dataset):
-    """
-    Lazy-loading dataset for supervised machine learning tasks.
-
-    This class provides a memory-efficient dataset that loads data on-demand
-    from file paths instead of keeping all data in memory.
-
-    Parameters
-    ----------
-    data_paths : Sequence[tuple[Path, Path]]
-        Sequence of (image_path, label_path) tuples.
-    transform : MLTransform
-        The transformation to apply to the data and labels.
-    data_loader : IDataLoader
-        Instance of a class that implements IDataLoader interface to load data
-        from file paths. The instance can store necessary information (such as
-        class definitions, statistics, cache managers, etc.) in its constructor,
-        which will be accessible in the load method.
-
-    Note:
-        When using DataLoader with num_workers > 0, you must pass an instance
-        of a class that implements IDataLoader interface. The instance must be
-        picklable, meaning all its attributes must be picklable. Local functions,
-        lambda functions, or instance methods cannot be pickled and will cause errors.
-
-        The data_loader instance is stored and reused for each data loading operation,
-        allowing it to maintain state and access pre-configured information.
-    """
-
-    def __init__(
-        self,
-        data_paths: Sequence[tuple[Path, Path]] | Sequence[list[Path]],
-        transform: MLTransform,
-        data_loader: IDataLoader,
-    ) -> None:
-        self._data_paths = data_paths
-        self._transform = transform
-        self._data_loader = data_loader
-        self._idx: int = 0
-
-    def __len__(self) -> int:
-        """
-        Get the number of data items.
-
-        Returns
-        -------
-        int
-            The number of items in the dataset.
-        """
-        return len(self._data_paths)
-
-    def __iter__(self) -> LazySupervisedMLDataset:
-        """
-        Return the iterator object.
-
-        Returns
-        -------
-        LazySupervisedMLDataset
-            The iterator object itself.
-        """
-        return self
-
-    def __next__(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Get the next data item.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor]
-            The next data item and its label.
-
-        Raises
-        ------
-        StopIteration
-            If there are no more items to return.
-        """
-        if self._idx >= len(self):
-            self._idx = 0  # Reset for next iteration
-            raise StopIteration()
-
-        value = self[self._idx]
-        self._idx += 1
-        return value
-
-    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor] | tuple[torch.Tensor]:
-        """
-        Get a data item by index with lazy loading.
-
-        Parameters
-        ----------
-        idx : int
-            The index of the data item to retrieve.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor]
-            The data item and its label.
-
-        Raises
-        ------
-        IndexError
-            If the index is out of range.
-        FileNotFoundError
-            If the data files cannot be found.
-        """
-        if not 0 <= idx < len(self):
-            raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
-        # Load data on-demand using the data loader instance
-        mldata = self._data_loader.load(*self._data_paths[idx])
-
-        # Decompress data (loads from disk cache if needed)
-        mldata.decompress()
-
-        # Apply transformation
-        data = self._transform.transform(mldata)
-
-        # Compress data (unloads from memory)
-        mldata.compress()
-
-        return data
-
-
 class MLTransform(ABC):
     """
     Abstract base class for data transformations.
@@ -727,53 +412,7 @@ class MLTransform(ABC):
         ...
 
 
-class NoopMLTransform(MLTransform):
-    """
-    No-operation data transformation.
-
-    This class does not perform any transformations on the data.
-    It is used as a placeholder when no transformation is needed.
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
-        # v2.ToTensor will be deprecated,
-        # so should use ToImage and ToDtype.
-        self._image_transforms = v2.Compose([v2.ToImage(), v2.ToDtype(torch.float32, scale=True)])
-
-        self._label_transforms = v2.Compose(
-            [
-                v2.ToImage(),
-                v2.ToDtype(torch.long, scale=False),  # must not scale class values.
-            ]
-        )
-
-    @override
-    def transform(self, *args, **kwargs) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Return the input data and label without any transformation.
-
-        Parameters
-        ----------
-        *args
-            Positional arguments for the transformation.
-        **kwargs
-            Keyword arguments for the transformation.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor]
-            The input data and label without any changes.
-        """
-        data = args[0]
-        img, lbl = data.data, data.label
-        img = self._image_transforms(img)
-        lbl = self._label_transforms(lbl)
-
-        return img, lbl
-
-
-class SupervisedImageDataTransform(MLTransform):
+class SemanticSegmentationTransform(MLTransform):
     """
     Data transform for supervised image learning tasks.
 
@@ -786,45 +425,58 @@ class SupervisedImageDataTransform(MLTransform):
         The input image size.
     norm : Normalization
         The normalization parameters.
+    train: bool, optional
+        For training or not, by default True.
     """
 
-    def __init__(self, input_size: int | Sequence[int], norm: Normalization) -> None:
+    def __init__(self, input_size: int | Sequence[int], norm: Normalization, train: bool = True) -> None:
 
         mean = torch.from_numpy(np.array(norm.mean))  # norm.mean may be floating
         std = torch.from_numpy(np.array(norm.std))  # norm.std may be also floating
 
-        self._common_transforms = v2.Compose(
-            [
-                v2.RandomRotation(
-                    degrees=(-5, 5),
-                    interpolation=tf.InterpolationMode.NEAREST,
-                    expand=False,
-                ),
-                v2.RandomHorizontalFlip(p=0.5),
-                v2.RandomVerticalFlip(p=0.5),
-                v2.RandomResizedCrop(
-                    size=input_size,
-                    scale=(0.75, 1.25),
-                    interpolation=tf.InterpolationMode.NEAREST,
-                    antialias=True,
-                ),
-            ]
-        )
+        if train:
+            self._common_transforms = v2.Compose(
+                [
+                    v2.RandomRotation(
+                        degrees=(-5, 5),
+                        interpolation=tf.InterpolationMode.NEAREST,
+                        expand=False,
+                    ),
+                    v2.RandomHorizontalFlip(p=0.5),
+                    v2.RandomVerticalFlip(p=0.5),
+                    v2.RandomResizedCrop(
+                        size=input_size,
+                        scale=(0.75, 1.25),
+                        interpolation=tf.InterpolationMode.NEAREST,
+                        antialias=True,
+                    ),
+                ]
+            )
 
-        # v2.ToTensor will be deprecated,
-        # so should use ToImage and ToDtype.
-        self._image_transforms = v2.Compose(
-            [
-                v2.ToImage(),
-                v2.RandomEqualize(p=0.2),
-                v2.ColorJitter(brightness=0.5, contrast=0.1, saturation=0.1, hue=0.1),
-                v2.ElasticTransform(),
-                v2.GaussianBlur(kernel_size=3, sigma=(0.1, 3)),
-                v2.RandomAdjustSharpness(sharpness_factor=2.0, p=0.1),
-                v2.ToDtype(torch.float32, scale=True),
-                v2.Normalize(mean, std, inplace=False),
-            ]
-        )
+            # v2.ToTensor will be deprecated,
+            # so should use ToImage and ToDtype.
+            self._image_transforms = v2.Compose(
+                [
+                    v2.ToImage(),
+                    v2.RandomEqualize(p=0.2),
+                    v2.ColorJitter(brightness=0.5, contrast=0.1, saturation=0.1, hue=0.1),
+                    v2.ElasticTransform(),
+                    v2.GaussianBlur(kernel_size=3, sigma=(0.1, 3)),
+                    v2.RandomAdjustSharpness(sharpness_factor=2.0, p=0.1),
+                    v2.ToDtype(torch.float32, scale=True),
+                    v2.Normalize(mean, std, inplace=False),
+                ]
+            )
+
+        else:
+            self._common_transforms = lambda *args : args
+            self._image_transforms = v2.Compose(
+                [
+                    v2.ToImage(),
+                    v2.ToDtype(torch.float32, scale=True),
+                    v2.Normalize(mean, std, inplace=False),
+                ]
+            )
 
         self._label_transforms = v2.Compose(
             [
@@ -853,18 +505,157 @@ class SupervisedImageDataTransform(MLTransform):
         tuple[torch.Tensor, torch.Tensor]
             The transformed image data and labels.
         """
-        data = args[0]
-        img, lbl = data.data, data.label
-        img = self._image_transforms(img)
 
-        # Handle 2D label arrays (add channel dimension for transforms)
-        if isinstance(lbl, np.ndarray) and lbl.ndim == 2:
-            lbl_expanded = lbl[:, :, np.newaxis]
-            lbl_tensor = self._label_transforms(lbl_expanded)
-            img, lbl_tensor = self._common_transforms(img, lbl_tensor)
-            lbl = torch.squeeze(lbl_tensor, dim=0)  # Remove channel dimension
-        else:
-            # For other label types, convert to tensor
-            lbl = self._label_transforms(lbl)
+        image = None
+        label = None
+        apply_transform_to_label = False
 
-        return img, lbl
+        if len(args) == 1:
+            if isinstance(args[0], SupervisedMLData):
+                image, label = args[0].data
+                
+                if isinstance(label, np.ndarray) and image.ndim in (2, 3):
+                    apply_transform_to_label = True
+                
+            elif isinstance(args[0], ImageMLData):
+                image = args[0].data
+            elif isinstance(args[0], np.ndarray) and image.ndim == 3:
+                image = args[0]
+            else:
+                raise ValueError("At least, first argument must be an instance of one of the following classes. 3D-NDArray (height, width, ch), ImageMLData or SupervisedMLData.")
+
+        elif len(args) == 2:
+            if isinstance(args[0], np.ndarray) and image.ndim == 3:
+                image = args[0]
+            else:
+                raise ValueError("At least, first argument must be an instance of one of the following classes. 3D-NDArray (height, width, ch), ImageMLData or SupervisedMLData.")
+
+            label = args[1]
+            if isinstance(args[1], np.ndarray) and image.ndim in (2, 3):
+                apply_transform_to_label = False
+
+        image = self._image_transforms(image)
+
+        if label is None:
+            image = self._common_transforms(image)
+            return image
+
+        if apply_transform_to_label:
+            expansion_needed = label.ndim == 2
+            if expansion_needed:
+                # add channel dimension for transforms
+                label = label[:, :, np.newaxis]
+
+            label = self._label_transforms(label)
+            image, label = self._common_transforms(image, label)
+
+            if expansion_needed:
+                label = torch.squeeze(label, dim=0)  # Remove channel dimension
+
+        return image, label
+
+
+class MLDataset(torch.utils.data.dataloader.Dataset):
+    """
+    Memory-efficient dataset for machine learning tasks.
+
+    This class provides an iterable dataset for supervised learning tasks,
+    applying transformations to the data and labels. It uses lazy loading
+    and disk caching to minimize memory usage.
+
+    Parameters
+    ----------
+    dataset : Sequence[MLData]
+        The dataset containing learning data.
+    transform : MLTransform
+        The transformation to apply to the data and labels.
+    """
+
+    def __init__(self, dataset: Sequence[MLData], transform: MLTransform) -> None:
+        self._data: Sequence[MLData] = dataset
+        self._idx: int = 0
+        self._transform: MLTransform = transform
+
+    def __len__(self) -> int:
+        """
+        Get the number of data items.
+
+        Returns
+        -------
+        int
+            The number of items in the dataset.
+        """
+        return len(self._data)
+
+    def __iter__(self) -> MLDataset:
+        """
+        Return the iterator object.
+
+        Returns
+        -------
+        SupervisedMLDataset
+            The iterator object itself.
+        """
+        return self
+
+    def __next__(self) -> Any:
+        """
+        Get the next data item.
+
+        Returns
+        -------
+        Any
+            The next data item.
+
+        Raises
+        ------
+        StopIteration
+            If there are no more items to return.
+        """
+        if self._idx >= len(self):
+            self._idx = 0  # Reset for next iteration
+            raise StopIteration()
+
+        value = self[self._idx]
+        self._idx += 1
+        return value
+
+    def __getitem__(self, idx: int) -> Any:
+        """
+        Get a data item by index with lazy loading.
+
+        Parameters
+        ----------
+        idx : int
+            The index of the data item to retrieve.
+
+        Returns
+        -------
+        Any
+            The data item.
+
+        Raises
+        ------
+        IndexError
+            If the index is out of range.
+        """
+        if not 0 <= idx < len(self):
+            raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
+
+        mldata = self._data[idx]
+
+        # Decompress data (loads from disk cache if needed)
+        mldata.decompress()
+
+        # Apply transformation
+        data = self._transform.transform(mldata)
+
+        # Compress data (unloads from memory)
+        mldata.compress()
+
+        return data
+
+    def unload_all_from_memory(self) -> None:
+        """Unload all data from memory to free up space."""
+        for mldata in self._data:
+            mldata.unload_from_memory()

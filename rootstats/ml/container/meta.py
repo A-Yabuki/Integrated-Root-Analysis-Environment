@@ -12,7 +12,7 @@ from enum import StrEnum, auto
 from typing import Any
 
 from rootstats.utils.deco import validate_dataclass
-from ..container.data import MLClass
+from rootstats.ml.container.data import MLClass
 
 
 class TrainingType(StrEnum):
@@ -22,9 +22,8 @@ class TrainingType(StrEnum):
     regression = auto()
 
 
-class TrainingGenre(StrEnum):
-    """Task-specific genre within a :class:`TrainingType`."""
-
+class TaskKind(StrEnum):
+    """Task-specific kind within a :class:`TrainingType`."""
     semantic_segmentation = auto()
 
 
@@ -36,7 +35,7 @@ class TrainingMeta:
 
     Attributes
     ----------
-    type, genre:
+    type, task:
         Task classification labels.
     device:
         Torch device string used for training and checkpoint loading.
@@ -54,7 +53,7 @@ class TrainingMeta:
     """
 
     type: TrainingType
-    genre: TrainingGenre
+    task: TaskKind
     device: str
     input: InputSetting | None
     model: ModelSetting
@@ -89,7 +88,6 @@ class InputSetting:
 @dataclass
 class InputOptions:
     """DataLoader and disk-cache options stored in :class:`InputSetting`."""
-
     num_loader_workers: int
     use_cache: bool
     cache_dir: str | None
@@ -122,7 +120,6 @@ class ImageInput:
     resolution:
         ``(x_dpi, y_dpi)`` when available, otherwise ``None`` components.
     """
-
     num_data: int
     size: tuple[int, int]
     num_channel: int

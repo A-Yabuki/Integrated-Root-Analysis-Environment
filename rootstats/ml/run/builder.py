@@ -3,7 +3,7 @@ Assemble training inputs, hyperparameters, and runtime objects into a runnable s
 
 This module replaces the monolithic ``TrainingRunnerBuilder`` with two concerns:
 
-- :class:`TrainingInputData` — image/label paths, class definitions, and DataLoader construction.
+- :class:`InputDataManager` — image/label paths, class definitions, and DataLoader construction.
 - :class:`TrainingConfig` — :class:`~rootstats.ml.container.meta.TrainingMeta`, checkpoint admin,
   and progress subscribers.
 
@@ -17,16 +17,22 @@ import os
 from pathlib import Path
 from typing import Any, Iterable
 
+import cv2
 import numpy as np
 from torch import nn, optim
 import torch
 
+
+from rootstats.img import cv2ext
+from rootstats.img.colour import binarize, color_to_bgr
 from rootstats.img.meta import ImageMeta
 from rootstats.logic.stats import OnlineStats
 from rootstats.ml.container.checkpoint import CheckPoint
-from rootstats.ml.container.data import ImageMLData, LazySupervisedMLDataset, MLClass, Normalization, SupervisedDataLoader, SupervisedImageDataTransform
+from rootstats.ml.container.data import (
+    ImageClassificationClass, ImageMLData, MLDataset, 
+    Normalization, SupervisedMLData,  MLTransform, SemanticSegmentationTransform)
 from rootstats.ml.container.meta import (
-    EarlyStopSetting, ImageInput, ImageStatistics, InputOptions, InputSetting, LossSetting, ModelSetting, OptimizerSetting, SchedulerSetting, TrainingGenre, TrainingMeta, ParameterSetting, TrainingType
+    EarlyStopSetting, ImageInput, ImageStatistics, InputOptions, InputSetting, LossSetting, ModelSetting, OptimizerSetting, SchedulerSetting, TaskKind, TrainingMeta, ParameterSetting, TrainingType
 )
 from rootstats.ml.modules.deeplabv3plus import DeepLabV3Plus
 from rootstats.ml.modules.vit import ViTSegmentation
@@ -38,10 +44,33 @@ from rootstats.utils.cache import DiskCacheManager
 from rootstats.utils.parallel import exec_parallel
 from rootstats.utils.transfer import DataPublisher, DataSubscriber
 
-from .checkpoint_admin import TrainingCheckpointAdmin
+from rootstats.ml.run.checkpoint_admin import TrainingCheckpointAdmin
+
+def load_image(path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None) -> ImageMLData:
+    """Load an image from disk as an :class:`ImageMLData` instance."""
+    return ImageMLData.from_file(path, use_disk_cache=use_disk_cache, cache_manager=cache_manager)
+    
+def load_label(path: Path, classes: Iterable[ImageClassificationClass], use_disk_cache: bool, cache_manager: DiskCacheManager | None = None) -> ImageMLData:
+    """Build a label image by rasterizing each configured class color onto a mask."""
+    raw_label = cv2ext.imread(str(path), cv2.IMREAD_COLOR_BGR)
+    label = np.zeros(raw_label.shape[:2])
+    for cls in classes:
+        color = color_to_bgr(cls.color)
+        tmp = binarize(raw_label, color, color)
+        label[tmp != 0] = cls.value
+
+    return ImageMLData(label, use_disk_cache=use_disk_cache, cache_manager=cache_manager)
 
 
-class TrainingInputData:
+@dataclass
+class DatasetBundle:
+    """Container for the dataloaders, transform, and input settings produced by a bundle."""
+
+    datasets: list[torch.utils.data.DataLoader]
+    transform: MLTransform
+    setting: InputSetting
+
+class InputDataManager:
     """
     Collects supervised image paths and builds train/validation DataLoaders.
 
@@ -52,34 +81,40 @@ class TrainingInputData:
 
     def __init__(self):
         """Initialize empty path lists, online statistics, and class registry."""
-        self._data_paths: list[Path] = list()
-        self._label_paths: list[Path] = list()
+        self._datasrc: list[tuple[Path, Path]] = list()
         self._input_stats: OnlineStats = OnlineStats()
-        self._classes: list[MLClass] = list()
+        self._classes: list[ImageClassificationClass] = list()
 
-    def add_data(self, datapaths: Iterable[Path], labelpaths: Iterable[Path]) -> None:
+    def add_data(self, image_paths: Iterable[Path], label_paths: Iterable[Path]) -> None:
         """
         Register paired image and label file paths.
 
         Parameters
         ----------
-        datapaths, labelpaths:
+        image_paths, label_paths:
             Parallel iterables of paths; each pair must refer to images of the same size.
         """
-        self._data_paths.extend(datapaths)
-        self._label_paths.extend(labelpaths)
+        ipaths = list(image_paths)
+        lpaths = list(label_paths)
+        if len(ipaths) != len(lpaths):
+            raise ValueError(
+                "Data and label path counts differ; pass equal-length sequences to add_data."
+            )
 
-    def add_classes(self, classes: Iterable[MLClass]) -> None:
+        self._datasrc.extend(zip(ipaths, lpaths, strict=True))
+
+    def add_classes(self, classes: Iterable[ImageClassificationClass]) -> None:
         """Register output classes used for labeling and loss weighting."""
         self._classes.extend(classes)
 
-    def load_data(
+    def create_bundle(
         self,
         cache_manager: DiskCacheManager | None = None,
-        *,
+        partitioning: Iterable[float] = [0.95, 0.05],
         batch_size: int = 8,
         num_workers: int = 1,
-    ) -> tuple[InputSetting, torch.utils.data.DataLoader, torch.utils.data.DataLoader]:
+        for_train: bool = True
+    ) -> DatasetBundle:
         """
         Build :class:`~rootstats.ml.container.meta.InputSetting` and DataLoaders.
 
@@ -95,68 +130,62 @@ class TrainingInputData:
 
         Returns
         -------
-        input_setting, training_data_loader, validation_data_loader
+        DatasetBundle
+            Bundle containing the split dataloaders, transform, and the generated input setting.
         """
-        if len(self._data_paths) != len(self._label_paths):
-            raise ValueError(
-                "Data and label path counts differ; pass equal-length sequences to add_data."
-            )
-        if len(self._data_paths) < 2:
+        if len(self._datasrc) < 2:
             raise ValueError(
                 "At least two image/label pairs are required for train/validation split."
             )
         if not self._classes:
             raise ValueError("No classes registered; call add_classes first.")
 
-        def _update_input_stats(data_path: Path, label_path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None):
-            data_meta = ImageMeta(data_path)
-            label_meta = ImageMeta(label_path)
-            if data_meta.size != label_meta.size:
-                raise ValueError(f"Data and label size mismatch: {data_meta.size} != {label_meta.size}")
-
-            data = ImageMLData.from_file(data_path, use_disk_cache, cache_manager)
-            self._input_stats.update(np.mean(data.data, axis=(0, 1)))
+        def _load_and_update_stats(backet: list[SupervisedMLData], image_path: Path, label_path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None):
+            image = load_image(image_path, use_disk_cache, cache_manager)
+            label = load_label(label_path, self._classes, use_disk_cache, cache_manager)
+            self._input_stats.update(np.mean(image.data, axis=(0, 1)))
+            
+            data = SupervisedMLData(image, label)
+            backet.append(data)
 
         use_disk_cache = cache_manager is not None
-        cache_dir = cache_manager.cache_dir if cache_manager is not None else None
 
-        all_data_paths = list(zip(self._data_paths, self._label_paths))
         num_loaded = self._input_stats.count
-        new_data_paths = all_data_paths[num_loaded:]
+        new_data_paths = self._datasrc[num_loaded:]
+        dataset = list()
         if new_data_paths:
             exec_parallel(
-                lambda x, y: _update_input_stats(x, y, use_disk_cache, cache_manager),
+                lambda x, y: _load_and_update_stats(dataset, x, y, use_disk_cache, cache_manager),
                 new_data_paths,
                 max_workers=4,
             )
 
-        data_meta = ImageMeta(all_data_paths[0][0])
-        label_meta = ImageMeta(all_data_paths[0][1])
-        transform = SupervisedImageDataTransform(data_meta.size, Normalization(self._input_stats.mean, self._input_stats.std))
-
-        dataloader = SupervisedDataLoader(self._classes, use_disk_cache, cache_dir)
-
-        num_training_data = max(1, min(len(all_data_paths) - 1, int(len(all_data_paths) * 0.95)))
-
-        training_dataset = LazySupervisedMLDataset(all_data_paths[:num_training_data], transform, dataloader)
-        validation_dataset = LazySupervisedMLDataset(all_data_paths[num_training_data:], transform, dataloader)
+        image_meta = ImageMeta(self._datasrc[0][0])
+        label_meta = ImageMeta(self._datasrc[0][1])
+        transform = SemanticSegmentationTransform(image_meta.size, Normalization(self._input_stats.mean, self._input_stats.std), for_train)
 
         loader_kwargs = dict(
-            shuffle=True,
+            shuffle=for_train,
             batch_size=batch_size,
             num_workers=num_workers,
             pin_memory=True,
         )
+
         if num_workers > 0:
             loader_kwargs["persistent_workers"] = True
 
-        training_data_loader = torch.utils.data.DataLoader(training_dataset, **loader_kwargs)
-        validation_data_loader = torch.utils.data.DataLoader(validation_dataset, **loader_kwargs)
+        datasets = []
+        total = sum(partitioning)
+        ratios = [ i / total for i in partitioning]
+        for ratio in ratios: 
+            num_data = max(1, min(len(self._datasrc) - 1, int(len(self._datasrc) * ratio)))
+            dataset = MLDataset(dataset[:num_data], transform)
+            loader = torch.utils.data.DataLoader(dataset, **loader_kwargs)
+            datasets.append(loader)
 
         input_setting = InputSetting(
-            ImageInput(len(self._data_paths), data_meta.size, data_meta.channels, data_meta.color_space, data_meta.dpi),
-            # Segmentation labels are stored as images; channel count follows the input image convention.
-            ImageInput(len(self._label_paths), label_meta.size, data_meta.channels, label_meta.color_space, label_meta.dpi),
+            ImageInput(len(self._datasrc), image_meta.size, image_meta.channels, image_meta.color_space, image_meta.dpi),
+            ImageInput(len(self._datasrc), label_meta.size, label_meta.channels, label_meta.color_space, label_meta.dpi),
             batch_size,
             self._classes,
             ImageStatistics(
@@ -165,7 +194,7 @@ class TrainingInputData:
             ),
         )
 
-        return input_setting, training_data_loader, validation_data_loader
+        return DatasetBundle(datasets, transform, input_setting)
 
 
 class TrainingConfig:
@@ -203,7 +232,7 @@ class TrainingConfig:
     def create_new(
         cls,
         training_type: TrainingType,
-        training_genre: TrainingGenre,
+        training_genre: TaskKind,
         out_dir: Path,
         *,
         model_name: str,
@@ -250,7 +279,7 @@ class TrainingConfig:
         return cls(
             training_meta=TrainingMeta(
                 type=training_type,
-                genre=training_genre,
+                task=training_genre,
                 device=device,
                 input=InputSetting(
                     batch_size=batch_size,
@@ -372,7 +401,7 @@ class TrainingRunBundle:
     hooks: StandardTrainingTrainerHooks
 
 
-def create_runner(input_: TrainingInputData, config: TrainingConfig) -> TrainingRunBundle:
+def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingRunBundle:
     """
     Wire data, model, optimizer, and trainer into a ready-to-run bundle.
 
@@ -381,12 +410,14 @@ def create_runner(input_: TrainingInputData, config: TrainingConfig) -> Training
     with the fully populated :class:`~rootstats.ml.container.meta.InputSetting`.
     """
     cache_manager = DiskCacheManager(config.meta.input.options.cache_dir, True) if config.meta.input.options.use_cache else None
-    input_setting, trainloader, valloader = input_.load_data(
-        cache_manager,
+    bundle = input_.create_bundle(
+        cache_manager=cache_manager,
+        partitioning=[0.95, 0.05],
         batch_size=config.meta.input.batch_size,
         num_workers=config.meta.input.options.num_loader_workers,
+        for_train=True
     )
-    config.meta.input = input_setting
+    config.meta.input = bundle.setting
 
     model = _create_model(config.meta.model, config.meta.input, config.meta.device)
     optimizer = _create_optimizer(config.meta.parameters.optimizer, model)
@@ -406,8 +437,8 @@ def create_runner(input_: TrainingInputData, config: TrainingConfig) -> Training
     hooks.attach(trainer)
     runner_cnf = TrainingRunnerConfig(
         trainer,
-        trainloader,
-        valloader,
+        bundle.datasets[0],
+        bundle.datasets[1],
         StopToken(),
         config.meta.parameters.early_stop
     )

@@ -107,6 +107,7 @@ class Trainer(ABC):
             verbose: bool = False,
             trace_func: Callable[[str], None] = print,
         ):
+            """Initialize the early-stopping advisor with patience and tolerance settings."""
             # Tactics
             self.patience: int = patience
             self.delta: float = delta
@@ -156,6 +157,7 @@ class Trainer(ABC):
                     self.early_stopping = True
 
     def __init__(self):
+        """Initialize the trainer with empty model, optimizer, and handler state."""
         self.model: nn.Module | None = None
         self.lossfn: nn.Module | None = None
         self.optimizer: optim.Optimizer | None = None
@@ -168,8 +170,8 @@ class Trainer(ABC):
         """Register a callback handler for a Trainer event."""
         self._handlers[event_type].append(handler)
 
-    def remove_event_handler(self, event_type: str, handler: Callable) -> None:
-        """Remove a previously registered event handler."""
+    def remove_event_handler(self, event_type: TrainingEventType, handler: Callable) -> None:
+        """Remove a previously registered handler for the given event type."""
         self._handlers[event_type].remove(handler)
 
     def setup(

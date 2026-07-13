@@ -16,7 +16,7 @@ from torch import nn
 
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.meta import (
-    TrainingGenre,
+    TaskKind,
     TrainingMeta,
     TrainingResult,
     TrainingType,
@@ -26,8 +26,11 @@ from rootstats.ml.run.trainer import IntermediateTrainingResult, IntermediateVal
 
 
 class TrainingCheckpointAdmin:
-    """
-    Manages checkpoint paths, resume state, and ``TrainingMeta`` updates for a session.
+    """Manage checkpoint paths, resume state, and training metadata updates for a session.
+
+    The admin keeps track of the output directory, the device used for checkpoint
+    loading, and the resume anchor checkpoint that should be used for continuing
+    a previous run.
 
     Parameters
     ----------
@@ -45,7 +48,7 @@ class TrainingCheckpointAdmin:
         *,
         device: str = "cpu",
         training_type: TrainingType = TrainingType.classification,
-        training_genre: TrainingGenre = TrainingGenre.semantic_segmentation,
+        training_genre: TaskKind = TaskKind.semantic_segmentation,
     ) -> None:
         self._output_dir = Path(output_dir)
         self._device = device
@@ -59,7 +62,7 @@ class TrainingCheckpointAdmin:
         return self._output_dir
 
     def set_output_dir(self, output_dir: str | bytes | os.PathLike[str]) -> None:
-        """Change the checkpoint output directory."""
+        """Update the directory where checkpoint archives are written."""
         self._output_dir = Path(output_dir)
 
     @property
@@ -68,7 +71,7 @@ class TrainingCheckpointAdmin:
         return self._device
 
     def set_device(self, device: str) -> None:
-        """Update the device string for subsequent checkpoint loads."""
+        """Update the device string used when loading checkpoint parameters."""
         self._device = device
 
     @property

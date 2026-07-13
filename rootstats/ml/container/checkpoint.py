@@ -17,7 +17,7 @@ from typing import Any
 import torch
 
 from rootstats.utils import json as js
-from .meta import TrainingMeta
+from rootstats.ml.container.meta import TrainingMeta
 
 
 class CheckPoint:
