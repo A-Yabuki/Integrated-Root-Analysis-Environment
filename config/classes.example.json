@@ -1,0 +1,9 @@
+{
+  "classes": [
+    {"id": 0, "name": "background", "value": 0, "weight": 1, "ignore": false, "color": "#000000"},
+    {"id": 1, "name": "root", "value": 1, "weight": 3, "ignore": false, "color": "#FF0000"},
+    {"id": 2, "name": "root-edge", "value": 2, "weight": 10, "ignore": false, "color": "#00FF00"},
+    {"id": 3, "name": "litter", "value": 3, "weight": 2, "ignore": false, "color": "#0000FF"},
+    {"id": 4, "name": "hyphae", "value": 4, "weight": 10, "ignore": false, "color": "#FFFFFF"}
+  ]
+}
