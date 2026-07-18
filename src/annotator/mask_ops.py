@@ -15,11 +15,13 @@ class ToolKind(Enum):
 
 
 def paint_disk(mask: np.ndarray, center: tuple[int, int], radius: int, value: int) -> None:
-    cv2.circle(mask, center, radius, int(value), thickness=-1, lineType=cv2.LINE_AA)
+    """Paint a solid class region without introducing interpolated label values."""
+    cv2.circle(mask, center, radius, int(value), thickness=-1, lineType=cv2.LINE_8)
 
 
 def paint_line(mask: np.ndarray, start: tuple[int, int], end: tuple[int, int], radius: int, value: int) -> None:
-    cv2.line(mask, start, end, int(value), thickness=max(1, radius * 2), lineType=cv2.LINE_AA)
+    """Paint a solid class stroke without introducing interpolated label values."""
+    cv2.line(mask, start, end, int(value), thickness=max(1, radius * 2), lineType=cv2.LINE_8)
 
 
 def flood_fill_mask(

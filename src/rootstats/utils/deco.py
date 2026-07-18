@@ -21,7 +21,7 @@ try:
     _STRICT_TYPEGUARD_CONFIG = TypeCheckConfiguration(
         collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
     )
-except ImportError, AttributeError:  # pragma: no cover
+except (ImportError, AttributeError):  # pragma: no cover
     _STRICT_TYPEGUARD_CONFIG = None
 
 

@@ -6,18 +6,19 @@ Each checkpoint file contains:
 - ``meta.json`` — serialized :class:`~rootstats.ml.container.meta.TrainingMeta`
 - ``params.pt`` — PyTorch ``state_dict`` saved with :func:`torch.save`
 
-:class:`CheckPoint` reads and writes this layout via temporary files in the
-archive's parent directory, then removes them after the zip is assembled or loaded.
+:class:`CheckPoint` writes archives via temporary files in the archive's parent
+directory and reads archives from an isolated temporary directory.
 """
 
 import os
+import tempfile
 import zipfile
 from typing import Any
 
 import torch
 
-from rootstats.utils import json as js
 from rootstats.ml.container.meta import TrainingMeta
+from rootstats.utils import json as js
 
 
 class CheckPoint:
@@ -41,8 +42,9 @@ class CheckPoint:
         """
         Load a checkpoint zip from disk.
 
-        The archive is extracted next to ``path``, ``meta.json`` and ``params.pt``
-        are read, then the extracted files are deleted.
+        The archive is extracted into an isolated temporary directory, then
+        ``meta.json`` and ``params.pt`` are read. This prevents checkpoint
+        loading from overwriting files next to the archive.
 
         Parameters
         ----------
@@ -58,21 +60,16 @@ class CheckPoint:
             Loaded metadata and model parameters.
         """
         path = os.fspath(path)
-        parent_dir = os.path.dirname(path)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with zipfile.ZipFile(path, "r") as zf:
+                zf.extractall(temp_dir)
 
-        tmp_meta_path = os.path.join(parent_dir, "meta.json")
-        tmp_param_path = os.path.join(parent_dir, "params.pt")
+            tmp_meta_path = os.path.join(temp_dir, "meta.json")
+            tmp_param_path = os.path.join(temp_dir, "params.pt")
+            meta = js.from_file(TrainingMeta, tmp_meta_path)
 
-        with zipfile.ZipFile(path, "r") as zf:
-            zf.extractall(parent_dir)
-
-        meta = js.from_file(TrainingMeta, tmp_meta_path)
-
-        device = meta.device if device is None else device
-        params = torch.load(tmp_param_path, map_location=torch.device(device), weights_only=True)
-
-        os.remove(tmp_meta_path)
-        os.remove(tmp_param_path)
+            device = meta.device if device is None else device
+            params = torch.load(tmp_param_path, map_location=torch.device(device), weights_only=True)
 
         return CheckPoint(meta, params)
 

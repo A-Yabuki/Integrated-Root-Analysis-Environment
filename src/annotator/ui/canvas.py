@@ -8,6 +8,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView
 
+from annotator.i18n import tr
 from annotator.mask_ops import ToolKind, flood_fill_mask, overlay_mask, paint_disk, paint_line, run_grabcut, smart_select_region
 
 
@@ -164,7 +165,7 @@ class AnnotationCanvas(QGraphicsView):
             )
             self._refresh_pixmap()
             self.mask_changed.emit()
-            self.status_message.emit("塗りつぶしを適用しました")
+            self.status_message.emit(tr("applied_flood_fill"))
             return
 
         if tool == ToolKind.SMART_SELECT:
@@ -172,7 +173,7 @@ class AnnotationCanvas(QGraphicsView):
             self._state.mask[region] = self._state.current_value
             self._refresh_pixmap()
             self.mask_changed.emit()
-            self.status_message.emit("類似色領域を適用しました")
+            self.status_message.emit(tr("applied_smart_select"))
             return
 
         super().mousePressEvent(event)
@@ -228,7 +229,7 @@ class AnnotationCanvas(QGraphicsView):
         self._state.mask[region] = self._state.current_value
         self._refresh_pixmap()
         self.mask_changed.emit()
-        self.status_message.emit("GrabCut を適用しました")
+        self.status_message.emit(tr("applied_grabcut"))
 
     def _cancel_grabcut(self) -> None:
         self._mode = InteractionMode.IDLE
