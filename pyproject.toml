@@ -17,6 +17,7 @@ dependencies = [
     "pyside6>=6.11.0",
     "pytest>=9.0.2",
     "scikit-image>=0.26.0",
+    "tensorboard>=2.21.0",
     "torch==2.13.0",
     "torchvision>=0.28.0",
     "tqdm>=4.69.0",
