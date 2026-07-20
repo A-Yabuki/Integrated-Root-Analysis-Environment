@@ -16,7 +16,8 @@ def load_weight(model: nn.Module, filepath: str, device: str) -> None:
     -------
     None
     """
-    model.load_state_dict(torch.load(filepath, map_location=torch.device(device), weight_only=True), strict=False)
+    state = torch.load(filepath, map_location=torch.device(device), weights_only=True)
+    model.load_state_dict(state, strict=True)
 
 
 def save_weight(model: nn.Module, filepath: str) -> None:

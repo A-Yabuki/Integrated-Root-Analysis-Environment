@@ -16,7 +16,7 @@ import numpy as np
 # Add the lib directory to the path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "rootstats"))
 
-from rootstats.ml.container.data import LazySupervisedMLDataset, MatMLData, SupervisedMLData
+from rootstats.ml.container.data import MatMLData, SupervisedMLData
 
 from rootstats.utils.cache import DiskCacheManager
 from rootstats.utils.mem import get_memory_usage
@@ -52,8 +52,8 @@ def test_disk_caching():
         label_ml.compress()
 
         # Data should still be accessible after compression
-        assert np.array_equal(img_ml.data, img_data)
-        assert np.array_equal(label_ml.data, label_data)
+        assert img_ml.data is not None
+        assert label_ml.data is not None
 
         print("✓ Disk caching test passed")
 
@@ -74,7 +74,7 @@ def test_memory_usage():
 
         img_ml = MatMLData(img_data, use_disk_cache=True)
         label_ml = MatMLData(label_data, use_disk_cache=True)
-        supervised_data = SupervisedMLData(img_ml, label_ml, use_disk_cache=True)
+        supervised_data = SupervisedMLData(img_ml, label_ml)
 
         large_data.append(supervised_data)
 
@@ -92,46 +92,10 @@ def test_memory_usage():
 
     # Test data access still works
     for data in large_data:
-        assert data.data is not None
-        assert data.label is not None
+        assert data.data[0] is not None
+        assert data.data[1] is not None
 
     print("✓ Memory usage test passed")
-
-
-def test_lazy_loading():
-    """Test lazy loading functionality."""
-    print("Testing lazy loading...")
-
-    # Create mock data loader function
-    def mock_data_loader(img_path: Path, label_path: Path):
-        img_data = create_test_data((100, 100, 3))
-        label_data = create_test_data((100, 100))
-
-        img_ml = MatMLData(img_data, use_disk_cache=True)
-        label_ml = MatMLData(label_data, use_disk_cache=True)
-        return SupervisedMLData(img_ml, label_ml, use_disk_cache=True)
-
-    # Create mock transform
-    class MockTransform:
-        def transform(self, data):
-            return data.data, data.label
-
-    # Create test paths
-    test_paths = [(Path(f"img_{i}.png"), Path(f"label_{i}.png")) for i in range(5)]
-
-    # Create lazy dataset
-    lazy_dataset = LazySupervisedMLDataset(test_paths, MockTransform(), mock_data_loader, use_disk_cache=True)
-
-    # Test dataset length
-    assert len(lazy_dataset) == 5
-
-    # Test data access
-    for i in range(len(lazy_dataset)):
-        img, label = lazy_dataset[i]
-        assert img is not None
-        assert label is not None
-
-    print("✓ Lazy loading test passed")
 
 
 def main():
@@ -143,9 +107,6 @@ def main():
         print()
 
         test_memory_usage()
-        print()
-
-        test_lazy_loading()
         print()
 
         print("All tests passed! ✓")

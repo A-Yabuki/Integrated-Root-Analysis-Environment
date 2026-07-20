@@ -52,7 +52,7 @@ class SegmentationInferenceAssistant:
         class_values = tuple(item.value for item in project_classes)
         model = DeepLabV3Plus(num_class=len(class_values))
         state = torch.load(path, map_location="cpu", weights_only=True)
-        model.load_state_dict(state, strict=False)
+        model.load_state_dict(state, strict=True)
         session = InferenceSession(
             model,
             TaskType.semantic_segmentation,
@@ -66,10 +66,7 @@ class SegmentationInferenceAssistant:
         project_values = {item.value for item in project_classes}
         missing_values = set(self.info.class_values) - project_values
         if missing_values:
-            raise ValueError(
-                f"Model class values {sorted(self.info.class_values)} do not match "
-                f"project class values {sorted(project_values)}."
-            )
+            raise ValueError(f"Model class values {sorted(self.info.class_values)} do not match project class values {sorted(project_values)}.")
 
     def predict_mask(self, image_bgr: np.ndarray) -> np.ndarray:
         """Run model-assisted annotation for one BGR image."""

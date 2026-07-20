@@ -21,7 +21,6 @@ from rootstats.ml.container.meta import (
     TrainingResult,
     TrainingType,
 )
-
 from rootstats.ml.run.trainer import IntermediateTrainingResult, IntermediateValidationResult
 
 
@@ -106,6 +105,8 @@ class TrainingCheckpointAdmin:
             ckpt = source
         else:
             ckpt = CheckPoint.load_from(source, self._device)
+        if ckpt.meta.result is None:
+            raise ValueError("A checkpoint without a training result cannot be used to resume training.")
         self._start_point = ckpt
         return ckpt
 
@@ -116,7 +117,7 @@ class TrainingCheckpointAdmin:
         Parameters
         ----------
         run_epoch_index:
-            Epoch counter within the current run (0-based or sequential).
+            One-based epoch counter within the current run.
 
         Returns
         -------

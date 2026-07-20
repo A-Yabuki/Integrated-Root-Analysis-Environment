@@ -324,27 +324,38 @@ class TrainingConfig:
         out_dir: Path,
         source: str | bytes | os.PathLike | CheckPoint,
         report_subscribers: Iterable[DataSubscriber] | None = None,
+        *,
+        device: str | None = None,
+        gpu_ids: Iterable[int] | None = None,
     ) -> TrainingConfig:
         """
         Restore configuration from a checkpoint file or :class:`~rootstats.ml.container.checkpoint.CheckPoint`.
 
         ``TrainingMeta`` (including prior input settings) comes from the checkpoint.
-        Device and task labels are taken from ``ckpt.meta``; a new
+        Task labels are taken from ``ckpt.meta``; a new
         :class:`~rootstats.ml.run.checkpoint_admin.TrainingCheckpointAdmin` is created for ``out_dir``.
+        Checkpoint tensors are read onto CPU for portability. ``device`` may be
+        used to override the saved compute device for the resumed run.
         """
         if isinstance(source, CheckPoint):
             ckpt = source
         else:
-            ckpt = CheckPoint.load_from(source)
+            ckpt = CheckPoint.load_from(source, device="cpu")
 
+        resume_device = ckpt.meta.device if device is None else device
+        ckpt.meta.device = resume_device
         admin = TrainingCheckpointAdmin(
-            out_dir, device=ckpt.meta.device, training_type=ckpt.meta.training_type, training_genre=ckpt.meta.training_genre
+            out_dir,
+            device=resume_device,
+            training_type=ckpt.meta.type,
+            training_genre=ckpt.meta.task,
         )
+        admin.load_for_resume(ckpt)
         instance = cls(
             ckpt.meta,
             admin,
             report_subscribers=report_subscribers,
-            gpu_ids=(),
+            gpu_ids=gpu_ids,
         )
         return instance
 
@@ -652,10 +663,11 @@ def _load_model(checkpoint_admin: TrainingCheckpointAdmin, model: nn.Module) -> 
     """
     Load resume weights from ``checkpoint_admin.start_point`` or initialize the model.
 
-    Uses ``strict=False`` and ``assign=True`` when loading a resume checkpoint.
+    Requires an exact state-dict match. Parameters are copied in place so an
+    optimizer created before this call keeps references to the live parameters.
     """
     if checkpoint_admin.start_point:
         target = model.module if isinstance(model, nn.DataParallel) else model
-        target.load_state_dict(checkpoint_admin.start_point.params, strict=False, assign=True)
+        target.load_state_dict(checkpoint_admin.start_point.params, strict=True, assign=False)
     else:
         init_weight(model)

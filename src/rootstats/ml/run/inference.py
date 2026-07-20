@@ -17,13 +17,10 @@ import numpy as np
 import torch
 from torch import nn
 
-from rootstats.logic.metrics import MultiClassConfusionMatrix, accuracy, f1_score, jaccard_coef, precision, recall
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.meta import TrainingMeta
 from rootstats.ml.modules.deeplabv3plus import DeepLabV3Plus
-from rootstats.ml.modules.mobilenet import MobileNetV3Small
 from rootstats.ml.modules.vit import ViTSegmentation
-from rootstats.ml.utils.weights import load_weight
 
 
 class TaskType(StrEnum):
@@ -86,7 +83,7 @@ class InferenceSession:
             raise ValueError("Checkpoint is missing classes or normalization statistics.")
 
         model = build_model_from_metadata(meta)
-        model.load_state_dict(checkpoint.params, strict=False)
+        model.load_state_dict(checkpoint.params, strict=True)
         return cls(
             model,
             task,
