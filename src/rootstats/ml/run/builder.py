@@ -65,14 +65,46 @@ from rootstats.utils.transfer import DataPublisher, DataSubscriber
 
 
 def load_image(path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None) -> ImageMLData:
-    """Load an image from disk as an :class:`ImageMLData` instance."""
+    """Load an image from disk as an :class:`ImageMLData` instance.
+
+    Parameters
+    ----------
+    path:
+        Source image path.
+    use_disk_cache:
+        Whether image storage may use the supplied disk cache.
+    cache_manager:
+        Optional cache manager shared by the training data pipeline.
+
+    Returns
+    -------
+    ImageMLData
+        Loaded image container.
+    """
     return ImageMLData.from_file(path, use_disk_cache=use_disk_cache, cache_manager=cache_manager)
 
 
 def load_label(
     path: Path, classes: Iterable[ImageClassificationClass], use_disk_cache: bool, cache_manager: DiskCacheManager | None = None
 ) -> ImageMLData:
-    """Build a label image by rasterizing each configured class color onto a mask."""
+    """Build a class-value label by rasterizing configured class colors.
+
+    Parameters
+    ----------
+    path:
+        Color label image path.
+    classes:
+        Class definitions mapping label colors to integer values.
+    use_disk_cache:
+        Whether mask storage may use the supplied disk cache.
+    cache_manager:
+        Optional cache manager shared by the training data pipeline.
+
+    Returns
+    -------
+    ImageMLData
+        Two-dimensional class-value label container.
+    """
     raw_label = cv2ext.imread(str(path), cv2.IMREAD_COLOR_BGR)
     label = np.zeros(raw_label.shape[:2])
     for cls in classes:
@@ -85,7 +117,17 @@ def load_label(
 
 @dataclass
 class DatasetBundle:
-    """Container for the dataloaders, transform, and input settings produced by a bundle."""
+    """Container produced by :meth:`InputDataManager.create_bundle`.
+
+    Parameters
+    ----------
+    datasets:
+        Training and validation data loaders in partition order.
+    transform:
+        Transform shared by the generated datasets.
+    setting:
+        Complete input metadata derived from the source data.
+    """
 
     datasets: list[torch.utils.data.DataLoader]
     transform: MLTransform
@@ -124,7 +166,13 @@ class InputDataManager:
         self._datasrc.extend(zip(ipaths, lpaths, strict=True))
 
     def add_classes(self, classes: Iterable[ImageClassificationClass]) -> None:
-        """Register output classes used for labeling and loss weighting."""
+        """Register output classes used for labeling and loss weighting.
+
+        Parameters
+        ----------
+        classes:
+            Class definitions to append to the manager.
+        """
         self._classes.extend(classes)
 
     def create_bundle(
@@ -145,13 +193,22 @@ class InputDataManager:
         ----------
         cache_manager:
             When provided, image bytes are read through the disk cache.
+        partitioning:
+            Relative sizes of the generated dataset partitions.
         batch_size, num_workers:
             ``torch.utils.data.DataLoader`` settings.
+        for_train:
+            Whether to enable training-time transforms and data shuffling.
 
         Returns
         -------
         DatasetBundle
             Bundle containing the split dataloaders, transform, and the generated input setting.
+
+        Raises
+        ------
+        ValueError
+            If fewer than two pairs or no class definitions are registered.
         """
         if len(self._datasrc) < 2:
             raise ValueError("At least two image/label pairs are required for train/validation split.")
@@ -161,6 +218,19 @@ class InputDataManager:
         def _load_and_update_stats(
             backet: list[SupervisedMLData], image_path: Path, label_path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None
         ):
+            """Load one pair, update image statistics, and append it.
+
+            Parameters
+            ----------
+            backet:
+                Shared result list populated by parallel workers.
+            image_path, label_path:
+                Paired source image and color-label paths.
+            use_disk_cache:
+                Whether loaded containers may use disk caching.
+            cache_manager:
+                Optional shared cache manager.
+            """
             image = load_image(image_path, use_disk_cache, cache_manager)
             label = load_label(label_path, self._classes, use_disk_cache, cache_manager)
             self._input_stats.update(np.mean(image.data, axis=(0, 1)))
@@ -238,7 +308,8 @@ class TrainingConfig:
         report_subscribers: Iterable[DataSubscriber] | None = None,
         gpu_ids: Iterable[int] | None = None,
     ):
-        """
+        """Initialize a training configuration.
+
         Parameters
         ----------
         training_meta:
@@ -282,11 +353,43 @@ class TrainingConfig:
         gpu_ids: Iterable[int] | None = None,
     ) -> TrainingConfig:
         """
-        Factory for a new training session.
+        Create a new training session.
 
         Seeds ``meta.input`` with batch/loader/cache options; image statistics and
         class lists are filled when :func:`create_runner` loads data from
         :class:`TrainingInputData`.
+
+        Parameters
+        ----------
+        training_type, training_genre:
+            Training mode and prediction task recorded in metadata.
+        out_dir:
+            Directory that receives checkpoint archives.
+        model_name, model_architecture:
+            Model factory identifier and architecture options.
+        optimizer_method, optimizer_options:
+            Optimizer identifier and keyword options.
+        loss_method, loss_options:
+            Loss identifier and loss-specific options.
+        scheduler_method, scheduler_options:
+            Optional learning-rate scheduler identifier and options.
+        enable_earlystop, earlystop_patience, earlystop_delta:
+            Early-stopping configuration.
+        use_cache, cache_dir:
+            Whether and where to cache loaded data.
+        device:
+            Requested compute target, such as ``"cpu"`` or ``"cuda"``.
+        batch_size, num_workers:
+            Data-loader batch size and worker count.
+        report_subscribers:
+            Optional consumers of training progress packets.
+        gpu_ids:
+            CUDA device IDs used for single- or multi-GPU training.
+
+        Returns
+        -------
+        TrainingConfig
+            Mutable configuration ready for :func:`create_runner`.
         """
         model_setting = ModelSetting(model_name, complete_model_architecture(model_name, model_architecture))
         scheduler_setting = SchedulerSetting(scheduler_method, scheduler_options or {}) if scheduler_method else None
@@ -336,6 +439,24 @@ class TrainingConfig:
         :class:`~rootstats.ml.run.checkpoint_admin.TrainingCheckpointAdmin` is created for ``out_dir``.
         Checkpoint tensors are read onto CPU for portability. ``device`` may be
         used to override the saved compute device for the resumed run.
+
+        Parameters
+        ----------
+        out_dir:
+            Directory that receives checkpoints from the resumed run.
+        source:
+            Checkpoint archive path or loaded checkpoint object.
+        report_subscribers:
+            Optional consumers of training progress packets.
+        device:
+            Optional compute-device override.
+        gpu_ids:
+            CUDA device IDs used for the resumed run.
+
+        Returns
+        -------
+        TrainingConfig
+            Configuration populated from checkpoint metadata.
         """
         if isinstance(source, CheckPoint):
             ckpt = source
@@ -364,7 +485,15 @@ class TrainingConfig:
         name: str,
         architecture: dict[str, Any],
     ) -> None:
-        """Replace the model name and architecture dict in ``meta``."""
+        """Replace the model settings stored in metadata.
+
+        Parameters
+        ----------
+        name:
+            Model factory identifier.
+        architecture:
+            Architecture options; supported defaults are filled automatically.
+        """
         self.meta.model = ModelSetting(name, complete_model_architecture(name, architecture))
 
     def set_optimizer_setting(
@@ -374,7 +503,15 @@ class TrainingConfig:
         scheduler_method: str | None = None,
         scheduler_options: dict[str, Any] | None = None,
     ) -> None:
-        """Replace optimizer and optional LR scheduler settings in ``meta``."""
+        """Replace optimizer and optional scheduler settings in metadata.
+
+        Parameters
+        ----------
+        optimizer_method, optimizer_options:
+            Optimizer identifier and keyword options.
+        scheduler_method, scheduler_options:
+            Optional learning-rate scheduler identifier and options.
+        """
         self.meta.parameters.optimizer = OptimizerSetting(
             method=optimizer_method,
             options=optimizer_options,
@@ -396,7 +533,17 @@ class TrainingConfig:
         self.meta.parameters.lossfun = LossSetting(method=method, weight=w)
 
     def set_early_stop_setting(self, enable: bool = True, patience: int = 5, delta: float = 0.0) -> None:
-        """Replace early-stopping patience and delta in ``meta``."""
+        """Replace early-stopping settings in metadata.
+
+        Parameters
+        ----------
+        enable:
+            Whether early stopping is active.
+        patience:
+            Number of non-improving epochs tolerated.
+        delta:
+            Minimum score change considered an improvement.
+        """
         self.meta.parameters.early_stop = EarlyStopSetting(
             enable=enable,
             patience=patience,
@@ -409,6 +556,11 @@ class TrainingConfig:
 
         Rebuilds the internal :class:`~rootstats.utils.transfer.DataPublisher` and
         registers each subscriber afresh.
+
+        Parameters
+        ----------
+        subscribers:
+            New progress subscribers, or ``None`` to remove all subscribers.
         """
         self._subscribers = list(subscribers or ())
         self.publisher = DataPublisher()
@@ -440,6 +592,23 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
     Reads loader/cache options from ``config.meta.input.options``, loads or initializes
     model weights via ``config.checkpoint_admin``, and mutates ``config.meta.input``
     with the fully populated :class:`~rootstats.ml.container.meta.InputSetting`.
+
+    Parameters
+    ----------
+    input_:
+        Registered training data and class definitions.
+    config:
+        Model, optimization, checkpoint, and runtime configuration.
+
+    Returns
+    -------
+    TrainingRunBundle
+        Ready-to-run training controller and its attached event hooks.
+
+    Raises
+    ------
+    ValueError
+        If data, model, optimizer, scheduler, loss, or GPU settings are invalid.
     """
     cache_manager = DiskCacheManager(config.meta.input.options.cache_dir, True) if config.meta.input.options.use_cache else None
     bundle = input_.create_bundle(
@@ -478,7 +647,29 @@ def create_segmentation_model(
     architecture: dict[str, Any],
     image_size: int,
 ) -> nn.Module:
-    """Create a supported segmentation architecture without moving it to a device."""
+    """Create a supported segmentation model on the CPU.
+
+    Parameters
+    ----------
+    model_name:
+        Model factory identifier, currently ``"deeplabv3+"`` or ``"vit"``.
+    num_classes:
+        Number of model output channels.
+    architecture:
+        Model-specific architecture options.
+    image_size:
+        Fallback input size for architectures that require a fixed size.
+
+    Returns
+    -------
+    torch.nn.Module
+        Initialized segmentation model.
+
+    Raises
+    ------
+    ValueError
+        If ``model_name`` is unsupported or an architecture option is invalid.
+    """
     architecture = complete_model_architecture(model_name, architecture)
     if model_name == "deeplabv3+":
         return DeepLabV3Plus(
@@ -494,7 +685,20 @@ def create_segmentation_model(
 
 
 def complete_model_architecture(model_name: str, architecture: dict[str, Any]) -> dict[str, Any]:
-    """Return complete model architecture metadata with explicit defaults."""
+    """Return architecture metadata with explicit recommended defaults.
+
+    Parameters
+    ----------
+    model_name:
+        Model factory identifier.
+    architecture:
+        User-provided architecture options.
+
+    Returns
+    -------
+    dict[str, Any]
+        Copy of ``architecture`` completed with model-specific defaults.
+    """
     completed = dict(architecture)
     if model_name == "deeplabv3+":
         completed.setdefault("mid_layer_num", 16)
@@ -514,7 +718,24 @@ def export_model_structure(
     write_onnx: bool,
     write_tfevent: bool,
 ) -> None:
-    """Write selected ONNX and TensorBoard graph representations for a model."""
+    """Write selected ONNX and TensorBoard graph representations.
+
+    Parameters
+    ----------
+    model:
+        Model whose structure is exported.
+    sample_input:
+        Representative input tensor used to trace the model graph.
+    output_dir:
+        Destination directory for exported files.
+    write_onnx, write_tfevent:
+        Enable ONNX and TensorBoard event output respectively.
+
+    Raises
+    ------
+    ValueError
+        If neither output format is enabled.
+    """
     if not write_onnx and not write_tfevent:
         raise ValueError("Select at least one output format.")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -527,14 +748,40 @@ def export_model_structure(
 
 
 def available_gpu_devices() -> list[tuple[int, str]]:
-    """Return CUDA devices as ``(index, display_name)`` pairs."""
+    """List CUDA devices available to the current Torch runtime.
+
+    Returns
+    -------
+    list[tuple[int, str]]
+        Device index and display-name pairs, or an empty list without CUDA.
+    """
     if not torch.cuda.is_available():
         return []
     return [(index, torch.cuda.get_device_name(index)) for index in range(torch.cuda.device_count())]
 
 
 def resolve_compute_device(device: str, gpu_ids: Iterable[int] | None = None) -> torch.device:
-    """Validate a requested compute target and choose its primary CUDA device."""
+    """Validate a compute target and choose its primary CUDA device.
+
+    Parameters
+    ----------
+    device:
+        ``"cpu"`` for CPU execution or a CUDA selection.
+    gpu_ids:
+        Preferred CUDA IDs. The first ID becomes the primary device.
+
+    Returns
+    -------
+    torch.device
+        Validated CPU or CUDA device.
+
+    Raises
+    ------
+    RuntimeError
+        If CUDA is selected but unavailable.
+    ValueError
+        If a requested GPU ID is unavailable.
+    """
     if str(device).lower() == "cpu":
         return torch.device("cpu")
     requested = tuple(int(gpu_id) for gpu_id in (gpu_ids or ()))
@@ -552,6 +799,20 @@ def _create_model(config: ModelSetting, input_: InputSetting, device: str) -> nn
     Instantiate a segmentation model from :class:`~rootstats.ml.container.meta.ModelSetting`.
 
     Supported ``config.model`` values: ``"deeplabv3+"``, ``"vit"``.
+
+    Parameters
+    ----------
+    config:
+        Model name and architecture metadata.
+    input_:
+        Complete input settings including classes and image size.
+    device:
+        Torch device receiving the model.
+
+    Returns
+    -------
+    torch.nn.Module
+        Initialized model on ``device``.
     """
     model = create_segmentation_model(
         config.model,
@@ -567,6 +828,23 @@ def _create_optimizer(config: OptimizerSetting, model: nn.Module) -> torch.optim
     Build a torch optimizer from :class:`~rootstats.ml.container.meta.OptimizerSetting`.
 
     Supported ``config.method`` values: ``"SGD"``, ``"AdamW"``.
+
+    Parameters
+    ----------
+    config:
+        Optimizer identifier and options.
+    model:
+        Model whose parameters will be optimized.
+
+    Returns
+    -------
+    torch.optim.Optimizer
+        Configured optimizer.
+
+    Raises
+    ------
+    ValueError
+        If the optimizer identifier is unsupported.
     """
     optimizer_name = config.method
     match optimizer_name:
@@ -616,6 +894,23 @@ def _create_scheduler(
 
     Returns ``None`` when ``config`` is ``None`` or ``config.method`` is unset.
     Supported methods: ``"StepLR"``, ``"CosineAnnealingLR"``.
+
+    Parameters
+    ----------
+    config:
+        Optional scheduler identifier and options.
+    optimizer:
+        Optimizer whose learning rate will be scheduled.
+
+    Returns
+    -------
+    torch.optim.lr_scheduler.LRScheduler or None
+        Configured scheduler, or ``None`` when disabled.
+
+    Raises
+    ------
+    ValueError
+        If the scheduler identifier is unsupported.
     """
     if config is None or config.method is None:
         return None
@@ -647,6 +942,23 @@ def _create_lossfn(config: LossSetting, device: str) -> nn.Module:
     Build a loss module from :class:`~rootstats.ml.container.meta.LossSetting`.
 
     Supported ``config.method`` values: ``"CrossEntropy"``.
+
+    Parameters
+    ----------
+    config:
+        Loss identifier and class weights.
+    device:
+        Torch device receiving loss weights.
+
+    Returns
+    -------
+    torch.nn.Module
+        Configured loss module.
+
+    Raises
+    ------
+    ValueError
+        If the loss identifier is unsupported.
     """
     loss_name = config.method
     match loss_name:
@@ -665,6 +977,13 @@ def _load_model(checkpoint_admin: TrainingCheckpointAdmin, model: nn.Module) -> 
 
     Requires an exact state-dict match. Parameters are copied in place so an
     optimizer created before this call keeps references to the live parameters.
+
+    Parameters
+    ----------
+    checkpoint_admin:
+        Checkpoint state that optionally supplies resume parameters.
+    model:
+        Model to restore or initialize.
     """
     if checkpoint_admin.start_point:
         target = model.module if isinstance(model, nn.DataParallel) else model

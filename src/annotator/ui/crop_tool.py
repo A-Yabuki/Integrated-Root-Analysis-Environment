@@ -16,13 +16,44 @@ from rootstats.img import cv2ext, transforms
 
 
 def is_supported_image_format(filename: str) -> bool:
-    """Return whether ``filename`` has an image extension supported by the tool."""
+    """Check whether a filename has a supported image extension.
+
+    Parameters
+    ----------
+    filename:
+        Filename or path to inspect.
+
+    Returns
+    -------
+    bool
+        ``True`` for a supported image extension.
+    """
     extension = os.path.splitext(filename)[-1].lower()
     return extension in {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
 
 def crop_images(source_dir: str, destination_dir: str, crop_size: int) -> int:
-    """Crop supported images and return the number of patches written."""
+    """Crop every supported image in a directory into square patches.
+
+    Parameters
+    ----------
+    source_dir:
+        Directory containing source images.
+    destination_dir:
+        Directory receiving cropped patches. It is created when necessary.
+    crop_size:
+        Patch width and height in pixels.
+
+    Returns
+    -------
+    int
+        Number of image patches written.
+
+    Raises
+    ------
+    ValueError
+        If the source directory is missing or ``crop_size`` is below one.
+    """
     if not os.path.isdir(source_dir):
         raise ValueError("source_dir must be an existing directory")
     if crop_size < 1:
@@ -43,7 +74,13 @@ def crop_images(source_dir: str, destination_dir: str, crop_size: int) -> int:
 
 
 class CropTool(Qtw.QWidget):
-    """Window for selecting directories and running batch image cropping."""
+    """Window for selecting directories and running batch image cropping.
+
+    Parameters
+    ----------
+    parent:
+        Optional owning Qt widget.
+    """
 
     def __init__(self, parent: Qtw.QWidget | None = None) -> None:
         super().__init__(parent, Qt.WindowType.Tool)
@@ -51,6 +88,7 @@ class CropTool(Qtw.QWidget):
         self.retranslate_ui()
 
     def _setup_ui(self) -> None:
+        """Construct crop inputs, browse buttons, and execution controls."""
         layout = Qtw.QVBoxLayout(self)
 
         source_layout = Qtw.QHBoxLayout()
@@ -135,15 +173,39 @@ class CropTool(Qtw.QWidget):
         Qtw.QMessageBox.information(self, tr("crop_tool_title"), tr("crop_finished", count=count))
 
     def _show_warning(self, message: str) -> None:
+        """Display a non-fatal crop validation message.
+
+        Parameters
+        ----------
+        message:
+            Localized warning text.
+        """
         Qtw.QMessageBox.warning(self, tr("crop_tool_title"), message)
 
     def set_text_to_lineedit(self, line_edit: Qtw.QLineEdit) -> None:
-        """Set a selected directory path on ``line_edit``."""
+        """Select a directory and assign it to a line edit.
+
+        Parameters
+        ----------
+        line_edit:
+            Target directory input control.
+        """
         selected_path = self.show_folder_browser_dialog(tr("select_directory"))
         if selected_path:
             line_edit.setText(selected_path)
 
     def show_folder_browser_dialog(self, caption: str) -> str:
-        """Show a read-only directory-selection dialog."""
+        """Show a read-only directory-selection dialog.
+
+        Parameters
+        ----------
+        caption:
+            Dialog title.
+
+        Returns
+        -------
+        str
+            Selected directory, or an empty string after cancellation.
+        """
         options = Qtw.QFileDialog.Option.ReadOnly
         return Qtw.QFileDialog.getExistingDirectory(self, caption, options=options)

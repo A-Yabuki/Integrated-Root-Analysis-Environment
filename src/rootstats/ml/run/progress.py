@@ -20,6 +20,11 @@ class CsvTrainingProgressWriter(DataSubscriber):
 
     The header is created from the first received metrics packet.  A lock keeps
     writes safe when a training runner publishes from its worker thread.
+
+    Parameters
+    ----------
+    path:
+        Destination CSV path. Parent directories are created on first update.
     """
 
     def __init__(self, path: str | Path) -> None:
@@ -28,7 +33,14 @@ class CsvTrainingProgressWriter(DataSubscriber):
         self._fieldnames: list[str] | None = None
 
     def update(self, packet: Packet) -> None:
-        """Persist a single training-progress packet when it contains mapping data."""
+        """Persist one training-progress packet when it contains mapping data.
+
+        Parameters
+        ----------
+        packet:
+            Published packet. Non-training packets and non-mapping payloads are
+            ignored.
+        """
         if packet.header.name != "TrainingProgress" or not isinstance(packet.data.data, Mapping):
             return
 

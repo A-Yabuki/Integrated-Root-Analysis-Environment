@@ -7,6 +7,8 @@ import numpy as np
 
 
 class ToolKind(Enum):
+    """Annotation tools supported by :class:`AnnotationCanvas`."""
+
     BRUSH = auto()
     ERASER = auto()
     FLOOD_FILL = auto()
@@ -15,12 +17,36 @@ class ToolKind(Enum):
 
 
 def paint_disk(mask: np.ndarray, center: tuple[int, int], radius: int, value: int) -> None:
-    """Paint a solid class region without introducing interpolated label values."""
+    """Paint a solid class region without interpolating label values.
+
+    Parameters
+    ----------
+    mask:
+        Class-value mask modified in place.
+    center:
+        Disk center as ``(x, y)``.
+    radius:
+        Disk radius in pixels.
+    value:
+        Class value to paint.
+    """
     cv2.circle(mask, center, radius, int(value), thickness=-1, lineType=cv2.LINE_8)
 
 
 def paint_line(mask: np.ndarray, start: tuple[int, int], end: tuple[int, int], radius: int, value: int) -> None:
-    """Paint a solid class stroke without introducing interpolated label values."""
+    """Paint a solid class stroke without interpolating label values.
+
+    Parameters
+    ----------
+    mask:
+        Class-value mask modified in place.
+    start, end:
+        Stroke endpoints as ``(x, y)`` coordinates.
+    radius:
+        Half-width of the stroke in pixels.
+    value:
+        Class value to paint.
+    """
     cv2.line(mask, start, end, int(value), thickness=max(1, radius * 2), lineType=cv2.LINE_8)
 
 
@@ -31,6 +57,21 @@ def flood_fill_mask(
     class_value: int,
     tolerance: int,
 ) -> None:
+    """Assign a class to a color-connected region.
+
+    Parameters
+    ----------
+    image_bgr:
+        Source image in BGR channel order.
+    mask:
+        Class-value mask modified in place.
+    seed:
+        Starting coordinate as ``(x, y)``.
+    class_value:
+        Value assigned to the selected region.
+    tolerance:
+        Per-channel color difference accepted by flood fill.
+    """
     h, w = mask.shape[:2]
     x, y = seed
     if not (0 <= x < w and 0 <= y < h):
@@ -57,6 +98,22 @@ def smart_select_region(
     seed: tuple[int, int],
     tolerance: int,
 ) -> np.ndarray:
+    """Select the color-connected region containing a seed point.
+
+    Parameters
+    ----------
+    image_bgr:
+        Source image in BGR channel order.
+    seed:
+        Starting coordinate as ``(x, y)``.
+    tolerance:
+        Per-channel color difference accepted by flood fill.
+
+    Returns
+    -------
+    numpy.ndarray
+        Boolean region mask.
+    """
     h, w = image_bgr.shape[:2]
     x, y = seed
     if not (0 <= x < w and 0 <= y < h):
@@ -77,10 +134,39 @@ def smart_select_region(
 
 
 def apply_region(mask: np.ndarray, region: np.ndarray, class_value: int) -> None:
+    """Assign a class value to a boolean region.
+
+    Parameters
+    ----------
+    mask:
+        Class-value mask modified in place.
+    region:
+        Boolean array selecting pixels to update.
+    class_value:
+        Value assigned to selected pixels.
+    """
     mask[region] = class_value
 
 
 def morph_mask(mask: np.ndarray, region: np.ndarray, operation: str, kernel_size: int) -> np.ndarray:
+    """Dilate or erode a selected mask region.
+
+    Parameters
+    ----------
+    mask:
+        Mask whose shape and data type define the temporary work array.
+    region:
+        Boolean region to transform.
+    operation:
+        ``"dilate"`` for dilation; any other value selects erosion.
+    kernel_size:
+        Width and height of the elliptical kernel.
+
+    Returns
+    -------
+    numpy.ndarray
+        Transformed boolean region.
+    """
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
     local = np.zeros_like(mask, dtype=np.uint8)
     local[region] = 255
@@ -94,6 +180,22 @@ def run_grabcut(
     rect: tuple[int, int, int, int],
     iterations: int = 3,
 ) -> np.ndarray:
+    """Segment foreground pixels inside a rectangle with GrabCut.
+
+    Parameters
+    ----------
+    image_bgr:
+        Source image in BGR channel order.
+    rect:
+        Selection rectangle as ``(x, y, width, height)``.
+    iterations:
+        Number of GrabCut refinement iterations.
+
+    Returns
+    -------
+    numpy.ndarray
+        Boolean foreground region.
+    """
     x, y, w, h = rect
     if w <= 1 or h <= 1:
         return np.zeros(image_bgr.shape[:2], dtype=bool)
@@ -106,6 +208,20 @@ def run_grabcut(
 
 
 def copy_mask_from_previous(previous: np.ndarray | None, target_shape: tuple[int, int]) -> np.ndarray | None:
+    """Copy a previous mask and resize it with nearest-neighbor sampling.
+
+    Parameters
+    ----------
+    previous:
+        Previous image mask, or ``None`` when unavailable.
+    target_shape:
+        Required ``(height, width)``.
+
+    Returns
+    -------
+    numpy.ndarray or None
+        Independent mask copy at the target size, or ``None``.
+    """
     if previous is None:
         return None
     h, w = target_shape
@@ -115,6 +231,24 @@ def copy_mask_from_previous(previous: np.ndarray | None, target_shape: tuple[int
 
 
 def overlay_mask(image_bgr: np.ndarray, mask: np.ndarray, color_lut: np.ndarray, alpha: float = 0.45) -> np.ndarray:
+    """Blend a colorized class mask over an image.
+
+    Parameters
+    ----------
+    image_bgr:
+        Source BGR image.
+    mask:
+        Two-dimensional class-value mask.
+    color_lut:
+        BGR lookup table indexed by class value.
+    alpha:
+        Mask opacity in the range 0 to 1.
+
+    Returns
+    -------
+    numpy.ndarray
+        Blended BGR image.
+    """
     colored = color_lut[np.clip(mask, 0, len(color_lut) - 1)]
     blended = cv2.addWeighted(image_bgr, 1.0 - alpha, colored, alpha, 0)
     return blended

@@ -57,20 +57,44 @@ class TrainingCheckpointAdmin:
 
     @property
     def output_dir(self) -> Path:
-        """Configured directory for checkpoint zip files."""
+        """Return the configured checkpoint directory.
+
+        Returns
+        -------
+        Path
+            Directory for checkpoint archives.
+        """
         return self._output_dir
 
     def set_output_dir(self, output_dir: str | bytes | os.PathLike[str]) -> None:
-        """Update the directory where checkpoint archives are written."""
+        """Update the directory where checkpoint archives are written.
+
+        Parameters
+        ----------
+        output_dir:
+            New checkpoint output directory.
+        """
         self._output_dir = Path(output_dir)
 
     @property
     def device(self) -> str:
-        """Device string used when loading checkpoint weights."""
+        """Return the device used when loading checkpoint weights.
+
+        Returns
+        -------
+        str
+            Torch device specification.
+        """
         return self._device
 
     def set_device(self, device: str) -> None:
-        """Update the device string used when loading checkpoint parameters."""
+        """Update the device used when loading checkpoint parameters.
+
+        Parameters
+        ----------
+        device:
+            Torch device specification.
+        """
         self._device = device
 
     @property
@@ -80,6 +104,11 @@ class TrainingCheckpointAdmin:
 
         When set, model weights are loaded from ``start_point.params`` and epoch
         numbering continues from ``start_point.meta.result.end_epoch``.
+
+        Returns
+        -------
+        CheckPoint or None
+            Current resume anchor.
         """
         return self._start_point
 
@@ -166,6 +195,11 @@ class TrainingCheckpointAdmin:
     def default_checkpoint_path(self, end_epoch: int) -> Path:
         """
         Default filename for a checkpoint at ``end_epoch``.
+
+        Parameters
+        ----------
+        end_epoch:
+            Absolute final epoch represented by the checkpoint.
 
         Returns
         -------

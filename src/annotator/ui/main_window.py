@@ -52,7 +52,15 @@ from rootstats.ui.widgets.graph_viewer import GraphViewer, OnlineLineChart
 
 
 class MainWindow(QMainWindow):
-    """Main window for manual and model-assisted semantic-segmentation annotation."""
+    """Main window for the integrated annotation and model workflow.
+
+    Parameters
+    ----------
+    base_dir:
+        Application directory containing configuration, models, and logs.
+    logger:
+        Application logger used for user and background operations.
+    """
 
     def __init__(self, base_dir: Path, logger: ApplicationLogger) -> None:
         super().__init__()
@@ -124,6 +132,7 @@ class MainWindow(QMainWindow):
         self._try_load_default_project()
 
     def _build_layout(self) -> None:
+        """Assemble the top-level workspaces and annotation canvas layout."""
         left_panel = QWidget()
         left_layout = QVBoxLayout(left_panel)
 
@@ -177,6 +186,13 @@ class MainWindow(QMainWindow):
         self.setStatusBar(QStatusBar())
 
     def _build_project_workspace(self) -> QWidget:
+        """Construct the project-management page.
+
+        Returns
+        -------
+        QWidget
+            Configured project page.
+        """
         page = QWidget()
         layout = QVBoxLayout(page)
         self._saved_projects_box = QGroupBox()
@@ -230,6 +246,13 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_training_workspace(self) -> QWidget:
+        """Construct the model-training page.
+
+        Returns
+        -------
+        QWidget
+            Configured training page.
+        """
         page = QWidget()
         layout = QVBoxLayout(page)
         self._training_box = QGroupBox()
@@ -279,6 +302,13 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_inference_workspace(self) -> QWidget:
+        """Construct the shared model-use page.
+
+        Returns
+        -------
+        QWidget
+            Page containing evaluation, statistics, and assistance tabs.
+        """
         page = QWidget()
         layout = QVBoxLayout(page)
         self._inference_box = QGroupBox()
@@ -305,6 +335,13 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_evaluation_page(self) -> QWidget:
+        """Construct the model-evaluation subpage.
+
+        Returns
+        -------
+        QWidget
+            Evaluation controls and result tables.
+        """
         page = QWidget()
         layout = QVBoxLayout(page)
         self._evaluation_description = QLabel()
@@ -335,6 +372,13 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_model_statistics_page(self) -> QWidget:
+        """Construct the prediction-statistics subpage.
+
+        Returns
+        -------
+        QWidget
+            Statistics controls and result table.
+        """
         page = QWidget()
         layout = QVBoxLayout(page)
         self._model_statistics_description = QLabel()
@@ -365,6 +409,13 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_annotation_assistance_page(self) -> QWidget:
+        """Construct the annotation-assistance subpage.
+
+        Returns
+        -------
+        QWidget
+            Inference preview and apply controls.
+        """
         page = QWidget()
         layout = QVBoxLayout(page)
         self._annotation_assistance_description = QLabel()
@@ -389,6 +440,13 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_analysis_workspace(self) -> QWidget:
+        """Construct the manual-label statistics page.
+
+        Returns
+        -------
+        QWidget
+            Manual-label analysis controls and table.
+        """
         page = QWidget()
         layout = QVBoxLayout(page)
         self._analysis_box = QGroupBox()
@@ -406,6 +464,7 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_actions(self) -> None:
+        """Create menu and toolbar actions shared by application workspaces."""
         self._open_project_action = QAction(self)
         self._open_project_action.triggered.connect(self._show_project_workspace)
 
@@ -477,6 +536,7 @@ class MainWindow(QMainWindow):
             self.addAction(action)
 
     def _build_toolbar(self) -> None:
+        """Create annotation, semi-automatic, and model-assistance toolbars."""
         self._toolbar = QToolBar()
         self.addToolBar(self._toolbar)
 
@@ -521,13 +581,20 @@ class MainWindow(QMainWindow):
         self._update_workspace_toolbar_visibility(self._workspace_tabs.currentIndex())
 
     def _update_workspace_toolbar_visibility(self, index: int) -> None:
-        """Show annotation-specific toolbars only in the annotation workspace."""
+        """Show annotation toolbars only on the annotation page.
+
+        Parameters
+        ----------
+        index:
+            Current top-level workspace index.
+        """
         annotation_visible = index == 2
         self._toolbar.setVisible(annotation_visible)
         self._semi_auto_bar.setVisible(annotation_visible)
         self._model_bar.setVisible(annotation_visible)
 
     def _build_shortcuts(self) -> None:
+        """Assign standard and annotation-specific keyboard shortcuts."""
         self._save_action.setShortcut(QKeySequence.StandardKey.Save)
         self._undo_action.setShortcut(QKeySequence.StandardKey.Undo)
         self._redo_action.setShortcut(QKeySequence.StandardKey.Redo)
@@ -555,6 +622,7 @@ class MainWindow(QMainWindow):
             self.addAction(action)
 
     def _retranslate_ui(self) -> None:
+        """Refresh visible text after initialization or a language change."""
         self.setWindowTitle(tr("window_title"))
         self._project_box.setTitle(tr("project"))
         self._tool_box.setTitle(tr("tool_settings"))
@@ -669,16 +737,25 @@ class MainWindow(QMainWindow):
         self._update_progress_label()
 
     def _set_language(self, language: str) -> None:
+        """Switch the application and open utility windows to a language.
+
+        Parameters
+        ----------
+        language:
+            Supported language identifier.
+        """
         set_language(language)
         self._retranslate_ui()
         if self._crop_tool is not None:
             self._crop_tool.retranslate_ui()
 
     def _try_load_default_project(self) -> None:
+        """Initialize the project selector and a blank project form."""
         self._refresh_project_selector()
         self._new_project()
 
     def _show_project_workspace(self) -> None:
+        """Switch the main workspace to project management."""
         self._workspace_tabs.setCurrentIndex(0)
 
     def _show_crop_tool(self) -> None:
@@ -692,6 +769,13 @@ class MainWindow(QMainWindow):
         self._crop_tool.activateWindow()
 
     def _refresh_project_selector(self, selected_name: str | None = None) -> None:
+        """Reload saved profiles and optionally select one by name.
+
+        Parameters
+        ----------
+        selected_name:
+            Profile name to select after reloading.
+        """
         profiles = self._project_registry.list_profiles()
         self._project_selector.blockSignals(True)
         self._project_selector.clear()
@@ -709,6 +793,7 @@ class MainWindow(QMainWindow):
         self._project_selector.blockSignals(False)
 
     def _new_project(self) -> None:
+        """Reset the project form with default class definitions."""
         try:
             self._project_form_classes = load_classes(self._base_dir / "config" / "classes.example.json")
         except Exception:
@@ -720,12 +805,20 @@ class MainWindow(QMainWindow):
         self._project_active_status.setText("")
 
     def _choose_project_directory(self, target: QLineEdit) -> None:
+        """Select a directory and assign it to a project field.
+
+        Parameters
+        ----------
+        target:
+            Line edit receiving the selected directory.
+        """
         start_dir = target.text().strip() or str(self._base_dir)
         directory = QFileDialog.getExistingDirectory(self, tr("select_image_folder"), start_dir)
         if directory:
             target.setText(directory)
 
     def _edit_project_classes(self) -> None:
+        """Edit form classes and apply accepted changes to the active project."""
         dialog = ClassEditorDialog(self._project_form_classes, self)
         if dialog.exec() == dialog.DialogCode.Accepted:
             self._project_form_classes = dialog.classes()
@@ -744,9 +837,22 @@ class MainWindow(QMainWindow):
                 self._logger.info("Updated project classes in the editor")
 
     def _update_project_class_summary(self) -> None:
+        """Display the number of classes currently defined in the form."""
         self._project_classes_summary.setText(str(len(self._project_form_classes)))
 
     def _profile_from_form(self) -> ProjectProfile:
+        """Validate project fields and build a profile.
+
+        Returns
+        -------
+        ProjectProfile
+            Profile represented by the project form.
+
+        Raises
+        ------
+        ValueError
+            If names, directories, or classes are invalid.
+        """
         name = self._project_name_edit.text().strip()
         image_dir = Path(self._project_image_dir_edit.text().strip())
         label_dir = Path(self._project_label_dir_edit.text().strip())
@@ -763,6 +869,7 @@ class MainWindow(QMainWindow):
         return ProjectProfile(name, image_dir, label_dir, tuple(self._project_form_classes))
 
     def _save_project_profile(self) -> None:
+        """Validate, persist, and activate the project form."""
         try:
             profile = self._profile_from_form()
             self._project_registry.save(profile)
@@ -775,11 +882,19 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("project_save_error"), str(exc))
 
     def _load_selected_project(self) -> None:
+        """Activate the profile selected in the saved-project list."""
         profile = self._project_selector.currentData()
         if isinstance(profile, ProjectProfile):
             self._load_profile(profile)
 
     def _load_profile(self, profile: ProjectProfile) -> None:
+        """Load a saved profile into the form and activate its project.
+
+        Parameters
+        ----------
+        profile:
+            Saved project configuration to open.
+        """
         self._project_name_edit.setText(profile.name)
         self._project_image_dir_edit.setText(str(profile.image_dir))
         self._project_label_dir_edit.setText(str(profile.label_dir))
@@ -800,6 +915,20 @@ class MainWindow(QMainWindow):
         classes: list[ClassDefinition],
         class_config_path: Path | None = None,
     ) -> None:
+        """Activate an annotation project from validated settings.
+
+        Parameters
+        ----------
+        image_dir:
+            Directory containing source images.
+        label_dir:
+            Directory containing or receiving annotation masks.
+        classes:
+            Project class definitions.
+        class_config_path:
+            Optional source class-definition file retained for file-based
+            projects.
+        """
         if not self._confirm_discard_changes():
             return
 
@@ -826,6 +955,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("no_images"), 5000)
 
     def _populate_class_list(self) -> None:
+        """Rebuild the annotation class list from the active project."""
         self._class_list.clear()
         assert self._project is not None
         for cls in self._project.classes:
@@ -839,6 +969,7 @@ class MainWindow(QMainWindow):
             self._class_list.setCurrentRow(min(1, self._class_list.count() - 1))
 
     def _populate_file_list(self) -> None:
+        """Rebuild the image list while preserving its configured view mode."""
         self._file_list.clear()
         assert self._project is not None
         self._configure_file_list_mode()
@@ -849,7 +980,13 @@ class MainWindow(QMainWindow):
         self._file_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
 
     def _set_thumbnail_view(self, enabled: bool) -> None:
-        """Switch between compact filenames and cached thumbnail tiles."""
+        """Switch between compact filenames and cached thumbnail tiles.
+
+        Parameters
+        ----------
+        enabled:
+            ``True`` to display thumbnails; ``False`` for compact filenames.
+        """
         if self._project is None:
             return
         selected_row = self._file_list.currentRow()
@@ -858,6 +995,7 @@ class MainWindow(QMainWindow):
             self._file_list.setCurrentRow(selected_row)
 
     def _configure_file_list_mode(self) -> None:
+        """Configure list geometry for compact or thumbnail presentation."""
         if self._thumbnail_check.isChecked():
             self._file_list.setViewMode(QListView.ViewMode.IconMode)
             self._file_list.setIconSize(QSize(100, 100))
@@ -871,6 +1009,18 @@ class MainWindow(QMainWindow):
         self._file_list.setWordWrap(False)
 
     def _create_file_list_item(self, entry) -> QListWidgetItem:
+        """Create one image-list item for the active display mode.
+
+        Parameters
+        ----------
+        entry:
+            Project image entry represented by the item.
+
+        Returns
+        -------
+        QListWidgetItem
+            Item containing a filename and, when enabled, a cached thumbnail.
+        """
         item = QListWidgetItem(entry.image_path.name)
         item.setToolTip(str(entry.image_path))
         if not self._thumbnail_check.isChecked():
@@ -886,12 +1036,20 @@ class MainWindow(QMainWindow):
         return item
 
     def _update_progress_label(self) -> None:
+        """Refresh the active project's labeled-image progress text."""
         if self._project is None:
             self._progress_label.setText(tr("no_project"))
             return
         self._progress_label.setText(tr("progress", labeled=self._project.labeled_count(), total=len(self._project.entries)))
 
     def _on_file_selected(self, row: int) -> None:
+        """Load the image selected in the project file list.
+
+        Parameters
+        ----------
+        row:
+            Zero-based list row, or a negative value when selection is cleared.
+        """
         if row < 0 or self._project is None or self._current_index == row:
             return
         if not self._confirm_discard_changes():
@@ -902,6 +1060,13 @@ class MainWindow(QMainWindow):
         self._load_entry(row)
 
     def _load_entry(self, index: int) -> None:
+        """Load an image and its current mask into the annotation canvas.
+
+        Parameters
+        ----------
+        index:
+            Zero-based project entry index.
+        """
         assert self._project is not None
         if self._canvas.mask is not None:
             self._previous_mask = self._canvas.mask.copy()
@@ -917,6 +1082,14 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(tr("image_position", current=index + 1, total=len(self._project.entries), name=entry.image_path.name))
 
     def _on_class_selected(self, row: int) -> None:
+        """Set the canvas class from a class-list selection.
+
+        Parameters
+        ----------
+        row:
+            Zero-based class row, or a negative value when selection is
+            cleared.
+        """
         if row < 0:
             return
         item = self._class_list.item(row)
@@ -924,24 +1097,46 @@ class MainWindow(QMainWindow):
             self._canvas.set_class_value(int(item.data(Qt.ItemDataRole.UserRole)))
 
     def _select_class_by_index(self, index: int) -> None:
+        """Select a class by zero-based index from a keyboard shortcut.
+
+        Parameters
+        ----------
+        index:
+            Class-list index to select.
+        """
         if 0 <= index < self._class_list.count():
             self._class_list.setCurrentRow(index)
 
     def _select_tool(self, kind: ToolKind) -> None:
+        """Activate an annotation tool and synchronize toolbar state.
+
+        Parameters
+        ----------
+        kind:
+            Tool mode to activate on the canvas.
+        """
         for tool_kind, action in self._tool_actions.items():
             action.setChecked(tool_kind == kind)
         self._canvas.set_tool(kind)
 
     def _on_mask_changed(self) -> None:
+        """Update the dirty flag after the canvas mask changes."""
         mask = self._canvas.mask
         self._dirty = self._clean_mask is None or mask is None or not np.array_equal(mask, self._clean_mask)
 
     def _update_history_actions(self, can_undo: bool, can_redo: bool) -> None:
-        """Keep annotation history actions synchronized with the current image."""
+        """Keep annotation history actions synchronized with the current image.
+
+        Parameters
+        ----------
+        can_undo, can_redo:
+            Whether the corresponding history operation is currently valid.
+        """
         self._undo_action.setEnabled(can_undo)
         self._redo_action.setEnabled(can_redo)
 
     def _save_current_mask(self) -> None:
+        """Persist the current mask and synchronize project status."""
         if self._project is None or self._current_index < 0 or self._canvas.mask is None:
             return
         entry = self._project.entries[self._current_index]
@@ -956,6 +1151,13 @@ class MainWindow(QMainWindow):
         self._logger.info(f"Saved annotation mask: {entry.label_path}")
 
     def _refresh_file_list_item(self, index: int) -> None:
+        """Refresh one image-list item after its label state changes.
+
+        Parameters
+        ----------
+        index:
+            Zero-based project entry index.
+        """
         assert self._project is not None
         entry = self._project.entries[index]
         item = self._file_list.item(index)
@@ -966,14 +1168,17 @@ class MainWindow(QMainWindow):
             item.setToolTip(replacement.toolTip())
 
     def _goto_previous(self) -> None:
+        """Select the previous project image when available."""
         if self._current_index > 0:
             self._file_list.setCurrentRow(self._current_index - 1)
 
     def _goto_next(self) -> None:
+        """Select the next project image when available."""
         if self._project and self._current_index < len(self._project.entries) - 1:
             self._file_list.setCurrentRow(self._current_index + 1)
 
     def _copy_from_previous(self) -> None:
+        """Copy the previous image mask into the current canvas."""
         if self._canvas.mask is None:
             return
         copied = copy_mask_from_previous(self._previous_mask, self._canvas.mask.shape)
@@ -984,6 +1189,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(tr("copied_previous_mask"), 3000)
 
     def _reload_classes(self) -> None:
+        """Reload legacy file-based class definitions for the active project."""
         if self._project is None or self._project.class_config_path is None:
             QMessageBox.information(self, tr("class_definition"), tr("no_class_file"))
             return
@@ -1002,6 +1208,7 @@ class MainWindow(QMainWindow):
         self._logger.info("Reloaded class definitions")
 
     def _load_model_dialog(self) -> None:
+        """Select and load a class-compatible RootStats checkpoint."""
         if self._project is None:
             QMessageBox.information(self, tr("model_assistance"), tr("no_project"))
             return
@@ -1029,6 +1236,18 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("model_error"), str(exc))
 
     def _validate_model_classes(self, assistant: Any) -> None:
+        """Ensure a loaded model uses the active project's class values.
+
+        Parameters
+        ----------
+        assistant:
+            Inference assistant whose checkpoint metadata is validated.
+
+        Raises
+        ------
+        ValueError
+            If the checkpoint contains class values absent from the project.
+        """
         assert self._project is not None
         model_values = set(assistant.info.class_values)
         project_values = {item.value for item in self._project.classes}
@@ -1042,6 +1261,7 @@ class MainWindow(QMainWindow):
             )
 
     def _run_inference(self) -> None:
+        """Predict and preview a mask for the current annotation image."""
         if self._project is None or self._current_index < 0:
             return
         if self._inference_assistant is None:
@@ -1059,6 +1279,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("inference_error"), str(exc))
 
     def _populate_scripts_menu(self) -> None:
+        """Rebuild the script menu from the persistent plugin registry."""
         self._scripts_menu.clear()
         self._scripts_menu.addAction(self._register_script_action)
         plugins = self._script_registry.list_plugins()
@@ -1076,6 +1297,7 @@ class MainWindow(QMainWindow):
             self._scripts_menu.addAction(action)
 
     def _register_script_dialog(self) -> None:
+        """Select and register a Python annotation script."""
         script_path, _ = QFileDialog.getOpenFileName(
             self,
             tr("select_script"),
@@ -1091,6 +1313,14 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("script_registration_error"), str(exc))
 
     def _run_registered_script(self, plugin: ScriptPlugin) -> None:
+        """Launch a registered annotation script for the current image.
+
+        Parameters
+        ----------
+        plugin:
+            Registered script descriptor to execute in an isolated temporary
+            directory.
+        """
         if self._active_script_process is not None:
             QMessageBox.information(self, tr("scripts"), tr("script_running", name=self._active_script_invocation.plugin.name))
             return
@@ -1140,17 +1370,34 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("script_error"), str(exc))
 
     def _stop_timed_out_script(self) -> None:
+        """Kill the active plugin process after its execution timeout."""
         if self._active_script_process is not None and self._active_script_process.state() != QProcess.ProcessState.NotRunning:
             self._script_timed_out = True
             self._active_script_process.kill()
 
     def _on_script_process_error(self, process: QProcess) -> None:
+        """Handle a process error for the currently running plugin.
+
+        Parameters
+        ----------
+        process:
+            Script process that emitted the error signal.
+        """
         if process is not self._active_script_process:
             return
         if process.state() == QProcess.ProcessState.NotRunning:
             self._finish_script(process, -1)
 
     def _finish_script(self, process: QProcess, exit_code: int) -> None:
+        """Validate and apply outputs from a completed annotation script.
+
+        Parameters
+        ----------
+        process:
+            Process that completed.
+        exit_code:
+            Operating-system process exit code.
+        """
         if process is not self._active_script_process or self._active_script_invocation is None:
             return
 
@@ -1199,18 +1446,21 @@ class MainWindow(QMainWindow):
         self._script_timeout_timer = None
 
     def _refresh_project_overview(self) -> None:
+        """Refresh the project status shown on the project workspace."""
         if self._project is None:
             self._project_active_status.setText(tr("no_project"))
             return
         self._project_active_status.setText(tr("progress", labeled=self._project.labeled_count(), total=len(self._project.entries)))
 
     def _refresh_inference_workspace(self) -> None:
+        """Refresh the loaded-model summary on the model-use workspace."""
         if self._inference_assistant is None:
             self._inference_model_label.setText(tr("no_model_loaded"))
             return
         self._inference_model_label.setText(f"{self._inference_assistant.info.path.name} ({self._inference_assistant.info.model_name})")
 
     def _edit_training_model_settings(self) -> None:
+        """Open advanced settings for the selected training model."""
         model_name = str(self._training_model_combo.currentData())
         dialog = ModelSettingsDialog(model_name, self._training_settings, self)
         if dialog.exec() == dialog.DialogCode.Accepted:
@@ -1219,6 +1469,7 @@ class MainWindow(QMainWindow):
             self._logger.info(f"Updated training settings: {self._training_settings}")
 
     def _export_training_model_structure(self) -> None:
+        """Export optional ONNX and TensorBoard model structure files."""
         if self._project is None or not self._project.entries:
             QMessageBox.information(self, tr("workspace_training"), tr("no_project"))
             return
@@ -1264,6 +1515,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("model_export_error"), str(exc))
 
     def _start_training(self) -> None:
+        """Validate project data, construct a runner, and start training."""
         if self._project is None:
             QMessageBox.information(self, tr("workspace_training"), tr("no_project"))
             return
@@ -1348,6 +1600,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("training_error"), str(exc))
 
     def _stop_training(self) -> None:
+        """Request cancellation of the active training run."""
         if self._training_runner is None:
             return
         self._training_runner.abort()
@@ -1355,6 +1608,7 @@ class MainWindow(QMainWindow):
         self._logger.warning("Training stop requested")
 
     def _poll_training(self) -> None:
+        """Poll the worker thread and finalize the UI after training stops."""
         if self._training_runner is None:
             return
         training_thread = self._training_runner._training_thread
@@ -1370,7 +1624,14 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _default_training_settings() -> dict[str, Any]:
-        """Return UI-independent recommended values accepted by ``TrainingConfig``."""
+        """Return UI-independent recommended training values.
+
+        Returns
+        -------
+        dict[str, Any]
+            Values accepted by ``TrainingConfig`` and the advanced-settings
+            dialog.
+        """
         try:
             from rootstats.ml.run.builder import available_gpu_devices
 
@@ -1391,6 +1652,7 @@ class MainWindow(QMainWindow):
         }
 
     def _run_model_evaluation(self) -> None:
+        """Compare model predictions with every manually labeled image."""
         if not self._check_model_use_ready():
             return
         assert self._project is not None
@@ -1405,6 +1667,13 @@ class MainWindow(QMainWindow):
             ignored_values = [item.value for item in self._project.classes if item.ignore]
 
             def prediction_pairs():
+                """Yield manual and predicted masks for each labeled image.
+
+                Yields
+                ------
+                tuple[numpy.ndarray, numpy.ndarray]
+                    Manual and model-predicted class-value masks.
+                """
                 for entry in labeled_entries:
                     manual = self._project.load_mask(entry)
                     predicted = self._inference_assistant.predict_mask(self._project.load_image(entry))
@@ -1425,6 +1694,13 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("evaluation_error"), str(exc))
 
     def _populate_evaluation_result(self, result: Any) -> None:
+        """Render segmentation evaluation metrics in the result tables.
+
+        Parameters
+        ----------
+        result:
+            Evaluation result produced by ``evaluate_segmentation_pairs``.
+        """
         assert self._project is not None
         classes = {item.value: item for item in self._project.classes}
         self._evaluation_summary.setText(
@@ -1466,6 +1742,7 @@ class MainWindow(QMainWindow):
                 )
 
     def _export_model_evaluation(self) -> None:
+        """Export class metrics and the confusion matrix as CSV files."""
         if self._evaluation_result is None or self._project is None or self._inference_assistant is None:
             return
         path, _ = QFileDialog.getSaveFileName(
@@ -1519,6 +1796,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("csv_export_error"), str(exc))
 
     def _run_model_statistics(self) -> None:
+        """Calculate class-area statistics from model predictions."""
         if not self._check_model_use_ready():
             return
         assert self._project is not None
@@ -1532,6 +1810,13 @@ class MainWindow(QMainWindow):
             from rootstats.ml.run.segmentation_analysis import summarize_segmentation_masks
 
             def predictions():
+                """Yield image names and predicted masks for analysis.
+
+                Yields
+                ------
+                tuple[str, numpy.ndarray]
+                    Source filename and model-predicted class-value mask.
+                """
                 for entry in entries:
                     predicted = self._inference_assistant.predict_mask(self._project.load_image(entry))
                     yield entry.image_path.name, predicted
@@ -1550,6 +1835,13 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("model_statistics_error"), str(exc))
 
     def _populate_model_statistics(self, result: Any) -> None:
+        """Render predicted-area statistics in the model statistics table.
+
+        Parameters
+        ----------
+        result:
+            Summary produced by ``summarize_segmentation_masks``.
+        """
         assert self._project is not None
         classes = {item.value: item for item in self._project.classes}
         self._model_statistics_summary.setText(tr("model_statistics_summary", images=result.image_count, pixels=result.total_pixels))
@@ -1566,6 +1858,7 @@ class MainWindow(QMainWindow):
                 self._model_statistics_table.setItem(row, column, QTableWidgetItem(value))
 
     def _export_model_statistics(self) -> None:
+        """Export per-image model prediction areas as CSV."""
         if self._inference_statistics_result is None or self._project is None or self._inference_assistant is None:
             return
         path, _ = QFileDialog.getSaveFileName(
@@ -1600,6 +1893,14 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("csv_export_error"), str(exc))
 
     def _check_model_use_ready(self) -> bool:
+        """Check that a project and class-compatible model are active.
+
+        Returns
+        -------
+        bool
+            ``True`` when model-use operations may proceed; otherwise
+            ``False`` after displaying an explanatory message.
+        """
         if self._project is None:
             QMessageBox.information(self, tr("workspace_inference"), tr("no_project"))
             return False
@@ -1614,6 +1915,7 @@ class MainWindow(QMainWindow):
             return False
 
     def _reset_model_use_results(self) -> None:
+        """Clear evaluation and model-statistics results after state changes."""
         self._evaluation_result = None
         self._inference_statistics_result = None
         self._evaluation_export_button.setEnabled(False)
@@ -1626,6 +1928,7 @@ class MainWindow(QMainWindow):
         self._model_statistics_table.setRowCount(0)
 
     def _run_inference_preview(self) -> None:
+        """Generate non-persistent annotation previews for the selected scope."""
         if self._project is None:
             QMessageBox.information(self, tr("workspace_inference"), tr("no_project"))
             return
@@ -1656,6 +1959,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("inference_error"), str(exc))
 
     def _apply_inference_previews(self) -> None:
+        """Persist all generated inference previews after confirmation."""
         if self._project is None or not self._inference_previews:
             QMessageBox.information(self, tr("workspace_inference"), tr("no_preview"))
             return
@@ -1685,6 +1989,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(tr("inference_applied", count=count), 5000)
 
     def _run_label_analysis(self) -> None:
+        """Calculate area statistics from manually created masks."""
         if self._project is None:
             QMessageBox.information(self, tr("workspace_analysis"), tr("no_project"))
             return
@@ -1719,6 +2024,14 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("workspace_analysis"), str(exc))
 
     def _confirm_discard_changes(self) -> bool:
+        """Ask whether unsaved canvas changes may be discarded.
+
+        Returns
+        -------
+        bool
+            ``True`` when no changes exist or the user confirms discarding
+            them.
+        """
         if not self._dirty:
             return True
         answer = QMessageBox.question(
@@ -1730,6 +2043,13 @@ class MainWindow(QMainWindow):
         return answer == QMessageBox.StandardButton.Yes
 
     def closeEvent(self, event) -> None:
+        """Handle window closing while protecting unsaved annotations.
+
+        Parameters
+        ----------
+        event:
+            Qt close event to accept or reject.
+        """
         if self._confirm_discard_changes():
             self._stop_training()
             self._cancel_active_script()

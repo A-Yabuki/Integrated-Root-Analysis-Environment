@@ -14,6 +14,8 @@ from annotator.mask_ops import ToolKind, flood_fill_mask, overlay_mask, paint_di
 
 
 class InteractionMode(Enum):
+    """Active pointer-interaction state for the annotation canvas."""
+
     IDLE = auto()
     DRAWING = auto()
     GRABCUT_RECT = auto()
@@ -21,6 +23,30 @@ class InteractionMode(Enum):
 
 @dataclass
 class ViewState:
+    """Mutable image, mask, and drawing configuration for a canvas.
+
+    Parameters
+    ----------
+    image_bgr:
+        Current BGR source image.
+    mask:
+        Current two-dimensional class-value mask.
+    color_lut:
+        Class-value-to-BGR lookup table used by the overlay.
+    current_value, background_value:
+        Active drawing and eraser class values.
+    current_tool:
+        Selected annotation tool.
+    brush_radius:
+        Brush radius in image pixels.
+    tolerance:
+        Color tolerance used by region-selection tools.
+    show_overlay:
+        Whether to display the mask overlay.
+    overlay_alpha:
+        Overlay opacity in the range ``[0, 1]``.
+    """
+
     image_bgr: np.ndarray | None = None
     mask: np.ndarray | None = None
     color_lut: np.ndarray | None = None
@@ -34,6 +60,19 @@ class ViewState:
 
 
 class AnnotationCanvas(QGraphicsView):
+    """Interactive image and semantic-mask editor.
+
+    Parameters
+    ----------
+    parent:
+        Optional owning Qt widget.
+
+    Notes
+    -----
+    ``mask_changed`` is emitted once per logical edit rather than once per
+    pointer-move event. ``history_changed`` reports undo and redo availability.
+    """
+
     mask_changed = Signal()
     history_changed = Signal(bool, bool)
     status_message = Signal(str)
@@ -62,9 +101,27 @@ class AnnotationCanvas(QGraphicsView):
 
     @property
     def mask(self) -> np.ndarray | None:
+        """Return the editable mask for the current image.
+
+        Returns
+        -------
+        numpy.ndarray or None
+            Current class-value mask, or ``None`` before content is loaded.
+        """
         return self._state.mask
 
     def set_content(self, image_bgr: np.ndarray, mask: np.ndarray, color_lut: np.ndarray) -> None:
+        """Load a new image and mask and reset edit history.
+
+        Parameters
+        ----------
+        image_bgr:
+            Source image in OpenCV BGR channel order.
+        mask:
+            Two-dimensional class-value mask.
+        color_lut:
+            BGR lookup table indexed by class value.
+        """
         self._state.image_bgr = image_bgr
         self._state.mask = mask
         self._state.color_lut = color_lut
@@ -74,32 +131,93 @@ class AnnotationCanvas(QGraphicsView):
         self.fitInView(self._pixmap_item, Qt.AspectRatioMode.KeepAspectRatio)
 
     def set_tool(self, tool: ToolKind) -> None:
+        """Select the active annotation tool.
+
+        Parameters
+        ----------
+        tool:
+            Tool used for subsequent pointer interaction.
+        """
         self._finish_mask_edit()
         self._state.current_tool = tool
         self._cancel_grabcut()
 
     def set_class_value(self, value: int) -> None:
+        """Set the class value painted by selection tools.
+
+        Parameters
+        ----------
+        value:
+            Integer class value.
+        """
         self._state.current_value = value
 
     def set_background_value(self, value: int) -> None:
+        """Set the class value used by the eraser.
+
+        Parameters
+        ----------
+        value:
+            Background class value.
+        """
         self._state.background_value = value
 
     def set_brush_radius(self, radius: int) -> None:
+        """Set the brush radius in image pixels.
+
+        Parameters
+        ----------
+        radius:
+            Requested radius; values below one are clamped.
+        """
         self._state.brush_radius = max(1, radius)
 
     def set_tolerance(self, tolerance: int) -> None:
+        """Set the color-selection tolerance.
+
+        Parameters
+        ----------
+        tolerance:
+            Non-negative per-channel color difference.
+        """
         self._state.tolerance = max(0, tolerance)
 
     def set_overlay_visible(self, visible: bool) -> None:
+        """Show or hide the colorized mask overlay.
+
+        Parameters
+        ----------
+        visible:
+            ``True`` to show the overlay.
+        """
         self._state.show_overlay = visible
         self._refresh_pixmap()
 
     def set_overlay_alpha(self, alpha: float) -> None:
+        """Set mask-overlay opacity.
+
+        Parameters
+        ----------
+        alpha:
+            Requested opacity, clamped to 0.05 through 0.9.
+        """
         self._state.overlay_alpha = max(0.05, min(0.9, alpha))
         if self._state.show_overlay:
             self._refresh_pixmap()
 
     def replace_mask(self, mask: np.ndarray) -> None:
+        """Replace the current mask as one undoable edit.
+
+        Parameters
+        ----------
+        mask:
+            Replacement class-value mask.
+
+        Raises
+        ------
+        ValueError
+            If the replacement shape differs from the current mask.
+        """
         current = self._state.mask
         if current is not None and current.shape != mask.shape:
             raise ValueError(f"Replacement mask shape {mask.shape} does not match current mask shape {current.shape}.")
@@ -134,6 +252,7 @@ class AnnotationCanvas(QGraphicsView):
         self._emit_history_changed()
 
     def _refresh_pixmap(self) -> None:
+        """Rebuild the displayed pixmap from the image and mask state."""
         image = self._state.image_bgr
         if image is None:
             return
@@ -147,6 +266,18 @@ class AnnotationCanvas(QGraphicsView):
         self._scene.setSceneRect(QRectF(self._pixmap_item.boundingRect()))
 
     def _map_pos(self, event: QMouseEvent) -> tuple[int, int] | None:
+        """Map a mouse event to an in-bounds image coordinate.
+
+        Parameters
+        ----------
+        event:
+            Mouse event in viewport coordinates.
+
+        Returns
+        -------
+        tuple[int, int] or None
+            Integer ``(x, y)`` image coordinate, or ``None`` outside the mask.
+        """
         scene_pos = self.mapToScene(event.position().toPoint())
         x = int(scene_pos.x())
         y = int(scene_pos.y())
@@ -158,6 +289,13 @@ class AnnotationCanvas(QGraphicsView):
         return None
 
     def wheelEvent(self, event: QWheelEvent) -> None:
+        """Zoom the canvas around the pointer position.
+
+        Parameters
+        ----------
+        event:
+            Qt wheel event containing zoom direction.
+        """
         if event.angleDelta().y() > 0:
             factor = 1.15
         else:
@@ -165,6 +303,13 @@ class AnnotationCanvas(QGraphicsView):
         self.scale(factor, factor)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        """Start a drawing gesture or apply a point-based tool.
+
+        Parameters
+        ----------
+        event:
+            Qt mouse-press event.
+        """
         if event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
@@ -216,6 +361,13 @@ class AnnotationCanvas(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        """Continue a brush stroke or update a GrabCut rectangle.
+
+        Parameters
+        ----------
+        event:
+            Qt mouse-move event.
+        """
         if self._mode == InteractionMode.GRABCUT_RECT and self._grabcut_start is not None:
             current = self.mapToScene(event.position().toPoint())
             rect = QRectF(self._grabcut_start, current).normalized()
@@ -241,6 +393,13 @@ class AnnotationCanvas(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        """Commit the current drawing gesture.
+
+        Parameters
+        ----------
+        event:
+            Qt mouse-release event.
+        """
         if self._mode == InteractionMode.GRABCUT_RECT and event.button() == Qt.MouseButton.LeftButton:
             rect = self._grabcut_rect_item.rect().normalized()
             self._apply_grabcut(rect)
@@ -254,9 +413,23 @@ class AnnotationCanvas(QGraphicsView):
         super().mouseReleaseEvent(event)
 
     def _eraser_value(self) -> int:
+        """Return the class value painted by the eraser.
+
+        Returns
+        -------
+        int
+            Active project background value.
+        """
         return self._state.background_value
 
     def _apply_grabcut(self, rect: QRectF) -> None:
+        """Apply GrabCut selection inside a scene rectangle.
+
+        Parameters
+        ----------
+        rect:
+            Selected rectangle in image-scene coordinates.
+        """
         if self._state.image_bgr is None or self._state.mask is None:
             return
         x = int(rect.x())
@@ -271,6 +444,7 @@ class AnnotationCanvas(QGraphicsView):
         self.status_message.emit(tr("applied_grabcut"))
 
     def _finish_mask_edit(self) -> None:
+        """Commit a pending edit and notify observers when it changed the mask."""
         if self._state.mask is None:
             self._history.cancel()
             return
@@ -279,9 +453,11 @@ class AnnotationCanvas(QGraphicsView):
         self._emit_history_changed()
 
     def _emit_history_changed(self) -> None:
+        """Publish the current undo and redo availability."""
         self.history_changed.emit(self._history.can_undo, self._history.can_redo)
 
     def _cancel_grabcut(self) -> None:
+        """Reset GrabCut interaction state and hide its selection rectangle."""
         self._mode = InteractionMode.IDLE
         self._grabcut_start = None
         self._grabcut_rect_item.setVisible(False)

@@ -40,12 +40,7 @@ class StandardTrainingTrainerHooks:
     """
 
     def __init__(
-        self,
-        checkpoint_admin: TrainingCheckpointAdmin,
-        publisher: DataPublisher,
-        classes: list[MLClass],
-        *,
-        training_meta: TrainingMeta
+        self, checkpoint_admin: TrainingCheckpointAdmin, publisher: DataPublisher, classes: list[MLClass], *, training_meta: TrainingMeta
     ) -> None:
         self._checkpoint_admin = checkpoint_admin
         self._publisher = publisher
@@ -73,13 +68,23 @@ class StandardTrainingTrainerHooks:
         t_result: IntermediateTrainingResult,
         v_result: IntermediateValidationResult,
     ) -> None:
-        """Persist a checkpoint when validation score improves."""
+        """Persist a checkpoint when validation score improves.
+
+        Parameters
+        ----------
+        epoch:
+            Zero-based epoch index in the current run.
+        model:
+            Trained model, possibly wrapped in ``DataParallel``.
+        t_result, v_result:
+            Intermediate training and validation results for the epoch.
+        """
         self._checkpoint_admin.save_checkpoint(
             model=model.module if isinstance(model, nn.DataParallel) else model,
             run_epoch_index=epoch,
             t_result=t_result,
             v_result=v_result,
-            training_meta=self._training_meta
+            training_meta=self._training_meta,
         )
 
     def _on_epoch_end(
@@ -89,7 +94,17 @@ class StandardTrainingTrainerHooks:
         t_result: IntermediateTrainingResult,
         v_result: IntermediateValidationResult,
     ) -> None:
-        """Compute validation metrics and publish a ``TrainingProgress`` packet."""
+        """Compute metrics and publish a ``TrainingProgress`` packet.
+
+        Parameters
+        ----------
+        epoch:
+            Zero-based epoch index in the current run.
+        model:
+            Model supplied by the trainer event. It is not modified here.
+        t_result, v_result:
+            Intermediate training and validation results for the epoch.
+        """
         matrix = MultiClassConfusionMatrix([i.value for i in self._classes])
         for i, o in v_result.result:
             matrix.add(i, o)

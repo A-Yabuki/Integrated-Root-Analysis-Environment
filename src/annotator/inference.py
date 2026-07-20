@@ -16,7 +16,17 @@ from rootstats.ml.run.inference import InferenceSession, TaskType
 
 @dataclass(frozen=True)
 class LoadedModelInfo:
-    """Model details displayed by the annotation tool."""
+    """Model details displayed by the annotation tool.
+
+    Parameters
+    ----------
+    path:
+        Loaded checkpoint path.
+    model_name:
+        Architecture identifier read from checkpoint metadata.
+    class_values:
+        Mask values emitted by the model in output-channel order.
+    """
 
     path: Path
     model_name: str
@@ -24,7 +34,15 @@ class LoadedModelInfo:
 
 
 class SegmentationInferenceAssistant:
-    """Load a trained model and turn its output into annotation masks."""
+    """Turn checkpoint-backed model predictions into annotation masks.
+
+    Parameters
+    ----------
+    session:
+        Restored RootStats inference session.
+    info:
+        Metadata shown by the annotation application.
+    """
 
     def __init__(self, session: InferenceSession, info: LoadedModelInfo) -> None:
         self._session = session
@@ -37,7 +55,30 @@ class SegmentationInferenceAssistant:
         project_classes: Iterable[ClassDefinition],
         device: str = "auto",
     ) -> SegmentationInferenceAssistant:
-        """Build an inference session from a RootStats checkpoint's metadata."""
+        """Build an inference assistant from checkpoint metadata and weights.
+
+        Parameters
+        ----------
+        path:
+            RootStats ``.zip`` checkpoint path.
+        project_classes:
+            Classes defined by the active annotation project.
+        device:
+            Torch device or ``"auto"`` for automatic selection.
+
+        Returns
+        -------
+        SegmentationInferenceAssistant
+            Ready-to-use model assistant.
+
+        Raises
+        ------
+        FileNotFoundError
+            If ``path`` does not exist.
+        ValueError
+            If the file lacks metadata, has an incompatible task, or emits
+            classes not defined by the project.
+        """
         path = Path(path)
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -61,7 +102,18 @@ class SegmentationInferenceAssistant:
         return assistant
 
     def validate_project_classes(self, project_classes: Iterable[ClassDefinition]) -> None:
-        """Verify that every class emitted by the model is defined by the project."""
+        """Verify that every model class is defined by the project.
+
+        Parameters
+        ----------
+        project_classes:
+            Active project class definitions.
+
+        Raises
+        ------
+        ValueError
+            If the model emits an undefined class value.
+        """
         project_values = {item.value for item in project_classes}
         missing_values = set(self.info.class_values) - project_values
         if missing_values:
@@ -74,5 +126,16 @@ class SegmentationInferenceAssistant:
             )
 
     def predict_mask(self, image_bgr: np.ndarray) -> np.ndarray:
-        """Run model-assisted annotation for one BGR image."""
+        """Predict a class-value mask for one BGR image.
+
+        Parameters
+        ----------
+        image_bgr:
+            Input image in OpenCV BGR channel order.
+
+        Returns
+        -------
+        numpy.ndarray
+            Two-dimensional mask containing project class values.
+        """
         return self._session.predict_segmentation_mask(image_bgr)

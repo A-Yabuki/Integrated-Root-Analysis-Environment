@@ -24,7 +24,17 @@ from annotator.i18n import tr
 
 
 class ModelSettingsDialog(QDialog):
-    """Edit architecture, runtime, and hyperparameter settings for one training run."""
+    """Edit settings for one model-training run.
+
+    Parameters
+    ----------
+    model_name:
+        Architecture identifier controlling visible fields.
+    settings:
+        Current architecture, runtime, and optimization values.
+    parent:
+        Optional owning Qt widget.
+    """
 
     def __init__(self, model_name: str, settings: dict[str, Any], parent=None) -> None:
         super().__init__(parent)
@@ -149,6 +159,20 @@ class ModelSettingsDialog(QDialog):
 
     @staticmethod
     def _decimal_spin(minimum: float, maximum: float, value: float) -> QDoubleSpinBox:
+        """Create a decimal spin box with a scale-appropriate step.
+
+        Parameters
+        ----------
+        minimum, maximum:
+            Inclusive numeric range.
+        value:
+            Initial value used to derive the step size.
+
+        Returns
+        -------
+        QDoubleSpinBox
+            Configured decimal spin box.
+        """
         spin = QDoubleSpinBox()
         spin.setRange(minimum, maximum)
         spin.setDecimals(8)
@@ -157,6 +181,13 @@ class ModelSettingsDialog(QDialog):
         return spin
 
     def _populate_gpus(self, selected: list[int]) -> None:
+        """Populate the GPU checklist and restore selected device IDs.
+
+        Parameters
+        ----------
+        selected:
+            CUDA device IDs that should initially be checked.
+        """
         try:
             from rootstats.ml.run.builder import available_gpu_devices
 
@@ -171,6 +202,7 @@ class ModelSettingsDialog(QDialog):
             self._gpu_list.addItem(item)
 
     def _update_visible_fields(self) -> None:
+        """Show only architecture fields supported by the selected model."""
         deeplab = self._model_name == "deeplabv3+"
         for widget in (
             self._mid_layers_caption,
@@ -187,14 +219,17 @@ class ModelSettingsDialog(QDialog):
             widget.setVisible(not deeplab)
 
     def _update_gpu_enabled(self) -> None:
+        """Enable GPU selection only for CUDA execution."""
         self._gpu_list.setEnabled(self._device_mode.currentData() == "cuda")
 
     def _update_optimizer_fields(self) -> None:
+        """Show optimizer-specific controls for the selected optimizer."""
         visible = self._optimizer.currentData() == "SGD"
         self._momentum_caption.setVisible(visible)
         self._momentum.setVisible(visible)
 
     def _update_scheduler_fields(self) -> None:
+        """Show scheduler-specific controls for the selected scheduler."""
         method = self._scheduler.currentData()
         step = method == "StepLR"
         cosine = method == "CosineAnnealingLR"
@@ -231,7 +266,13 @@ class ModelSettingsDialog(QDialog):
                 widget.setToolTip(text)
 
     def settings(self) -> dict[str, Any]:
-        """Return values ready for :class:`rootstats.ml.run.builder.TrainingConfig`."""
+        """Collect values accepted by ``TrainingConfig``.
+
+        Returns
+        -------
+        dict[str, Any]
+            Architecture, runtime, optimizer, scheduler, and early-stop values.
+        """
         gpu_ids = [
             int(self._gpu_list.item(row).data(Qt.ItemDataRole.UserRole))
             for row in range(self._gpu_list.count())
@@ -272,7 +313,13 @@ class ModelSettingsDialog(QDialog):
 
 
 class ModelExportDialog(QDialog):
-    """Choose optional graph representations without crowding the training form."""
+    """Choose optional graph representations for model export.
+
+    Parameters
+    ----------
+    parent:
+        Optional owning Qt widget.
+    """
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -291,4 +338,11 @@ class ModelExportDialog(QDialog):
         layout.addWidget(buttons)
 
     def formats(self) -> tuple[bool, bool]:
+        """Return the selected export formats.
+
+        Returns
+        -------
+        tuple[bool, bool]
+            ONNX-enabled and TensorBoard-tfevent-enabled flags.
+        """
         return self._onnx.isChecked(), self._tfevent.isChecked()

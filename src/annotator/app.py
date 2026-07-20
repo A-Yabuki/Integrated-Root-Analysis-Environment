@@ -8,6 +8,7 @@ from annotator.ui.main_window import MainWindow
 
 
 def run_app() -> None:
+    """Initialize application services and run the Qt event loop."""
     app = QApplication(sys.argv)
     app.setApplicationName("Semi-Auto Annotator")
     app.setOrganizationName("annotation")

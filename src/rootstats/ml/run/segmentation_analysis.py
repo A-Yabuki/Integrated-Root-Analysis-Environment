@@ -13,7 +13,17 @@ import numpy.typing as npt
 
 @dataclass(frozen=True)
 class SegmentationClassMetrics:
-    """Metrics accumulated for one semantic-segmentation class."""
+    """Metrics accumulated for one semantic-segmentation class.
+
+    Parameters
+    ----------
+    class_value:
+        Project class value.
+    support, predicted_pixels:
+        Manual and predicted pixel counts.
+    precision, recall, f1_score, iou:
+        Class-specific quality metrics in the range ``[0, 1]``.
+    """
 
     class_value: int
     support: int
@@ -26,7 +36,19 @@ class SegmentationClassMetrics:
 
 @dataclass(frozen=True)
 class SegmentationEvaluationResult:
-    """Aggregate comparison between manual masks and model predictions."""
+    """Aggregate comparison between manual masks and model predictions.
+
+    Parameters
+    ----------
+    image_count, evaluated_pixels:
+        Number of compared images and valid pixels.
+    accuracy, mean_iou, mean_f1_score:
+        Aggregate quality metrics in the range ``[0, 1]``.
+    classes:
+        Per-class metrics, excluding ignored classes.
+    confusion_matrix:
+        Manual-by-predicted class count matrix.
+    """
 
     image_count: int
     evaluated_pixels: int
@@ -39,7 +61,19 @@ class SegmentationEvaluationResult:
 
 @dataclass(frozen=True)
 class SegmentationArea:
-    """Pixel-area statistics for one class in one image."""
+    """Pixel-area statistics for one class in one image.
+
+    Parameters
+    ----------
+    image_name:
+        Source image identifier.
+    class_value:
+        Project class value.
+    pixels:
+        Number of matching pixels.
+    ratio:
+        Matching pixels divided by total image pixels.
+    """
 
     image_name: str
     class_value: int
@@ -49,7 +83,17 @@ class SegmentationArea:
 
 @dataclass(frozen=True)
 class SegmentationClassAreaSummary:
-    """Pixel-area statistics accumulated across multiple images."""
+    """Pixel-area statistics accumulated across multiple images.
+
+    Parameters
+    ----------
+    class_value:
+        Project class value.
+    pixels, ratio:
+        Aggregate pixel count and dataset area ratio.
+    images_present:
+        Number of images containing the class.
+    """
 
     class_value: int
     pixels: int
@@ -59,7 +103,17 @@ class SegmentationClassAreaSummary:
 
 @dataclass(frozen=True)
 class SegmentationStatisticsResult:
-    """Per-image and aggregate area statistics for predicted masks."""
+    """Per-image and aggregate area statistics for masks.
+
+    Parameters
+    ----------
+    image_count, total_pixels:
+        Number of analyzed images and pixels.
+    image_areas:
+        Per-image, per-class area records.
+    classes:
+        Aggregate per-class summaries.
+    """
 
     image_count: int
     total_pixels: int
@@ -73,7 +127,27 @@ def evaluate_segmentation_pairs(
     *,
     ignored_values: Iterable[int] = (),
 ) -> SegmentationEvaluationResult:
-    """Evaluate prediction masks against manually prepared masks."""
+    """Evaluate prediction masks against manually prepared masks.
+
+    Parameters
+    ----------
+    pairs:
+        Iterable of ``(manual_mask, predicted_mask)`` pairs.
+    class_values:
+        Ordered unique values represented by the confusion matrix.
+    ignored_values:
+        Manual class values excluded from metrics.
+
+    Returns
+    -------
+    SegmentationEvaluationResult
+        Aggregate metrics, class metrics, and confusion matrix.
+
+    Raises
+    ------
+    ValueError
+        If class values are invalid or paired mask shapes differ.
+    """
     values = tuple(int(value) for value in class_values)
     if not values or len(set(values)) != len(values):
         raise ValueError("class_values must contain unique values.")
@@ -141,7 +215,20 @@ def summarize_segmentation_masks(
     masks: Iterable[tuple[str, npt.ArrayLike]],
     class_values: Sequence[int],
 ) -> SegmentationStatisticsResult:
-    """Calculate per-image and aggregate class areas for segmentation masks."""
+    """Calculate per-image and aggregate class areas for masks.
+
+    Parameters
+    ----------
+    masks:
+        Iterable of ``(image_name, class_value_mask)`` pairs.
+    class_values:
+        Class values included in the output.
+
+    Returns
+    -------
+    SegmentationStatisticsResult
+        Per-image areas and aggregate class summaries.
+    """
     values = tuple(int(value) for value in class_values)
     total_counts = {value: 0 for value in values}
     images_present = {value: 0 for value in values}
@@ -174,7 +261,20 @@ def summarize_segmentation_masks(
 
 
 def write_csv_records(path: str | Path, records: Iterable[Mapping[str, object]]) -> None:
-    """Write mapping records to a UTF-8 CSV file using the first record as its schema."""
+    """Write mapping records using the first record as the CSV schema.
+
+    Parameters
+    ----------
+    path:
+        Destination CSV path.
+    records:
+        Ordered mapping records with compatible keys.
+
+    Raises
+    ------
+    ValueError
+        If no records are supplied.
+    """
     rows = [dict(record) for record in records]
     if not rows:
         raise ValueError("No records are available for CSV output.")
@@ -187,4 +287,16 @@ def write_csv_records(path: str | Path, records: Iterable[Mapping[str, object]])
 
 
 def _safe_divide(numerator: float, denominator: float) -> float:
+    """Divide two values while treating a zero denominator as zero.
+
+    Parameters
+    ----------
+    numerator, denominator:
+        Values to divide.
+
+    Returns
+    -------
+    float
+        Quotient, or ``0.0`` when ``denominator`` is zero.
+    """
     return float(numerator / denominator) if denominator else 0.0

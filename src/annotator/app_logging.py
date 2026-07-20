@@ -10,7 +10,13 @@ from rootstats.logging.logger import AsyncLogger
 
 
 class ApplicationLogger:
-    """Small application-facing wrapper around :class:`AsyncLogger`."""
+    """Small application-facing wrapper around :class:`AsyncLogger`.
+
+    Parameters
+    ----------
+    base_dir:
+        Application directory containing the ``logs`` output folder.
+    """
 
     def __init__(self, base_dir: Path) -> None:
         log_dir = base_dir / "logs"
@@ -25,15 +31,35 @@ class ApplicationLogger:
         self._logger = AsyncLogger("irae.annotator", logging.INFO, handler)
 
     def info(self, message: str) -> None:
-        """Write an informational application event."""
+        """Write an informational application event.
+
+        Parameters
+        ----------
+        message:
+            Event text.
+        """
         self._logger.log(logging.INFO, message)
 
     def warning(self, message: str) -> None:
-        """Write a warning application event."""
+        """Write a warning application event.
+
+        Parameters
+        ----------
+        message:
+            Warning text.
+        """
         self._logger.log(logging.WARNING, message)
 
     def error(self, message: str, exc_info: BaseException | None = None) -> None:
-        """Write an error application event and optional exception information."""
+        """Write an error event and optional exception information.
+
+        Parameters
+        ----------
+        message:
+            Error text.
+        exc_info:
+            Optional exception whose details are included in the log.
+        """
         self._logger.log(logging.ERROR, message, exc_info=exc_info)
 
     def stop(self) -> None:

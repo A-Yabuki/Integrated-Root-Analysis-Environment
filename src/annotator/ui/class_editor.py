@@ -23,7 +23,15 @@ from annotator.i18n import tr
 
 
 class ClassEditorDialog(QDialog):
-    """Create and edit the semantic classes embedded in a project profile."""
+    """Create and edit semantic classes embedded in a project profile.
+
+    Parameters
+    ----------
+    classes:
+        Initial class definitions.
+    parent:
+        Optional owning Qt widget.
+    """
 
     def __init__(self, classes: Iterable[ClassDefinition], parent=None) -> None:
         super().__init__(parent)
@@ -55,10 +63,22 @@ class ClassEditorDialog(QDialog):
         layout.addWidget(buttons)
 
     def classes(self) -> list[ClassDefinition]:
-        """Return classes after the dialog has been accepted."""
+        """Return class definitions represented by the table.
+
+        Returns
+        -------
+        list[ClassDefinition]
+            Definitions in table order.
+
+        Raises
+        ------
+        ValueError
+            If a table row cannot be converted to a definition.
+        """
         return [self._class_from_row(row) for row in range(self._table.rowCount())]
 
     def _add_default_class(self) -> None:
+        """Append a class using the first unused mask value."""
         values = [int(self._table.item(row, 2).text()) for row in range(self._table.rowCount())]
         next_value = next((value for value in range(256) if value not in values), 0)
         self._add_class(
@@ -73,6 +93,13 @@ class ClassEditorDialog(QDialog):
         )
 
     def _add_class(self, item: ClassDefinition) -> None:
+        """Append a class definition to the editable table.
+
+        Parameters
+        ----------
+        item:
+            Class definition to display.
+        """
         row = self._table.rowCount()
         self._table.insertRow(row)
         for column, value in enumerate((item.id, item.name, item.value, item.weight, item.ignore, item.color)):
@@ -82,11 +109,19 @@ class ClassEditorDialog(QDialog):
             self._table.setItem(row, column, table_item)
 
     def _remove_selected_class(self) -> None:
+        """Remove the currently selected class row when one is selected."""
         row = self._table.currentRow()
         if row >= 0:
             self._table.removeRow(row)
 
     def _select_color(self, row: int, column: int) -> None:
+        """Open the color picker for a table color cell.
+
+        Parameters
+        ----------
+        row, column:
+            Zero-based table coordinates of the activated cell.
+        """
         if column != 5:
             return
         item = self._table.item(row, column)
@@ -96,6 +131,23 @@ class ClassEditorDialog(QDialog):
             item.setText(selected.name(QColor.NameFormat.HexRgb))
 
     def _class_from_row(self, row: int) -> ClassDefinition:
+        """Convert an editable table row to a class definition.
+
+        Parameters
+        ----------
+        row:
+            Zero-based table row.
+
+        Returns
+        -------
+        ClassDefinition
+            Parsed class definition.
+
+        Raises
+        ------
+        ValueError
+            If required cells are missing or contain invalid values.
+        """
         try:
             return ClassDefinition(
                 id=int(self._table.item(row, 0).text()),
@@ -109,6 +161,7 @@ class ClassEditorDialog(QDialog):
             raise ValueError(f"Invalid class row {row + 1}.") from exc
 
     def _accept_if_valid(self) -> None:
+        """Validate all class rows before accepting the dialog."""
         try:
             classes = self.classes()
             if not classes:

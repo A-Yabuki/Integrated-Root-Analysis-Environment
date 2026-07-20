@@ -31,7 +31,20 @@ class TaskType(StrEnum):
 
 @dataclass(frozen=True)
 class InferenceResult:
-    """Prediction output and logits for one image."""
+    """Prediction output and logits for one image.
+
+    Parameters
+    ----------
+    task:
+        Prediction task that produced the result.
+    prediction:
+        Predicted class value or class-value segmentation mask.
+    logits:
+        Raw model output for the first item in the batch.
+    probabilities:
+        Softmax probabilities for classification, or ``None`` for
+        segmentation.
+    """
 
     task: TaskType
     prediction: np.ndarray | int
@@ -46,6 +59,27 @@ class InferenceSession:
     :class:`rootstats.ml.container.data.ImageMLData` during training.  They are
     converted to CHW tensors, scaled to ``[0, 1]``, and normalized using the
     checkpoint's stored statistics.
+
+    Parameters
+    ----------
+    model:
+        Initialized model whose parameters are ready for inference.
+    task:
+        Prediction task implemented by ``model``.
+    class_values:
+        Class values corresponding to model output indices. Required for
+        semantic segmentation.
+    mean, std:
+        Per-channel normalization statistics used during training. Scalar
+        values are broadcast to every channel.
+    device:
+        Torch device or ``"auto"`` to select CUDA when available.
+
+    Raises
+    ------
+    ValueError
+        If segmentation is requested without output class values or if a
+        normalization standard deviation is not positive.
     """
 
     def __init__(
@@ -69,13 +103,52 @@ class InferenceSession:
 
     @classmethod
     def from_checkpoint(cls, path: str | Path, device: str | torch.device = "auto") -> InferenceSession:
-        """Restore an inference session from a RootStats checkpoint archive."""
+        """Restore an inference session from a RootStats checkpoint archive.
+
+        Parameters
+        ----------
+        path:
+            Path to the checkpoint archive.
+        device:
+            Torch device or ``"auto"`` to select CUDA when available.
+
+        Returns
+        -------
+        InferenceSession
+            Session configured from the checkpoint metadata and parameters.
+
+        Raises
+        ------
+        ValueError
+            If required model, class, or normalization metadata is missing.
+        """
         checkpoint = CheckPoint.load_from(path, device=str(_resolve_device(device)))
         return cls.from_checkpoint_data(checkpoint, device=device)
 
     @classmethod
     def from_checkpoint_data(cls, checkpoint: CheckPoint, device: str | torch.device = "auto") -> InferenceSession:
-        """Restore an inference session from an already-loaded checkpoint."""
+        """Restore an inference session from an already-loaded checkpoint.
+
+        Parameters
+        ----------
+        checkpoint:
+            Loaded checkpoint containing metadata and model parameters.
+        device:
+            Torch device or ``"auto"`` to select CUDA when available.
+
+        Returns
+        -------
+        InferenceSession
+            Session configured from ``checkpoint``.
+
+        Raises
+        ------
+        ValueError
+            If required class, normalization, or task metadata is missing.
+        RuntimeError
+            If checkpoint parameters do not strictly match the reconstructed
+            model.
+        """
         meta = checkpoint.meta
         task = _task_from_metadata(meta)
         if meta.input is None or not meta.input.classes or meta.input.stats is None:
@@ -93,14 +166,49 @@ class InferenceSession:
         )
 
     def predict(self, image: np.ndarray | torch.Tensor) -> InferenceResult:
-        """Run a prediction using the session's model and preprocessing settings."""
+        """Run a prediction with the training-compatible preprocessing.
+
+        Parameters
+        ----------
+        image:
+            BGR image in HWC layout, or a compatible Torch image tensor.
+
+        Returns
+        -------
+        InferenceResult
+            Task-specific prediction and raw model output.
+
+        Raises
+        ------
+        TypeError
+            If ``image`` is not a NumPy array or Torch tensor.
+        ValueError
+            If the input shape, normalization metadata, or model output shape
+            is invalid.
+        """
         tensor = self.prepare_image(image).to(self.device)
         with torch.inference_mode():
             output = self.model(tensor)
         return _result_from_output(output, self.task, self.class_values)
 
     def predict_segmentation_mask(self, image: np.ndarray | torch.Tensor) -> np.ndarray:
-        """Return a class-value segmentation mask at the input image resolution."""
+        """Return a class-value mask at the input image resolution.
+
+        Parameters
+        ----------
+        image:
+            BGR image in HWC layout, or a compatible Torch image tensor.
+
+        Returns
+        -------
+        numpy.ndarray
+            Two-dimensional class-value mask aligned with the input image.
+
+        Raises
+        ------
+        ValueError
+            If the session is not configured for semantic segmentation.
+        """
         if self.task != TaskType.semantic_segmentation:
             raise ValueError("This inference session is not configured for semantic segmentation.")
         original_shape = tuple(image.shape[:2]) if isinstance(image, np.ndarray) else tuple(image.shape[-2:])
@@ -111,7 +219,26 @@ class InferenceSession:
         return prediction
 
     def prepare_image(self, image: np.ndarray | torch.Tensor) -> torch.Tensor:
-        """Convert a BGR image to the normalized batch tensor used during training."""
+        """Convert a BGR image to the normalized training input tensor.
+
+        Parameters
+        ----------
+        image:
+            HWC/BCHW image data as a NumPy array or Torch tensor.
+
+        Returns
+        -------
+        torch.Tensor
+            Float32 BCHW tensor normalized with checkpoint statistics.
+
+        Raises
+        ------
+        TypeError
+            If ``image`` has an unsupported type.
+        ValueError
+            If its dimensions or channel count are incompatible with the
+            checkpoint normalization values.
+        """
         tensor = _prepare_image_tensor(image)
         channel_count = tensor.shape[1]
         if self.mean.size not in (1, channel_count) or self.std.size not in (1, channel_count):
@@ -126,6 +253,21 @@ def build_model_from_metadata(meta: TrainingMeta) -> nn.Module:
 
     This uses the same model factory as training so checkpoint inference cannot
     silently use a different network configuration.
+
+    Parameters
+    ----------
+    meta:
+        Training metadata containing model architecture and input classes.
+
+    Returns
+    -------
+    torch.nn.Module
+        Model reconstructed with the same factory used for training.
+
+    Raises
+    ------
+    ValueError
+        If output classes or required architecture metadata are unavailable.
     """
     if meta.input is None or not meta.input.classes:
         raise ValueError("Checkpoint does not define output classes.")
@@ -143,6 +285,27 @@ def build_model_from_metadata(meta: TrainingMeta) -> nn.Module:
 
 
 def _result_from_output(output: torch.Tensor, task: TaskType, class_values: tuple[int, ...] | None) -> InferenceResult:
+    """Convert a model output tensor into a task-specific result.
+
+    Parameters
+    ----------
+    output:
+        Batched classification or segmentation logits.
+    task:
+        Task that determines the expected tensor layout.
+    class_values:
+        Optional mapping from output indices to project class values.
+
+    Returns
+    -------
+    InferenceResult
+        Converted prediction, logits, and optional probabilities.
+
+    Raises
+    ------
+    ValueError
+        If the tensor shape or predicted class indices are invalid.
+    """
     if task == TaskType.classification:
         if output.ndim != 2:
             raise ValueError("Classification output must have shape [B, num_classes].")
@@ -166,7 +329,25 @@ def _result_from_output(output: torch.Tensor, task: TaskType, class_values: tupl
 
 
 def _prepare_image_tensor(image: np.ndarray | torch.Tensor) -> torch.Tensor:
-    """Convert HWC/CHW image data to a float32 BCHW tensor in ``[0, 1]``."""
+    """Convert HWC/CHW image data to a float32 BCHW tensor in ``[0, 1]``.
+
+    Parameters
+    ----------
+    image:
+        Two-, three-, or four-dimensional NumPy array or Torch tensor.
+
+    Returns
+    -------
+    torch.Tensor
+        Contiguous batch tensor suitable for model input.
+
+    Raises
+    ------
+    TypeError
+        If ``image`` has an unsupported type.
+    ValueError
+        If ``image`` does not have a supported number of dimensions.
+    """
     if isinstance(image, torch.Tensor):
         tensor = image.detach().clone()
     elif isinstance(image, np.ndarray):
@@ -203,6 +384,24 @@ def _normalization_arrays(
     mean: Iterable[float] | float | None,
     std: Iterable[float] | float | None,
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Convert normalization values to validated one-dimensional arrays.
+
+    Parameters
+    ----------
+    mean, std:
+        Scalar or per-channel normalization values. Missing values default to
+        zero mean and unit standard deviation.
+
+    Returns
+    -------
+    tuple[numpy.ndarray, numpy.ndarray]
+        Float32 mean and standard-deviation arrays.
+
+    Raises
+    ------
+    ValueError
+        If any standard deviation is zero or negative.
+    """
     mean_array = np.asarray(0.0 if mean is None else mean, dtype=np.float32).reshape(-1)
     std_array = np.asarray(1.0 if std is None else std, dtype=np.float32).reshape(-1)
     if np.any(std_array <= 0):
@@ -211,12 +410,41 @@ def _normalization_arrays(
 
 
 def _resolve_device(device: str | torch.device) -> torch.device:
+    """Resolve an explicit or automatic Torch device.
+
+    Parameters
+    ----------
+    device:
+        Device specification or ``"auto"``.
+
+    Returns
+    -------
+    torch.device
+        Resolved CUDA or CPU device.
+    """
     if str(device) == "auto":
         return torch.device("cuda" if torch.cuda.is_available() else "cpu")
     return torch.device(device)
 
 
 def _task_from_metadata(meta: TrainingMeta) -> TaskType:
+    """Read and validate the inference task stored in metadata.
+
+    Parameters
+    ----------
+    meta:
+        Training metadata loaded from a checkpoint.
+
+    Returns
+    -------
+    TaskType
+        Supported inference task.
+
+    Raises
+    ------
+    ValueError
+        If the checkpoint task is unsupported.
+    """
     try:
         return TaskType(meta.task.value)
     except ValueError as exc:

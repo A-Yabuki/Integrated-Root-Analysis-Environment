@@ -546,7 +546,18 @@ _MESSAGES: dict[Language, dict[str, str]] = {
 
 
 def set_language(language: Language) -> None:
-    """Set the language used by :func:`tr`."""
+    """Set the language used by :func:`tr`.
+
+    Parameters
+    ----------
+    language:
+        Supported language identifier, currently ``"ja"`` or ``"en"``.
+
+    Raises
+    ------
+    ValueError
+        If ``language`` is unsupported.
+    """
     if language not in _MESSAGES:
         raise ValueError(f"Unsupported language: {language}")
     global _language
@@ -554,12 +565,31 @@ def set_language(language: Language) -> None:
 
 
 def current_language() -> Language:
-    """Return the active UI language."""
+    """Return the active UI language.
+
+    Returns
+    -------
+    str
+        Current language identifier.
+    """
     return _language
 
 
 def tr(key: str, **values: object) -> str:
-    """Translate a UI message and substitute named values."""
+    """Translate a UI message and substitute named values.
+
+    Parameters
+    ----------
+    key:
+        Message-catalog key.
+    **values:
+        Named replacement values used by ``str.format_map``.
+
+    Returns
+    -------
+    str
+        Localized and formatted message.
+    """
     text = _MESSAGES[_language].get(key, key)
     return text.format_map(_FormatValues(values))
 
@@ -568,4 +598,16 @@ class _FormatValues(dict[str, object]):
     """Leave missing placeholders visible while formatting diagnostic messages."""
 
     def __missing__(self, key: str) -> str:
+        """Preserve an unresolved format placeholder.
+
+        Parameters
+        ----------
+        key:
+            Missing placeholder name.
+
+        Returns
+        -------
+        str
+            Placeholder text in braces.
+        """
         return "{" + key + "}"

@@ -11,7 +11,17 @@ from annotator.classes import ClassDefinition
 
 @dataclass(frozen=True)
 class ProjectProfile:
-    """The directories and class definitions belonging to one named project."""
+    """Directories and class definitions belonging to one named project.
+
+    Parameters
+    ----------
+    name:
+        User-visible project name.
+    image_dir, label_dir:
+        Source-image and label directories.
+    classes:
+        Semantic classes embedded in the profile.
+    """
 
     name: str
     image_dir: Path
@@ -19,7 +29,13 @@ class ProjectProfile:
     classes: tuple[ClassDefinition, ...]
 
     def to_dict(self) -> dict:
-        """Serialize the profile for persistent storage."""
+        """Serialize the profile for persistent storage.
+
+        Returns
+        -------
+        dict
+            JSON-compatible profile mapping.
+        """
         return {
             "name": self.name,
             "image_dir": str(self.image_dir),
@@ -29,7 +45,23 @@ class ProjectProfile:
 
     @classmethod
     def from_dict(cls, payload: dict) -> ProjectProfile:
-        """Deserialize one validated profile."""
+        """Deserialize one validated profile.
+
+        Parameters
+        ----------
+        payload:
+            Persisted profile mapping.
+
+        Returns
+        -------
+        ProjectProfile
+            Parsed profile.
+
+        Raises
+        ------
+        ValueError
+            If no classes are defined.
+        """
         classes = tuple(ClassDefinition.from_dict(item) for item in payload["classes"])
         if not classes:
             raise ValueError("A project must define at least one class.")
@@ -42,25 +74,48 @@ class ProjectProfile:
 
 
 class ProjectRegistry:
-    """JSON-backed store for the application's named project profiles."""
+    """JSON-backed store for named project profiles.
+
+    Parameters
+    ----------
+    config_dir:
+        Directory containing ``projects.json``.
+    """
 
     def __init__(self, config_dir: Path) -> None:
         self._path = config_dir / "projects.json"
 
     def list_profiles(self) -> list[ProjectProfile]:
-        """Return all readable profiles in ascending name order."""
+        """Return readable profiles in ascending name order.
+
+        Returns
+        -------
+        list[ProjectProfile]
+            Valid profiles, or an empty list when storage is unreadable.
+        """
         if not self._path.exists():
             return []
         try:
             with self._path.open(encoding="utf-8") as file:
                 payload = json.load(file)
             profiles = [ProjectProfile.from_dict(item) for item in payload.get("projects", [])]
-        except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError):
+        except KeyError, OSError, TypeError, ValueError, json.JSONDecodeError:
             return []
         return sorted(profiles, key=lambda profile: profile.name.casefold())
 
     def save(self, profile: ProjectProfile) -> None:
-        """Create or replace a project profile with the same name."""
+        """Create or replace a project profile with the same name.
+
+        Parameters
+        ----------
+        profile:
+            Profile to persist.
+
+        Raises
+        ------
+        ValueError
+            If the project name is empty.
+        """
         name = profile.name.strip()
         if not name:
             raise ValueError("Project name is required.")
