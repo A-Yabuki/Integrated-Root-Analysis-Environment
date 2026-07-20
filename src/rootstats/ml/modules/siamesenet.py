@@ -9,7 +9,7 @@ a classifier for final prediction.
 import torch
 import torch.nn as nn
 
-from .deeplabv3plus import DeepLabV3Plus
+from rootstats.ml.modules.deeplabv3plus import DeepLabV3Plus
 
 
 class SiameseNetwork(nn.Module):

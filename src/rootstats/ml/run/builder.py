@@ -11,17 +11,16 @@ This module replaces the monolithic ``TrainingRunnerBuilder`` with two concerns:
 (:class:`~rootstats.ml.run.runner.TrainingRunner` + :class:`~rootstats.ml.run.training_hooks.StandardTrainingTrainerHooks`).
 """
 
+import os
 from dataclasses import dataclass
 from datetime import datetime
-import os
 from pathlib import Path
 from typing import Any, Iterable
 
 import cv2
 import numpy as np
-from torch import nn, optim
 import torch
-
+from torch import nn, optim
 
 from rootstats.img import cv2ext
 from rootstats.img.colour import binarize, color_to_bgr
@@ -29,28 +28,50 @@ from rootstats.img.meta import ImageMeta
 from rootstats.logic.stats import OnlineStats
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.data import (
-    ImageClassificationClass, ImageMLData, MLDataset, 
-    Normalization, SupervisedMLData,  MLTransform, SemanticSegmentationTransform)
+    ImageClassificationClass,
+    ImageMLData,
+    MLDataset,
+    MLTransform,
+    Normalization,
+    SemanticSegmentationTransform,
+    SupervisedMLData,
+)
 from rootstats.ml.container.meta import (
-    EarlyStopSetting, ImageInput, ImageStatistics, InputOptions, InputSetting, LossSetting, ModelSetting, OptimizerSetting, SchedulerSetting, TaskKind, TrainingMeta, ParameterSetting, TrainingType
+    EarlyStopSetting,
+    ImageInput,
+    ImageStatistics,
+    InputOptions,
+    InputSetting,
+    LossSetting,
+    ModelSetting,
+    OptimizerSetting,
+    ParameterSetting,
+    SchedulerSetting,
+    TaskKind,
+    TrainingMeta,
+    TrainingType,
 )
 from rootstats.ml.modules.deeplabv3plus import DeepLabV3Plus
 from rootstats.ml.modules.vit import ViTSegmentation
+from rootstats.ml.run.checkpoint_admin import TrainingCheckpointAdmin
 from rootstats.ml.run.runner import TrainingRunner, TrainingRunnerConfig
 from rootstats.ml.run.trainer import ImageClassificationTrainer, StopToken
 from rootstats.ml.run.training_hooks import StandardTrainingTrainerHooks
+from rootstats.ml.utils.io import export_onnx, write_tfevents
 from rootstats.ml.utils.weights import init_weight
 from rootstats.utils.cache import DiskCacheManager
 from rootstats.utils.parallel import exec_parallel
 from rootstats.utils.transfer import DataPublisher, DataSubscriber
 
-from rootstats.ml.run.checkpoint_admin import TrainingCheckpointAdmin
 
 def load_image(path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None) -> ImageMLData:
     """Load an image from disk as an :class:`ImageMLData` instance."""
     return ImageMLData.from_file(path, use_disk_cache=use_disk_cache, cache_manager=cache_manager)
-    
-def load_label(path: Path, classes: Iterable[ImageClassificationClass], use_disk_cache: bool, cache_manager: DiskCacheManager | None = None) -> ImageMLData:
+
+
+def load_label(
+    path: Path, classes: Iterable[ImageClassificationClass], use_disk_cache: bool, cache_manager: DiskCacheManager | None = None
+) -> ImageMLData:
     """Build a label image by rasterizing each configured class color onto a mask."""
     raw_label = cv2ext.imread(str(path), cv2.IMREAD_COLOR_BGR)
     label = np.zeros(raw_label.shape[:2])
@@ -69,6 +90,7 @@ class DatasetBundle:
     datasets: list[torch.utils.data.DataLoader]
     transform: MLTransform
     setting: InputSetting
+
 
 class InputDataManager:
     """
@@ -97,9 +119,7 @@ class InputDataManager:
         ipaths = list(image_paths)
         lpaths = list(label_paths)
         if len(ipaths) != len(lpaths):
-            raise ValueError(
-                "Data and label path counts differ; pass equal-length sequences to add_data."
-            )
+            raise ValueError("Data and label path counts differ; pass equal-length sequences to add_data.")
 
         self._datasrc.extend(zip(ipaths, lpaths, strict=True))
 
@@ -113,7 +133,7 @@ class InputDataManager:
         partitioning: Iterable[float] = [0.95, 0.05],
         batch_size: int = 8,
         num_workers: int = 1,
-        for_train: bool = True
+        for_train: bool = True,
     ) -> DatasetBundle:
         """
         Build :class:`~rootstats.ml.container.meta.InputSetting` and DataLoaders.
@@ -134,17 +154,17 @@ class InputDataManager:
             Bundle containing the split dataloaders, transform, and the generated input setting.
         """
         if len(self._datasrc) < 2:
-            raise ValueError(
-                "At least two image/label pairs are required for train/validation split."
-            )
+            raise ValueError("At least two image/label pairs are required for train/validation split.")
         if not self._classes:
             raise ValueError("No classes registered; call add_classes first.")
 
-        def _load_and_update_stats(backet: list[SupervisedMLData], image_path: Path, label_path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None):
+        def _load_and_update_stats(
+            backet: list[SupervisedMLData], image_path: Path, label_path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None
+        ):
             image = load_image(image_path, use_disk_cache, cache_manager)
             label = load_label(label_path, self._classes, use_disk_cache, cache_manager)
             self._input_stats.update(np.mean(image.data, axis=(0, 1)))
-            
+
             data = SupervisedMLData(image, label)
             backet.append(data)
 
@@ -152,10 +172,10 @@ class InputDataManager:
 
         num_loaded = self._input_stats.count
         new_data_paths = self._datasrc[num_loaded:]
-        dataset = list()
+        loaded_data: list[SupervisedMLData] = []
         if new_data_paths:
             exec_parallel(
-                lambda x, y: _load_and_update_stats(dataset, x, y, use_disk_cache, cache_manager),
+                lambda x, y: _load_and_update_stats(loaded_data, x, y, use_disk_cache, cache_manager),
                 new_data_paths,
                 max_workers=4,
             )
@@ -176,12 +196,17 @@ class InputDataManager:
 
         datasets = []
         total = sum(partitioning)
-        ratios = [ i / total for i in partitioning]
-        for ratio in ratios: 
-            num_data = max(1, min(len(self._datasrc) - 1, int(len(self._datasrc) * ratio)))
-            dataset = MLDataset(dataset[:num_data], transform)
-            loader = torch.utils.data.DataLoader(dataset, **loader_kwargs)
+        ratios = [i / total for i in partitioning]
+        start = 0
+        for index, ratio in enumerate(ratios):
+            if index == len(ratios) - 1:
+                num_data = len(loaded_data) - start
+            else:
+                num_data = max(1, min(len(loaded_data) - start - 1, int(len(loaded_data) * ratio)))
+            subset = MLDataset(loaded_data[start : start + num_data], transform)
+            loader = torch.utils.data.DataLoader(subset, **loader_kwargs)
             datasets.append(loader)
+            start += num_data
 
         input_setting = InputSetting(
             ImageInput(len(self._datasrc), image_meta.size, image_meta.channels, image_meta.color_space, image_meta.dpi),
@@ -206,12 +231,13 @@ class TrainingConfig:
     """
 
     def __init__(
-            self,
-            training_meta: TrainingMeta,
-            checkpoint_admin: TrainingCheckpointAdmin,
-            *,
-            report_subscribers: Iterable[DataSubscriber] | None = None,
-        ):
+        self,
+        training_meta: TrainingMeta,
+        checkpoint_admin: TrainingCheckpointAdmin,
+        *,
+        report_subscribers: Iterable[DataSubscriber] | None = None,
+        gpu_ids: Iterable[int] | None = None,
+    ):
         """
         Parameters
         ----------
@@ -226,6 +252,7 @@ class TrainingConfig:
         self.checkpoint_admin: TrainingCheckpointAdmin = checkpoint_admin
         self.publisher = DataPublisher()
         self._subscribers: list[DataSubscriber] = []
+        self.gpu_ids = tuple(int(gpu_id) for gpu_id in (gpu_ids or ()))
         self.set_subscribers(report_subscribers)
 
     @classmethod
@@ -252,6 +279,7 @@ class TrainingConfig:
         batch_size: int = 8,
         num_workers: int = 1,
         report_subscribers: Iterable[DataSubscriber] | None = None,
+        gpu_ids: Iterable[int] | None = None,
     ) -> TrainingConfig:
         """
         Factory for a new training session.
@@ -260,21 +288,12 @@ class TrainingConfig:
         class lists are filled when :func:`create_runner` loads data from
         :class:`TrainingInputData`.
         """
-        model_setting = ModelSetting(model_name, model_architecture)
-        scheduler_setting = (
-            SchedulerSetting(scheduler_method, scheduler_options or {})
-            if scheduler_method
-            else None
-        )
+        model_setting = ModelSetting(model_name, complete_model_architecture(model_name, model_architecture))
+        scheduler_setting = SchedulerSetting(scheduler_method, scheduler_options or {}) if scheduler_method else None
         optimizer_setting = OptimizerSetting(optimizer_method, optimizer_options, scheduler_setting)
         loss_setting = LossSetting(loss_method, loss_options)
         early_stop_setting = EarlyStopSetting(enable_earlystop, earlystop_patience, earlystop_delta)
-        checkpoint_admin = TrainingCheckpointAdmin(
-            out_dir,
-            device=device,
-            training_type=training_type,
-            training_genre=training_genre
-        )
+        checkpoint_admin = TrainingCheckpointAdmin(out_dir, device=device, training_type=training_type, training_genre=training_genre)
 
         return cls(
             training_meta=TrainingMeta(
@@ -290,24 +309,22 @@ class TrainingConfig:
                     ),
                 ),
                 model=model_setting,
-                parameters=ParameterSetting(
-                    optimizer=optimizer_setting,
-                    lossfun=loss_setting,
-                    early_stop=early_stop_setting
-                ),
+                parameters=ParameterSetting(optimizer=optimizer_setting, lossfun=loss_setting, early_stop=early_stop_setting),
                 result=None,
-                last_update_time=datetime.now()
+                last_update_time=datetime.now(),
             ),
             checkpoint_admin=checkpoint_admin,
             report_subscribers=report_subscribers,
+            gpu_ids=gpu_ids,
         )
 
     @classmethod
-    def load(cls,
-            out_dir: Path,
-            source: str | bytes | os.PathLike | CheckPoint,
-            report_subscribers: Iterable[DataSubscriber] | None = None,
-        ) -> TrainingConfig:
+    def load(
+        cls,
+        out_dir: Path,
+        source: str | bytes | os.PathLike | CheckPoint,
+        report_subscribers: Iterable[DataSubscriber] | None = None,
+    ) -> TrainingConfig:
         """
         Restore configuration from a checkpoint file or :class:`~rootstats.ml.container.checkpoint.CheckPoint`.
 
@@ -320,11 +337,14 @@ class TrainingConfig:
         else:
             ckpt = CheckPoint.load_from(source)
 
-        admin = TrainingCheckpointAdmin(out_dir, device=ckpt.meta.device, training_type=ckpt.meta.training_type, training_genre=ckpt.meta.training_genre)
+        admin = TrainingCheckpointAdmin(
+            out_dir, device=ckpt.meta.device, training_type=ckpt.meta.training_type, training_genre=ckpt.meta.training_genre
+        )
         instance = cls(
             ckpt.meta,
             admin,
             report_subscribers=report_subscribers,
+            gpu_ids=(),
         )
         return instance
 
@@ -334,7 +354,7 @@ class TrainingConfig:
         architecture: dict[str, Any],
     ) -> None:
         """Replace the model name and architecture dict in ``meta``."""
-        self.meta.model = ModelSetting(name, architecture)
+        self.meta.model = ModelSetting(name, complete_model_architecture(name, architecture))
 
     def set_optimizer_setting(
         self,
@@ -397,6 +417,7 @@ class TrainingRunBundle:
     hooks:
         Checkpoint saving and progress publishing bound to the trainer.
     """
+
     runner: TrainingRunner
     hooks: StandardTrainingTrainerHooks
 
@@ -415,11 +436,15 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
         partitioning=[0.95, 0.05],
         batch_size=config.meta.input.batch_size,
         num_workers=config.meta.input.options.num_loader_workers,
-        for_train=True
+        for_train=True,
     )
     config.meta.input = bundle.setting
 
-    model = _create_model(config.meta.model, config.meta.input, config.meta.device)
+    device = resolve_compute_device(config.meta.device, config.gpu_ids)
+    config.meta.device = str(device)
+    model = _create_model(config.meta.model, config.meta.input, str(device))
+    if len(config.gpu_ids) > 1 and device.type == "cuda":
+        model = nn.DataParallel(model, device_ids=list(config.gpu_ids), output_device=device.index)
     optimizer = _create_optimizer(config.meta.parameters.optimizer, model)
     scheduler = _create_scheduler(config.meta.parameters.optimizer.scheduler, optimizer)
     lossfn = _create_lossfn(config.meta.parameters.lossfun, config.meta.device)
@@ -427,24 +452,88 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
     _load_model(config.checkpoint_admin, model)
 
     trainer = ImageClassificationTrainer()
-    trainer.setup(model, lossfn, optimizer, scheduler)
-    hooks = StandardTrainingTrainerHooks(
-        config.checkpoint_admin,
-        config.publisher,
-        config.meta.input.classes,
-        training_meta=config.meta
-    )
+    trainer.setup(model, lossfn, optimizer, scheduler, device=device)
+    hooks = StandardTrainingTrainerHooks(config.checkpoint_admin, config.publisher, config.meta.input.classes, training_meta=config.meta)
     hooks.attach(trainer)
-    runner_cnf = TrainingRunnerConfig(
-        trainer,
-        bundle.datasets[0],
-        bundle.datasets[1],
-        StopToken(),
-        config.meta.parameters.early_stop
-    )
+    runner_cnf = TrainingRunnerConfig(trainer, bundle.datasets[0], bundle.datasets[1], StopToken(), config.meta.parameters.early_stop)
 
     runner = TrainingRunner(runner_cnf)
     return TrainingRunBundle(runner, hooks)
+
+
+def create_segmentation_model(
+    model_name: str,
+    num_classes: int,
+    architecture: dict[str, Any],
+    image_size: int,
+) -> nn.Module:
+    """Create a supported segmentation architecture without moving it to a device."""
+    architecture = complete_model_architecture(model_name, architecture)
+    if model_name == "deeplabv3+":
+        return DeepLabV3Plus(
+            num_class=num_classes,
+            mid_layers=int(architecture.get("mid_layer_num", 16)),
+            mid_stride=int(architecture.get("mid_layer_scale", 16)),
+            normalization=str(architecture.get("normalization", "batch")),
+            activation=str(architecture.get("activation", "relu")),
+        )
+    if model_name == "vit":
+        return ViTSegmentation(num_classes=num_classes, image_size=int(architecture.get("image_size", image_size)))
+    raise ValueError(f"Unsupported model type: {model_name}")
+
+
+def complete_model_architecture(model_name: str, architecture: dict[str, Any]) -> dict[str, Any]:
+    """Return complete model architecture metadata with explicit defaults."""
+    completed = dict(architecture)
+    if model_name == "deeplabv3+":
+        completed.setdefault("mid_layer_num", 16)
+        completed.setdefault("mid_layer_scale", 16)
+        completed.setdefault("normalization", "batch")
+        completed.setdefault("activation", "relu")
+    elif model_name == "vit":
+        completed.setdefault("image_size", 224)
+    return completed
+
+
+def export_model_structure(
+    model: nn.Module,
+    sample_input: torch.Tensor,
+    output_dir: Path,
+    *,
+    write_onnx: bool,
+    write_tfevent: bool,
+) -> None:
+    """Write selected ONNX and TensorBoard graph representations for a model."""
+    if not write_onnx and not write_tfevent:
+        raise ValueError("Select at least one output format.")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    model = model.cpu().eval()
+    sample_input = sample_input.cpu()
+    if write_onnx:
+        export_onnx(model, sample_input, str(output_dir))
+    if write_tfevent:
+        write_tfevents(model, sample_input, str(output_dir / "tfevents"))
+
+
+def available_gpu_devices() -> list[tuple[int, str]]:
+    """Return CUDA devices as ``(index, display_name)`` pairs."""
+    if not torch.cuda.is_available():
+        return []
+    return [(index, torch.cuda.get_device_name(index)) for index in range(torch.cuda.device_count())]
+
+
+def resolve_compute_device(device: str, gpu_ids: Iterable[int] | None = None) -> torch.device:
+    """Validate a requested compute target and choose its primary CUDA device."""
+    if str(device).lower() == "cpu":
+        return torch.device("cpu")
+    requested = tuple(int(gpu_id) for gpu_id in (gpu_ids or ()))
+    available = dict(available_gpu_devices())
+    if not available:
+        raise RuntimeError("CUDA was selected, but no CUDA-capable GPU is available.")
+    primary = requested[0] if requested else next(iter(available))
+    if primary not in available or any(gpu_id not in available for gpu_id in requested):
+        raise ValueError("One or more selected GPU IDs are not available.")
+    return torch.device(f"cuda:{primary}")
 
 
 def _create_model(config: ModelSetting, input_: InputSetting, device: str) -> nn.Module:
@@ -453,25 +542,13 @@ def _create_model(config: ModelSetting, input_: InputSetting, device: str) -> nn
 
     Supported ``config.model`` values: ``"deeplabv3+"``, ``"vit"``.
     """
-    model_name = config.model
-    match model_name:
-        case "deeplabv3+":
-            model = DeepLabV3Plus(
-                len(input_.classes),
-                mid_layers=config.architecture.get("mid_layer_num", 16),
-                mid_stride=config.architecture.get("mid_layer_scale", 16),
-            )
-
-        case "vit":
-            image_size = int(max(input_.input_data.size))
-            image_size = config.architecture.get("image_size", image_size)
-            model = ViTSegmentation(len(input_.classes), image_size=image_size)
-
-        case _:
-            raise ValueError(f"Unsupported model type: {model_name}")
-
-    model = model.to(device)
-    return model
+    model = create_segmentation_model(
+        config.model,
+        len(input_.classes),
+        config.architecture,
+        int(max(input_.input_data.size)),
+    )
+    return model.to(device)
 
 
 def _create_optimizer(config: OptimizerSetting, model: nn.Module) -> torch.optim.Optimizer:
@@ -578,6 +655,7 @@ def _load_model(checkpoint_admin: TrainingCheckpointAdmin, model: nn.Module) -> 
     Uses ``strict=False`` and ``assign=True`` when loading a resume checkpoint.
     """
     if checkpoint_admin.start_point:
-        model.load_state_dict(checkpoint_admin.start_point.params, strict=False, assign=True)
+        target = model.module if isinstance(model, nn.DataParallel) else model
+        target.load_state_dict(checkpoint_admin.start_point.params, strict=False, assign=True)
     else:
         init_weight(model)

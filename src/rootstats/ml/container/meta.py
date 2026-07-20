@@ -11,8 +11,8 @@ from datetime import datetime
 from enum import StrEnum, auto
 from typing import Any
 
-from rootstats.utils.deco import validate_dataclass
 from rootstats.ml.container.data import MLClass
+from rootstats.utils.deco import validate_dataclass
 
 
 class TrainingType(StrEnum):
@@ -24,6 +24,7 @@ class TrainingType(StrEnum):
 
 class TaskKind(StrEnum):
     """Task-specific kind within a :class:`TrainingType`."""
+
     semantic_segmentation = auto()
 
 
@@ -88,6 +89,7 @@ class InputSetting:
 @dataclass
 class InputOptions:
     """DataLoader and disk-cache options stored in :class:`InputSetting`."""
+
     num_loader_workers: int
     use_cache: bool
     cache_dir: str | None
@@ -120,6 +122,7 @@ class ImageInput:
     resolution:
         ``(x_dpi, y_dpi)`` when available, otherwise ``None`` components.
     """
+
     num_data: int
     size: tuple[int, int]
     num_channel: int
@@ -145,7 +148,8 @@ class ModelSetting:
     """
     Model selection and architecture hyperparameters.
 
-    ``architecture`` holds model-specific keys (e.g. ``mid_layer_num`` for DeepLab).
+    ``architecture`` holds model-specific keys. DeepLab metadata includes
+    ``mid_layer_num``, ``mid_layer_scale``, ``normalization``, and ``activation``.
     """
 
     model: str

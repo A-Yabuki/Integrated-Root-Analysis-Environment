@@ -4,8 +4,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from ..utils.functions import safe_cat
-from .convolutions import SeparableConv2d
+from rootstats.ml.utils.functions import safe_cat
+from rootstats.ml.modules.convolutions import SeparableConv2d
 
 
 class AtrousSpatialPyramidPooling2d(nn.Module):

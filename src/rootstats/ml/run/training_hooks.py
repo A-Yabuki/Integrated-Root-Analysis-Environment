@@ -11,6 +11,7 @@ from torch import nn
 
 from rootstats.logic.metrics import MultiClassConfusionMatrix
 from rootstats.utils.transfer import DataPublisher, Packet, PacketData, PacketHeader
+
 from ..container.data import MLClass
 from ..container.meta import TrainingMeta
 from .checkpoint_admin import TrainingCheckpointAdmin
@@ -74,7 +75,7 @@ class StandardTrainingTrainerHooks:
     ) -> None:
         """Persist a checkpoint when validation score improves."""
         self._checkpoint_admin.save_checkpoint(
-            model=model,
+            model=model.module if isinstance(model, nn.DataParallel) else model,
             run_epoch_index=epoch,
             t_result=t_result,
             v_result=v_result,

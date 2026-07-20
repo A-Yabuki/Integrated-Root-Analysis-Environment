@@ -1,0 +1,190 @@
+"""Evaluation and descriptive statistics for semantic-segmentation predictions."""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Mapping, Sequence
+
+import numpy as np
+import numpy.typing as npt
+
+
+@dataclass(frozen=True)
+class SegmentationClassMetrics:
+    """Metrics accumulated for one semantic-segmentation class."""
+
+    class_value: int
+    support: int
+    predicted_pixels: int
+    precision: float
+    recall: float
+    f1_score: float
+    iou: float
+
+
+@dataclass(frozen=True)
+class SegmentationEvaluationResult:
+    """Aggregate comparison between manual masks and model predictions."""
+
+    image_count: int
+    evaluated_pixels: int
+    accuracy: float
+    mean_iou: float
+    mean_f1_score: float
+    classes: tuple[SegmentationClassMetrics, ...]
+    confusion_matrix: npt.NDArray[np.int64]
+
+
+@dataclass(frozen=True)
+class SegmentationArea:
+    """Pixel-area statistics for one class in one image."""
+
+    image_name: str
+    class_value: int
+    pixels: int
+    ratio: float
+
+
+@dataclass(frozen=True)
+class SegmentationClassAreaSummary:
+    """Pixel-area statistics accumulated across multiple images."""
+
+    class_value: int
+    pixels: int
+    ratio: float
+    images_present: int
+
+
+@dataclass(frozen=True)
+class SegmentationStatisticsResult:
+    """Per-image and aggregate area statistics for predicted masks."""
+
+    image_count: int
+    total_pixels: int
+    image_areas: tuple[SegmentationArea, ...]
+    classes: tuple[SegmentationClassAreaSummary, ...]
+
+
+def evaluate_segmentation_pairs(
+    pairs: Iterable[tuple[npt.ArrayLike, npt.ArrayLike]],
+    class_values: Sequence[int],
+    *,
+    ignored_values: Iterable[int] = (),
+) -> SegmentationEvaluationResult:
+    """Evaluate prediction masks against manually prepared masks."""
+    values = tuple(int(value) for value in class_values)
+    if not values or len(set(values)) != len(values):
+        raise ValueError("class_values must contain unique values.")
+    value_to_index = {value: index for index, value in enumerate(values)}
+    minimum_value = min(values)
+    value_lookup = np.full(max(values) - minimum_value + 1, -1, dtype=np.int64)
+    for value, index in value_to_index.items():
+        value_lookup[value - minimum_value] = index
+    ignored = {int(value) for value in ignored_values}
+    matrix = np.zeros((len(values), len(values)), dtype=np.int64)
+    image_count = 0
+
+    for teacher, prediction in pairs:
+        expected = np.asarray(teacher).reshape(-1)
+        actual = np.asarray(prediction).reshape(-1)
+        if expected.shape != actual.shape:
+            raise ValueError("Manual and predicted masks must have the same shape.")
+        valid = np.isin(expected, values) & np.isin(actual, values) & ~np.isin(expected, tuple(ignored))
+        if np.any(valid):
+            expected_indices = value_lookup[expected[valid].astype(np.int64) - minimum_value]
+            actual_indices = value_lookup[actual[valid].astype(np.int64) - minimum_value]
+            np.add.at(matrix, (expected_indices, actual_indices), 1)
+        image_count += 1
+
+    evaluated_pixels = int(matrix.sum())
+    accuracy = _safe_divide(float(np.trace(matrix)), evaluated_pixels)
+    class_metrics = []
+    for class_value, index in value_to_index.items():
+        if class_value in ignored:
+            continue
+        true_positive = int(matrix[index, index])
+        support = int(matrix[index, :].sum())
+        predicted = int(matrix[:, index].sum())
+        false_positive = predicted - true_positive
+        false_negative = support - true_positive
+        precision = _safe_divide(true_positive, true_positive + false_positive)
+        recall = _safe_divide(true_positive, true_positive + false_negative)
+        class_metrics.append(
+            SegmentationClassMetrics(
+                class_value,
+                support,
+                predicted,
+                precision,
+                recall,
+                _safe_divide(2 * precision * recall, precision + recall),
+                _safe_divide(true_positive, true_positive + false_positive + false_negative),
+            )
+        )
+
+    present = [item for item in class_metrics if item.support > 0]
+    mean_iou = float(np.mean([item.iou for item in present])) if present else 0.0
+    mean_f1 = float(np.mean([item.f1_score for item in present])) if present else 0.0
+    return SegmentationEvaluationResult(
+        image_count,
+        evaluated_pixels,
+        accuracy,
+        mean_iou,
+        mean_f1,
+        tuple(class_metrics),
+        matrix,
+    )
+
+
+def summarize_segmentation_masks(
+    masks: Iterable[tuple[str, npt.ArrayLike]],
+    class_values: Sequence[int],
+) -> SegmentationStatisticsResult:
+    """Calculate per-image and aggregate class areas for segmentation masks."""
+    values = tuple(int(value) for value in class_values)
+    total_counts = {value: 0 for value in values}
+    images_present = {value: 0 for value in values}
+    image_areas: list[SegmentationArea] = []
+    total_pixels = 0
+    image_count = 0
+
+    for image_name, source in masks:
+        mask = np.asarray(source)
+        pixels_in_image = int(mask.size)
+        total_pixels += pixels_in_image
+        image_count += 1
+        for class_value in values:
+            pixels = int(np.count_nonzero(mask == class_value))
+            total_counts[class_value] += pixels
+            if pixels:
+                images_present[class_value] += 1
+            image_areas.append(SegmentationArea(image_name, class_value, pixels, _safe_divide(pixels, pixels_in_image)))
+
+    summaries = tuple(
+        SegmentationClassAreaSummary(
+            class_value,
+            total_counts[class_value],
+            _safe_divide(total_counts[class_value], total_pixels),
+            images_present[class_value],
+        )
+        for class_value in values
+    )
+    return SegmentationStatisticsResult(image_count, total_pixels, tuple(image_areas), summaries)
+
+
+def write_csv_records(path: str | Path, records: Iterable[Mapping[str, object]]) -> None:
+    """Write mapping records to a UTF-8 CSV file using the first record as its schema."""
+    rows = [dict(record) for record in records]
+    if not rows:
+        raise ValueError("No records are available for CSV output.")
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("w", newline="", encoding="utf-8-sig") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _safe_divide(numerator: float, denominator: float) -> float:
+    return float(numerator / denominator) if denominator else 0.0

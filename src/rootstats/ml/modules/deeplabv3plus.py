@@ -12,12 +12,12 @@ import torch
 import torch.nn as nn
 import torchvision.models as models
 
-from ..utils.functions import safe_cat
-from .activations import get_act
-from .convolutions import ConvTransposePixelShuffle2d, SeparableConv2d
-from .normalizations import get_norm2d
-from .poolings import KernelSharingAtrousSpatialPyramidPooling2d
-from .xception import Xception
+from rootstats.ml.modules.activations import get_act
+from rootstats.ml.modules.convolutions import ConvTransposePixelShuffle2d, SeparableConv2d
+from rootstats.ml.modules.normalizations import get_norm2d
+from rootstats.ml.modules.poolings import KernelSharingAtrousSpatialPyramidPooling2d
+from rootstats.ml.modules.xception import Xception
+from rootstats.ml.utils.functions import safe_cat
 
 
 class BackboneType(Enum):
@@ -68,7 +68,7 @@ class DeepLabV3Plus(nn.Module):
         backbone_type: BackboneType | str = BackboneType.XCEPTION,
         mid_layers: int = 16,
         mid_stride: int = 16,
-        normalization: str = "instance",
+        normalization: str = "batch",
         activation: str = "relu",
         pretrained_backbone: bool = False,
     ) -> None:

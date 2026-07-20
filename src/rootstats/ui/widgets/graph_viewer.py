@@ -19,6 +19,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from rootstats.utils.transfer import Packet
+
 from ..components.notif import QtUpdateNotifier
 
 
@@ -174,6 +175,13 @@ class OnlineLineChart:
             all_x = self._data[self._xName].values
             if len(all_x) > 0:
                 self._axisX.setRange(min(all_x), max(all_x))
+        values = self._data.iloc[:, 1:].to_numpy(dtype=float, copy=False)
+        if values.size:
+            low, high = float(values.min()), float(values.max())
+            if low == high:
+                padding = abs(low) * 0.1 or 1.0
+                low, high = low - padding, high + padding
+            self._axisY.setRange(low, high)
 
     def clear(self) -> None:
         """
@@ -212,9 +220,16 @@ class GraphViewer(QWidget):
         The chart being displayed
     """
 
-    def __init__(self, notifier: QtUpdateNotifier, chart: OnlineLineChart, parent: QWidget | None = None):
+    def __init__(
+        self,
+        notifier: QtUpdateNotifier,
+        chart: OnlineLineChart,
+        parent: QWidget | None = None,
+        columns: tuple[str, ...] | None = None,
+    ):
         super().__init__(parent)
         self.notifier = notifier
+        self._columns = columns
         self._setupUi(chart)
         self._setupMouseEvents()
         self.notifier.updated.connect(self._updateGraph)
@@ -257,12 +272,23 @@ class GraphViewer(QWidget):
             The data packet containing the DataFrame and metadata.
         """
 
+        data = packet.data.data
+        if isinstance(data, dict):
+            data = pd.DataFrame([data])
+        if not isinstance(data, pd.DataFrame):
+            return
+        if self._columns is not None:
+            available = [column for column in self._columns if column in data.columns]
+            if len(available) < 2:
+                return
+            data = data.loc[:, available]
+
         if not self.chart.initialized or (packet.header.partial is True and packet.header.seq_no == 0):
-            self.chart.initialize(packet.data.data)
+            self.chart.initialize(data)
             self.setChart(self.chart.chart)
 
         else:
-            self.chart.append(packet.data.data)
+            self.chart.append(data)
 
     def setChart(self, chart: OnlineLineChart):
         """

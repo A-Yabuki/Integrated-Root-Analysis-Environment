@@ -22,7 +22,7 @@ import torch
 from torch import nn, optim
 from torch.utils.data import DataLoader
 
-from ..utils.functions import release_gpu_cache, try_gpu
+from ..utils.functions import release_gpu_cache
 from ..utils.weights import init_weight
 
 
@@ -164,6 +164,7 @@ class Trainer(ABC):
         self.scheduler: optim.lr_scheduler.LRScheduler | None = None
         self.debug: bool = False
         self.num_gpu: int = 0
+        self.device = torch.device("cpu")
         self._handlers: dict[TrainingEventType, list[Callable]] = defaultdict(list)
 
     def add_event_handler(self, event_type: TrainingEventType, handler: Callable) -> None:
@@ -181,7 +182,8 @@ class Trainer(ABC):
         optimizer: optim.Optimizer,
         scheduler: optim.lr_scheduler.LRScheduler | None,
         init_required: bool = False,
-        num_gpu: int = 1,
+        num_gpu: int = 0,
+        device: str | torch.device | None = None,
         debug: bool = False,
     ):
         """
@@ -190,11 +192,12 @@ class Trainer(ABC):
         This method configures device placement, optional weight initialization,
         training mode, and debug settings required before training begins.
         """
-        if num_gpu > 0:
-            model = try_gpu(model)
-            lossfn = try_gpu(lossfn)
-            num_available_gpu = torch.cuda.device_count()
-            num_gpu = min(num_gpu, num_available_gpu)
+        if device is None:
+            device = "cuda" if num_gpu > 0 and torch.cuda.is_available() else "cpu"
+        self.device = torch.device(device)
+        model = model.to(self.device)
+        lossfn = lossfn.to(self.device)
+        num_gpu = torch.cuda.device_count() if self.device.type == "cuda" else 0
 
         if init_required:
             init_weight(model)
@@ -250,7 +253,7 @@ class Trainer(ABC):
 
         adviser = Trainer.Adviser(patience, delta, self.debug) if patience >= 0 else None
         try:
-            for epoch in range(1, num_epochs):
+            for epoch in range(1, num_epochs + 1):
                 self._emit(TrainingEventType.EPOCH_START, epoch)
 
                 t_result = self._train(training_dataloader)
@@ -264,7 +267,6 @@ class Trainer(ABC):
                     self._emit(TrainingEventType.BEST_SCORE_MARK, epoch, self.model, t_result, v_result)
 
                 if adviser is not None and adviser.early_stopping:
-                    self._emit(TrainingEventType.TRAIN_END, epoch, self.model, t_result, v_result)
                     break
 
                 if stop_token is not None and stop_token.should_abort():
@@ -342,21 +344,18 @@ class ImageClassificationTrainer(Trainer):
         #   > by a scale factor and invokes a backward pass on the scaled loss(es).
         #   > Gradients flowing backward through the network are then scaled by the same factor.
         #   > In other words, gradient values have a larger magnitude, so they don't flush to zero.
-        scaler = torch.amp.GradScaler()
+        use_amp = self.device.type == "cuda"
+        scaler = torch.amp.GradScaler(enabled=use_amp)
         losses = np.zeros((len(dataloader),))
 
         for idx, data in enumerate(dataloader, 0):
             self.optimizer.zero_grad()
-            image = torch.autograd.Variable(data[0])
-            label = torch.autograd.Variable(data[1])
-
-            if self.num_gpu > 0:
-                image = try_gpu(image)
-                label = try_gpu(label)
+            image = torch.autograd.Variable(data[0]).to(self.device, non_blocking=True)
+            label = torch.autograd.Variable(data[1]).to(self.device, non_blocking=True)
 
             # Instances of autocast serve as context managers or decorators
             # that allow regions of your script to run in mixed precision.
-            with torch.autocast(device_type="cuda"):
+            with torch.autocast(device_type=self.device.type, enabled=use_amp):
                 output = self.model(image)
                 loss = self.lossfn(output, label)
 
@@ -411,8 +410,8 @@ class ImageClassificationTrainer(Trainer):
         with torch.no_grad():
             for idx, data in enumerate(dataloader, 0):
                 inputs, labels = data
-                inputs = try_gpu(inputs).requires_grad_(False)
-                labels = try_gpu(labels).requires_grad_(False)
+                inputs = inputs.to(self.device, non_blocking=True).requires_grad_(False)
+                labels = labels.to(self.device, non_blocking=True).requires_grad_(False)
 
                 outputs = self.model(inputs).detach()
                 loss = self.lossfn(outputs, labels).detach()

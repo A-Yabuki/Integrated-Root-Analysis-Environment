@@ -1,45 +1,66 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QProcess, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence
+import numpy as np
+from PySide6.QtCore import QProcess, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListView,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
     QSlider,
     QSpinBox,
     QSplitter,
     QStatusBar,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
     QToolBar,
     QVBoxLayout,
     QWidget,
 )
 
+from annotator.app_logging import ApplicationLogger
 from annotator.classes import ClassDefinition, load_classes
 from annotator.i18n import current_language, set_language, tr
 from annotator.mask_ops import ToolKind, copy_mask_from_previous
 from annotator.project import AnnotationProject
+from annotator.project_registry import ProjectProfile, ProjectRegistry
 from annotator.script_plugins import ScriptInvocation, ScriptPlugin, ScriptPluginRegistry, create_invocation
 from annotator.ui.canvas import AnnotationCanvas
+from annotator.ui.class_editor import ClassEditorDialog
+from annotator.ui.model_settings import ModelExportDialog, ModelSettingsDialog
+from rootstats.ui.components.notif import QtUpdateNotifier
+from rootstats.ui.components.thumbnail import ThumbnailCache
+from rootstats.ui.widgets.graph_viewer import GraphViewer, OnlineLineChart
 
 
 class MainWindow(QMainWindow):
     """Main window for manual and model-assisted semantic-segmentation annotation."""
 
-    def __init__(self, base_dir: Path) -> None:
+    def __init__(self, base_dir: Path, logger: ApplicationLogger) -> None:
         super().__init__()
         self._base_dir = base_dir
+        self._logger = logger
         self._project: AnnotationProject | None = None
+        self._project_registry = ProjectRegistry(base_dir / "config")
+        self._project_form_classes: list[ClassDefinition] = []
         self._current_index = -1
         self._dirty = False
         self._previous_mask = None
@@ -49,12 +70,22 @@ class MainWindow(QMainWindow):
         self._active_script_invocation: ScriptInvocation | None = None
         self._script_timeout_timer: QTimer | None = None
         self._script_timed_out = False
+        self._training_runner: Any | None = None
+        self._training_poll_timer: QTimer | None = None
+        self._training_settings = self._default_training_settings()
+        self._training_progress_csv: Path | None = None
+        self._inference_previews: dict[int, np.ndarray] = {}
+        self._evaluation_result: Any | None = None
+        self._inference_statistics_result: Any | None = None
+        self._thumbnail_cache = ThumbnailCache(str(base_dir / ".thumbnail_cache"))
 
         self._canvas = AnnotationCanvas()
         self._canvas.mask_changed.connect(self._on_mask_changed)
 
         self._file_list = QListWidget()
         self._file_list.currentRowChanged.connect(self._on_file_selected)
+        self._thumbnail_check = QCheckBox()
+        self._thumbnail_check.toggled.connect(self._set_thumbnail_view)
 
         self._class_list = QListWidget()
         self._class_list.currentRowChanged.connect(self._on_class_selected)
@@ -116,6 +147,7 @@ class MainWindow(QMainWindow):
 
         self._file_box = QGroupBox()
         file_layout = QVBoxLayout(self._file_box)
+        file_layout.addWidget(self._thumbnail_check)
         file_layout.addWidget(self._file_list)
 
         left_layout.addWidget(self._project_box)
@@ -127,12 +159,252 @@ class MainWindow(QMainWindow):
         splitter.addWidget(left_panel)
         splitter.addWidget(self._canvas)
         splitter.setStretchFactor(1, 1)
-        self.setCentralWidget(splitter)
+
+        self._workspace_tabs = QTabWidget()
+        self._project_workspace = self._build_project_workspace()
+        self._training_workspace = self._build_training_workspace()
+        self._inference_workspace = self._build_inference_workspace()
+        self._analysis_workspace = self._build_analysis_workspace()
+        self._workspace_tabs.addTab(self._project_workspace, "")
+        self._workspace_tabs.addTab(self._inference_workspace, "")
+        self._workspace_tabs.addTab(splitter, "")
+        self._workspace_tabs.addTab(self._training_workspace, "")
+        self._workspace_tabs.addTab(self._analysis_workspace, "")
+        self.setCentralWidget(self._workspace_tabs)
         self.setStatusBar(QStatusBar())
+
+    def _build_project_workspace(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self._saved_projects_box = QGroupBox()
+        saved_layout = QVBoxLayout(self._saved_projects_box)
+        self._project_selector = QComboBox()
+        self._project_load_button = QPushButton()
+        self._project_load_button.clicked.connect(self._load_selected_project)
+        self._project_new_button = QPushButton()
+        self._project_new_button.clicked.connect(self._new_project)
+        saved_layout.addWidget(self._project_selector)
+        saved_layout.addWidget(self._project_load_button)
+        saved_layout.addWidget(self._project_new_button)
+
+        self._project_settings_box = QGroupBox()
+        form = QFormLayout(self._project_settings_box)
+        self._project_name_edit = QLineEdit()
+        self._project_image_dir_edit = QLineEdit()
+        self._project_label_dir_edit = QLineEdit()
+        self._project_image_browse_button = QPushButton("…")
+        self._project_image_browse_button.clicked.connect(lambda: self._choose_project_directory(self._project_image_dir_edit))
+        self._project_label_browse_button = QPushButton("…")
+        self._project_label_browse_button.clicked.connect(lambda: self._choose_project_directory(self._project_label_dir_edit))
+        self._project_classes_summary = QLabel()
+        self._project_edit_classes_button = QPushButton()
+        self._project_edit_classes_button.clicked.connect(self._edit_project_classes)
+        self._project_save_button = QPushButton()
+        self._project_save_button.clicked.connect(self._save_project_profile)
+        self._project_active_status = QLabel()
+        self._project_name_caption = QLabel()
+        self._project_image_dir_caption = QLabel()
+        self._project_label_dir_caption = QLabel()
+        self._project_classes_caption = QLabel()
+        image_row = QHBoxLayout()
+        image_row.addWidget(self._project_image_dir_edit)
+        image_row.addWidget(self._project_image_browse_button)
+        label_row = QHBoxLayout()
+        label_row.addWidget(self._project_label_dir_edit)
+        label_row.addWidget(self._project_label_browse_button)
+        class_row = QHBoxLayout()
+        class_row.addWidget(self._project_classes_summary)
+        class_row.addWidget(self._project_edit_classes_button)
+        form.addRow(self._project_name_caption, self._project_name_edit)
+        form.addRow(self._project_image_dir_caption, image_row)
+        form.addRow(self._project_label_dir_caption, label_row)
+        form.addRow(self._project_classes_caption, class_row)
+        layout.addWidget(self._saved_projects_box)
+        layout.addWidget(self._project_settings_box)
+        layout.addWidget(self._project_save_button)
+        layout.addWidget(self._project_active_status)
+        layout.addStretch(1)
+        return page
+
+    def _build_training_workspace(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self._training_box = QGroupBox()
+        form = QFormLayout(self._training_box)
+        self._training_model_combo = QComboBox()
+        self._training_model_combo.addItem("DeepLabV3+", "deeplabv3+")
+        self._training_model_combo.addItem("ViT", "vit")
+        self._training_epochs_spin = QSpinBox()
+        self._training_epochs_spin.setRange(2, 10_000)
+        self._training_epochs_spin.setValue(50)
+        self._training_model_caption = QLabel()
+        self._training_epochs_caption = QLabel()
+        form.addRow(self._training_model_caption, self._training_model_combo)
+        form.addRow(self._training_epochs_caption, self._training_epochs_spin)
+        self._training_details_button = QPushButton()
+        self._training_details_button.clicked.connect(self._edit_training_model_settings)
+        self._training_start_button = QPushButton()
+        self._training_start_button.clicked.connect(self._start_training)
+        self._training_stop_button = QPushButton()
+        self._training_stop_button.clicked.connect(self._stop_training)
+        self._training_status_caption = QLabel()
+        self._training_status_label = QLabel()
+        self._training_log = QPlainTextEdit()
+        self._training_log.setReadOnly(True)
+        self._training_export_button = QPushButton()
+        self._training_export_button.clicked.connect(self._export_training_model_structure)
+        self._training_progress_box = QGroupBox()
+        self._training_progress_notifier = QtUpdateNotifier()
+        self._training_chart = OnlineLineChart(tr("epochs"), tr("loss"), tr("training_progress"))
+        self._training_graph = GraphViewer(
+            self._training_progress_notifier,
+            self._training_chart,
+            self._training_progress_box,
+            columns=("Epoch", "T_Loss", "V_Loss"),
+        )
+        progress_layout = QVBoxLayout(self._training_progress_box)
+        progress_layout.addWidget(self._training_graph)
+        layout.addWidget(self._training_box)
+        layout.addWidget(self._training_details_button)
+        layout.addWidget(self._training_start_button)
+        layout.addWidget(self._training_stop_button)
+        layout.addWidget(self._training_status_caption)
+        layout.addWidget(self._training_status_label)
+        layout.addWidget(self._training_export_button)
+        layout.addWidget(self._training_progress_box)
+        layout.addWidget(self._training_log, stretch=1)
+        return page
+
+    def _build_inference_workspace(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self._inference_box = QGroupBox()
+        form = QFormLayout(self._inference_box)
+        self._inference_model_caption = QLabel()
+        self._inference_model_label = QLabel()
+        form.addRow(self._inference_model_caption, self._inference_model_label)
+        self._inference_load_button = QPushButton()
+        self._inference_load_button.clicked.connect(self._load_model_dialog)
+        self._model_use_description = QLabel()
+        self._model_use_description.setWordWrap(True)
+        self._model_use_tabs = QTabWidget()
+        self._evaluation_page = self._build_evaluation_page()
+        self._model_statistics_page = self._build_model_statistics_page()
+        self._annotation_assistance_page = self._build_annotation_assistance_page()
+        self._model_use_tabs.addTab(self._evaluation_page, "")
+        self._model_use_tabs.addTab(self._model_statistics_page, "")
+        self._model_use_tabs.addTab(self._annotation_assistance_page, "")
+        self._model_use_tabs.setCurrentIndex(0)
+        layout.addWidget(self._inference_box)
+        layout.addWidget(self._inference_load_button)
+        layout.addWidget(self._model_use_description)
+        layout.addWidget(self._model_use_tabs, stretch=1)
+        return page
+
+    def _build_evaluation_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self._evaluation_description = QLabel()
+        self._evaluation_description.setWordWrap(True)
+        self._evaluation_run_button = QPushButton()
+        self._evaluation_run_button.clicked.connect(self._run_model_evaluation)
+        self._evaluation_export_button = QPushButton()
+        self._evaluation_export_button.setEnabled(False)
+        self._evaluation_export_button.clicked.connect(self._export_model_evaluation)
+        self._evaluation_summary = QLabel()
+        self._evaluation_summary.setWordWrap(True)
+        self._evaluation_table = QTableWidget(0, 7)
+        self._evaluation_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._evaluation_table.setAlternatingRowColors(True)
+        self._evaluation_confusion_caption = QLabel()
+        self._evaluation_confusion_table = QTableWidget(0, 0)
+        self._evaluation_confusion_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._evaluation_confusion_table.setAlternatingRowColors(True)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self._evaluation_run_button)
+        buttons.addWidget(self._evaluation_export_button)
+        layout.addWidget(self._evaluation_description)
+        layout.addLayout(buttons)
+        layout.addWidget(self._evaluation_summary)
+        layout.addWidget(self._evaluation_table, stretch=1)
+        layout.addWidget(self._evaluation_confusion_caption)
+        layout.addWidget(self._evaluation_confusion_table, stretch=1)
+        return page
+
+    def _build_model_statistics_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self._model_statistics_description = QLabel()
+        self._model_statistics_description.setWordWrap(True)
+        self._model_statistics_scope_caption = QLabel()
+        self._model_statistics_scope_combo = QComboBox()
+        self._model_statistics_scope_combo.addItem("", "all")
+        self._model_statistics_scope_combo.addItem("", "current")
+        scope_form = QFormLayout()
+        scope_form.addRow(self._model_statistics_scope_caption, self._model_statistics_scope_combo)
+        self._model_statistics_run_button = QPushButton()
+        self._model_statistics_run_button.clicked.connect(self._run_model_statistics)
+        self._model_statistics_export_button = QPushButton()
+        self._model_statistics_export_button.setEnabled(False)
+        self._model_statistics_export_button.clicked.connect(self._export_model_statistics)
+        self._model_statistics_summary = QLabel()
+        self._model_statistics_table = QTableWidget(0, 4)
+        self._model_statistics_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._model_statistics_table.setAlternatingRowColors(True)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self._model_statistics_run_button)
+        buttons.addWidget(self._model_statistics_export_button)
+        layout.addWidget(self._model_statistics_description)
+        layout.addLayout(scope_form)
+        layout.addLayout(buttons)
+        layout.addWidget(self._model_statistics_summary)
+        layout.addWidget(self._model_statistics_table, stretch=1)
+        return page
+
+    def _build_annotation_assistance_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self._annotation_assistance_description = QLabel()
+        self._annotation_assistance_description.setWordWrap(True)
+        self._annotation_inference_box = QGroupBox()
+        form = QFormLayout(self._annotation_inference_box)
+        self._inference_scope_caption = QLabel()
+        self._inference_scope_combo = QComboBox()
+        self._inference_scope_combo.addItem("", "current")
+        self._inference_scope_combo.addItem("", "unlabeled")
+        self._inference_scope_combo.addItem("", "all")
+        form.addRow(self._inference_scope_caption, self._inference_scope_combo)
+        self._inference_preview_button = QPushButton()
+        self._inference_preview_button.clicked.connect(self._run_inference_preview)
+        self._inference_apply_button = QPushButton()
+        self._inference_apply_button.clicked.connect(self._apply_inference_previews)
+        layout.addWidget(self._annotation_assistance_description)
+        layout.addWidget(self._annotation_inference_box)
+        layout.addWidget(self._inference_preview_button)
+        layout.addWidget(self._inference_apply_button)
+        layout.addStretch(1)
+        return page
+
+    def _build_analysis_workspace(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self._analysis_box = QGroupBox()
+        self._analysis_description = QLabel()
+        self._analysis_description.setWordWrap(True)
+        self._analysis_run_button = QPushButton()
+        self._analysis_run_button.clicked.connect(self._run_label_analysis)
+        self._analysis_table = QTableWidget(0, 4)
+        self._analysis_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._analysis_table.setAlternatingRowColors(True)
+        layout.addWidget(self._analysis_box)
+        layout.addWidget(self._analysis_description)
+        layout.addWidget(self._analysis_run_button)
+        layout.addWidget(self._analysis_table, stretch=1)
+        return page
 
     def _build_actions(self) -> None:
         self._open_project_action = QAction(self)
-        self._open_project_action.triggered.connect(self._open_project_dialog)
+        self._open_project_action.triggered.connect(self._show_project_workspace)
 
         self._save_action = QAction(self)
         self._save_action.triggered.connect(self._save_current_mask)
@@ -147,7 +419,7 @@ class MainWindow(QMainWindow):
         self._copy_prev_action.triggered.connect(self._copy_from_previous)
 
         self._reload_classes_action = QAction(self)
-        self._reload_classes_action.triggered.connect(self._reload_classes)
+        self._reload_classes_action.triggered.connect(self._edit_project_classes)
 
         self._load_model_action = QAction(self)
         self._load_model_action.triggered.connect(self._load_model_dialog)
@@ -224,6 +496,15 @@ class MainWindow(QMainWindow):
         self.addToolBar(self._model_bar)
         self._model_bar.addAction(self._load_model_action)
         self._model_bar.addAction(self._infer_action)
+        self._workspace_tabs.currentChanged.connect(self._update_workspace_toolbar_visibility)
+        self._update_workspace_toolbar_visibility(self._workspace_tabs.currentIndex())
+
+    def _update_workspace_toolbar_visibility(self, index: int) -> None:
+        """Show annotation-specific toolbars only in the annotation workspace."""
+        annotation_visible = index == 2
+        self._toolbar.setVisible(annotation_visible)
+        self._semi_auto_bar.setVisible(annotation_visible)
+        self._model_bar.setVisible(annotation_visible)
 
     def _build_shortcuts(self) -> None:
         self._save_action.setShortcut(QKeySequence.StandardKey.Save)
@@ -256,6 +537,7 @@ class MainWindow(QMainWindow):
         self._tool_box.setTitle(tr("tool_settings"))
         self._class_box.setTitle(tr("classes"))
         self._file_box.setTitle(tr("images"))
+        self._thumbnail_check.setText(tr("show_thumbnails"))
         self._status_caption.setText(tr("status"))
         self._current_image_caption.setText(tr("current_image"))
         self._brush_radius_caption.setText(tr("brush_radius"))
@@ -269,7 +551,7 @@ class MainWindow(QMainWindow):
             self._prev_action: "previous_image",
             self._next_action: "next_image",
             self._copy_prev_action: "copy_previous",
-            self._reload_classes_action: "reload_classes",
+            self._reload_classes_action: "edit_classes",
             self._load_model_action: "load_model",
             self._infer_action: "run_inference",
             self._register_script_action: "register_script",
@@ -288,6 +570,75 @@ class MainWindow(QMainWindow):
         self._english_action.setText(tr("language_english"))
         self._japanese_action.setChecked(current_language() == "ja")
         self._english_action.setChecked(current_language() == "en")
+        self._workspace_tabs.setTabText(0, tr("workspace_project"))
+        self._workspace_tabs.setTabText(1, tr("workspace_inference"))
+        self._workspace_tabs.setTabText(2, tr("workspace_annotation"))
+        self._workspace_tabs.setTabText(3, tr("workspace_training"))
+        self._workspace_tabs.setTabText(4, tr("workspace_analysis"))
+        self._saved_projects_box.setTitle(tr("saved_projects"))
+        self._project_settings_box.setTitle(tr("project_overview"))
+        self._project_name_caption.setText(tr("project_name"))
+        self._project_image_dir_caption.setText(tr("image_folder"))
+        self._project_label_dir_caption.setText(tr("label_folder"))
+        self._project_classes_caption.setText(tr("class_summary"))
+        self._project_load_button.setText(tr("load_project"))
+        self._project_new_button.setText(tr("new_project"))
+        self._project_edit_classes_button.setText(tr("edit_classes"))
+        self._project_save_button.setText(tr("save_project"))
+        self._training_box.setTitle(tr("training_setup"))
+        self._training_model_caption.setText(tr("training_model"))
+        self._training_epochs_caption.setText(tr("epochs"))
+        self._training_details_button.setText(tr("open_model_details"))
+        self._training_start_button.setText(tr("start_training"))
+        self._training_stop_button.setText(tr("stop_training"))
+        self._training_status_caption.setText(tr("training_status"))
+        self._training_export_button.setText(tr("export_model_structure"))
+        self._training_progress_box.setTitle(tr("training_progress"))
+        if self._training_runner is None:
+            self._training_status_label.setText(tr("training_idle"))
+        self._inference_box.setTitle(tr("model_use_setup"))
+        self._inference_model_caption.setText(tr("loaded_model"))
+        self._model_use_description.setText(tr("model_use_description"))
+        self._model_use_tabs.setTabText(0, tr("model_evaluation"))
+        self._model_use_tabs.setTabText(1, tr("model_statistics"))
+        self._model_use_tabs.setTabText(2, tr("annotation_assistance"))
+        self._evaluation_description.setText(tr("evaluation_description"))
+        self._evaluation_run_button.setText(tr("run_evaluation"))
+        self._evaluation_export_button.setText(tr("export_csv"))
+        self._evaluation_table.setHorizontalHeaderLabels(
+            [
+                tr("class_name"),
+                tr("manual_pixels"),
+                tr("predicted_pixels"),
+                tr("precision"),
+                tr("recall"),
+                tr("f1_score"),
+                tr("mean_iou_class"),
+            ]
+        )
+        self._evaluation_confusion_caption.setText(tr("confusion_matrix"))
+        self._model_statistics_description.setText(tr("model_statistics_description"))
+        self._model_statistics_scope_caption.setText(tr("prediction_scope"))
+        self._model_statistics_scope_combo.setItemText(0, tr("all_images"))
+        self._model_statistics_scope_combo.setItemText(1, tr("current_image_only"))
+        self._model_statistics_run_button.setText(tr("run_model_statistics"))
+        self._model_statistics_export_button.setText(tr("export_csv"))
+        self._model_statistics_table.setHorizontalHeaderLabels([tr("class_name"), tr("predicted_pixels"), tr("area_ratio"), tr("images_present")])
+        self._annotation_assistance_description.setText(tr("annotation_assistance_description"))
+        self._annotation_inference_box.setTitle(tr("annotation_assistance_setup"))
+        self._inference_scope_caption.setText(tr("prediction_scope"))
+        self._inference_scope_combo.setItemText(0, tr("current_image_only"))
+        self._inference_scope_combo.setItemText(1, tr("unlabeled_images"))
+        self._inference_scope_combo.setItemText(2, tr("all_images"))
+        self._inference_load_button.setText(tr("load_model"))
+        self._inference_preview_button.setText(tr("run_preview"))
+        self._inference_apply_button.setText(tr("apply_preview"))
+        self._analysis_box.setTitle(tr("manual_statistics_setup"))
+        self._analysis_description.setText(tr("manual_statistics_description"))
+        self._analysis_run_button.setText(tr("run_analysis"))
+        self._analysis_table.setHorizontalHeaderLabels([tr("class_name"), tr("labeled_pixels"), tr("area_ratio"), tr("images_present")])
+        self._refresh_project_overview()
+        self._refresh_inference_workspace()
         self._update_progress_label()
 
     def _set_language(self, language: str) -> None:
@@ -295,35 +646,113 @@ class MainWindow(QMainWindow):
         self._retranslate_ui()
 
     def _try_load_default_project(self) -> None:
-        image_dir = self._base_dir / "data" / "images"
-        label_dir = self._base_dir / "data" / "labels"
-        class_path = self._base_dir / "config" / "classes.example.json"
-        if image_dir.exists():
-            try:
-                self._load_project(image_dir, label_dir, load_classes(class_path))
-            except Exception:
-                pass
+        self._refresh_project_selector()
+        self._new_project()
 
-    def _open_project_dialog(self) -> None:
-        image_dir = QFileDialog.getExistingDirectory(self, tr("select_image_folder"), str(self._base_dir))
-        if not image_dir:
-            return
-        label_dir = QFileDialog.getExistingDirectory(self, tr("select_label_folder"), image_dir)
-        if not label_dir:
-            return
-        class_path, _ = QFileDialog.getOpenFileName(
-            self,
-            tr("select_class_file"),
-            str(self._base_dir / "config"),
-            tr("json_files"),
-        )
-        if not class_path:
-            class_path = str(self._base_dir / "config" / "classes.example.json")
+    def _show_project_workspace(self) -> None:
+        self._workspace_tabs.setCurrentIndex(0)
+
+    def _refresh_project_selector(self, selected_name: str | None = None) -> None:
+        profiles = self._project_registry.list_profiles()
+        self._project_selector.blockSignals(True)
+        self._project_selector.clear()
+        if not profiles:
+            self._project_selector.addItem(tr("no_saved_projects"), None)
+            self._project_load_button.setEnabled(False)
+        else:
+            for profile in profiles:
+                self._project_selector.addItem(profile.name, profile)
+            self._project_load_button.setEnabled(True)
+            if selected_name:
+                index = self._project_selector.findText(selected_name)
+                if index >= 0:
+                    self._project_selector.setCurrentIndex(index)
+        self._project_selector.blockSignals(False)
+
+    def _new_project(self) -> None:
         try:
-            classes = load_classes(Path(class_path))
-            self._load_project(Path(image_dir), Path(label_dir), classes, Path(class_path))
+            self._project_form_classes = load_classes(self._base_dir / "config" / "classes.example.json")
+        except Exception:
+            self._project_form_classes = [ClassDefinition(id=0, name="background", value=0, weight=1, ignore=False, color="#000000")]
+        self._project_name_edit.clear()
+        self._project_image_dir_edit.clear()
+        self._project_label_dir_edit.clear()
+        self._update_project_class_summary()
+        self._project_active_status.setText("")
+
+    def _choose_project_directory(self, target: QLineEdit) -> None:
+        start_dir = target.text().strip() or str(self._base_dir)
+        directory = QFileDialog.getExistingDirectory(self, tr("select_image_folder"), start_dir)
+        if directory:
+            target.setText(directory)
+
+    def _edit_project_classes(self) -> None:
+        dialog = ClassEditorDialog(self._project_form_classes, self)
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            self._project_form_classes = dialog.classes()
+            self._update_project_class_summary()
+            if self._project is not None:
+                self._project.classes = list(self._project_form_classes)
+                self._project._value_to_class = {item.value: item for item in self._project.classes}
+                self._project._color_lut = self._project._build_color_lut(self._project.classes)
+                self._inference_assistant = None
+                self._inference_previews.clear()
+                self._reset_model_use_results()
+                self._refresh_inference_workspace()
+                self._populate_class_list()
+                if self._current_index >= 0:
+                    self._load_entry(self._current_index)
+                self._logger.info("Updated project classes in the editor")
+
+    def _update_project_class_summary(self) -> None:
+        self._project_classes_summary.setText(str(len(self._project_form_classes)))
+
+    def _profile_from_form(self) -> ProjectProfile:
+        name = self._project_name_edit.text().strip()
+        image_dir = Path(self._project_image_dir_edit.text().strip())
+        label_dir = Path(self._project_label_dir_edit.text().strip())
+        if not name:
+            raise ValueError("Project name is required.")
+        if not image_dir.is_dir():
+            raise ValueError("The image directory does not exist.")
+        if not label_dir.exists():
+            label_dir.mkdir(parents=True, exist_ok=True)
+        if not label_dir.is_dir():
+            raise ValueError("The label directory is not a directory.")
+        if not self._project_form_classes:
+            raise ValueError("At least one class is required.")
+        return ProjectProfile(name, image_dir, label_dir, tuple(self._project_form_classes))
+
+    def _save_project_profile(self) -> None:
+        try:
+            profile = self._profile_from_form()
+            self._project_registry.save(profile)
+            self._refresh_project_selector(profile.name)
+            self._load_profile(profile)
+            self._logger.info(f"Saved project profile: {profile.name}")
+            self.statusBar().showMessage(tr("project_saved", name=profile.name), 5000)
         except Exception as exc:
-            QMessageBox.critical(self, tr("load_error"), str(exc))
+            self._logger.error("Project save failed", exc)
+            QMessageBox.critical(self, tr("project_save_error"), str(exc))
+
+    def _load_selected_project(self) -> None:
+        profile = self._project_selector.currentData()
+        if isinstance(profile, ProjectProfile):
+            self._load_profile(profile)
+
+    def _load_profile(self, profile: ProjectProfile) -> None:
+        self._project_name_edit.setText(profile.name)
+        self._project_image_dir_edit.setText(str(profile.image_dir))
+        self._project_label_dir_edit.setText(str(profile.label_dir))
+        self._project_form_classes = list(profile.classes)
+        self._update_project_class_summary()
+        try:
+            self._load_project(profile.image_dir, profile.label_dir, list(profile.classes))
+            self._logger.info(f"Opened project profile: {profile.name}")
+            self.statusBar().showMessage(tr("project_loaded", name=profile.name), 5000)
+        except Exception as exc:
+            self._logger.error("Project profile loading failed", exc)
+            QMessageBox.critical(self, tr("project_settings_error"), str(exc))
 
     def _load_project(
         self,
@@ -342,10 +771,15 @@ class MainWindow(QMainWindow):
             class_config_path=class_config_path,
         )
         self._inference_assistant = None
+        self._inference_previews.clear()
+        self._reset_model_use_results()
         self._populate_class_list()
         self._canvas.set_background_value(self._project.background_value())
         self._populate_file_list()
         self._update_progress_label()
+        self._refresh_project_overview()
+        self._refresh_inference_workspace()
+        self._logger.info(f"Loaded project: images={image_dir}, labels={label_dir}, classes={len(classes)}")
 
         if self._project.entries:
             self._file_list.setCurrentRow(0)
@@ -368,12 +802,49 @@ class MainWindow(QMainWindow):
     def _populate_file_list(self) -> None:
         self._file_list.clear()
         assert self._project is not None
+        self._configure_file_list_mode()
         for entry in self._project.entries:
-            status = "✓" if entry.is_labeled else " "
-            item = QListWidgetItem(f"[{status}] {entry.image_path.name}")
+            item = self._create_file_list_item(entry)
             item.setData(Qt.ItemDataRole.UserRole, entry)
             self._file_list.addItem(item)
         self._file_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+
+    def _set_thumbnail_view(self, enabled: bool) -> None:
+        """Switch between compact filenames and cached thumbnail tiles."""
+        if self._project is None:
+            return
+        selected_row = self._file_list.currentRow()
+        self._populate_file_list()
+        if selected_row >= 0:
+            self._file_list.setCurrentRow(selected_row)
+
+    def _configure_file_list_mode(self) -> None:
+        if self._thumbnail_check.isChecked():
+            self._file_list.setViewMode(QListView.ViewMode.IconMode)
+            self._file_list.setIconSize(QSize(100, 100))
+            self._file_list.setGridSize(QSize(130, 145))
+            self._file_list.setResizeMode(QListView.ResizeMode.Adjust)
+            self._file_list.setWordWrap(True)
+            return
+        self._file_list.setViewMode(QListView.ViewMode.ListMode)
+        self._file_list.setIconSize(QSize())
+        self._file_list.setGridSize(QSize())
+        self._file_list.setWordWrap(False)
+
+    def _create_file_list_item(self, entry) -> QListWidgetItem:
+        item = QListWidgetItem(entry.image_path.name)
+        item.setToolTip(str(entry.image_path))
+        if not self._thumbnail_check.isChecked():
+            return item
+        thumbnail = self._thumbnail_cache.get_thumbnail(entry.image_path, (100, 100))
+        if thumbnail is None:
+            pixmap = QPixmap(str(entry.image_path))
+            if not pixmap.isNull():
+                thumbnail = pixmap.scaled(100, 100, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                self._thumbnail_cache.store_thumbnail(entry.image_path, thumbnail, (100, 100))
+        if thumbnail is not None:
+            item.setIcon(QIcon(thumbnail))
+        return item
 
     def _update_progress_label(self) -> None:
         if self._project is None:
@@ -431,17 +902,21 @@ class MainWindow(QMainWindow):
         self._project.save_mask(entry, self._canvas.mask)
         self._dirty = False
         self._previous_mask = self._canvas.mask.copy()
+        self._reset_model_use_results()
         self._refresh_file_list_item(self._current_index)
         self._update_progress_label()
         self.statusBar().showMessage(tr("saved", name=entry.label_path.name), 3000)
+        self._logger.info(f"Saved annotation mask: {entry.label_path}")
 
     def _refresh_file_list_item(self, index: int) -> None:
         assert self._project is not None
         entry = self._project.entries[index]
         item = self._file_list.item(index)
         if item is not None:
-            status = "✓" if entry.is_labeled else " "
-            item.setText(f"[{status}] {entry.image_path.name}")
+            replacement = self._create_file_list_item(entry)
+            item.setText(replacement.text())
+            item.setIcon(replacement.icon())
+            item.setToolTip(replacement.toolTip())
 
     def _goto_previous(self) -> None:
         if self._current_index > 0:
@@ -470,10 +945,14 @@ class MainWindow(QMainWindow):
         self._project._value_to_class = {cls.value: cls for cls in classes}
         self._project._color_lut = self._project._build_color_lut(classes)
         self._inference_assistant = None
+        self._inference_previews.clear()
+        self._reset_model_use_results()
+        self._refresh_inference_workspace()
         self._populate_class_list()
         if self._current_index >= 0:
             self._load_entry(self._current_index)
         self.statusBar().showMessage(tr("classes_reloaded"), 3000)
+        self._logger.info("Reloaded class definitions")
 
     def _load_model_dialog(self) -> None:
         if self._project is None:
@@ -493,8 +972,13 @@ class MainWindow(QMainWindow):
             assistant = SegmentationInferenceAssistant.from_file(Path(model_path), self._project.classes)
             self._validate_model_classes(assistant)
             self._inference_assistant = assistant
+            self._inference_previews.clear()
+            self._reset_model_use_results()
+            self._refresh_inference_workspace()
             self.statusBar().showMessage(tr("model_loaded", name=Path(model_path).name), 5000)
+            self._logger.info(f"Loaded inference model: {model_path}")
         except Exception as exc:
+            self._logger.error("Model loading failed", exc)
             QMessageBox.critical(self, tr("model_error"), str(exc))
 
     def _validate_model_classes(self, assistant: Any) -> None:
@@ -522,7 +1006,9 @@ class MainWindow(QMainWindow):
             prediction = self._inference_assistant.predict_mask(self._project.load_image(entry))
             self._canvas.replace_mask(prediction)
             self.statusBar().showMessage(tr("inference_complete"), 5000)
+            self._logger.info(f"Applied inference to current image: {entry.image_path}")
         except Exception as exc:
+            self._logger.error("Current-image inference failed", exc)
             QMessageBox.critical(self, tr("inference_error"), str(exc))
 
     def _populate_scripts_menu(self) -> None:
@@ -665,6 +1151,524 @@ class MainWindow(QMainWindow):
         self._active_script_invocation = None
         self._script_timeout_timer = None
 
+    def _refresh_project_overview(self) -> None:
+        if self._project is None:
+            self._project_active_status.setText(tr("no_project"))
+            return
+        self._project_active_status.setText(tr("progress", labeled=self._project.labeled_count(), total=len(self._project.entries)))
+
+    def _refresh_inference_workspace(self) -> None:
+        if self._inference_assistant is None:
+            self._inference_model_label.setText(tr("no_model_loaded"))
+            return
+        self._inference_model_label.setText(self._inference_assistant.info.path.name)
+
+    def _edit_training_model_settings(self) -> None:
+        model_name = str(self._training_model_combo.currentData())
+        dialog = ModelSettingsDialog(model_name, self._training_settings, self)
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            self._training_settings = dialog.settings()
+            self._training_log.appendPlainText(tr("training_settings_updated", model=self._training_model_combo.currentText()))
+            self._logger.info(f"Updated training settings: {self._training_settings}")
+
+    def _export_training_model_structure(self) -> None:
+        if self._project is None or not self._project.entries:
+            QMessageBox.information(self, tr("workspace_training"), tr("no_project"))
+            return
+        format_dialog = ModelExportDialog(self)
+        if format_dialog.exec() != format_dialog.DialogCode.Accepted:
+            return
+        write_onnx, write_tfevent = format_dialog.formats()
+        if not write_onnx and not write_tfevent:
+            QMessageBox.information(self, tr("model_structure_output"), tr("select_output_format"))
+            return
+
+        default_dir = self._base_dir / "models" / "exports"
+        default_dir.mkdir(parents=True, exist_ok=True)
+        selected_dir = QFileDialog.getExistingDirectory(self, tr("select_export_directory"), str(default_dir))
+        if not selected_dir:
+            return
+        try:
+            import torch
+
+            from rootstats.ml.run.builder import create_segmentation_model, export_model_structure
+
+            image = self._project.load_image(self._project.entries[0])
+            height, width = image.shape[:2]
+            model = create_segmentation_model(
+                str(self._training_model_combo.currentData()),
+                len(self._project.classes),
+                self._training_settings["architecture"],
+                max(height, width),
+            )
+            sample = torch.zeros((1, 3, height, width), dtype=torch.float32)
+            export_model_structure(
+                model,
+                sample,
+                Path(selected_dir),
+                write_onnx=write_onnx,
+                write_tfevent=write_tfevent,
+            )
+            self._training_log.appendPlainText(tr("model_exported_log", path=selected_dir))
+            self._logger.info(f"Exported model structure to {selected_dir}")
+            self.statusBar().showMessage(tr("model_exported", path=selected_dir), 5000)
+        except Exception as exc:
+            self._logger.error("Model structure export failed", exc)
+            QMessageBox.critical(self, tr("model_export_error"), str(exc))
+
+    def _start_training(self) -> None:
+        if self._project is None:
+            QMessageBox.information(self, tr("workspace_training"), tr("no_project"))
+            return
+        if self._training_runner is not None:
+            QMessageBox.information(self, tr("workspace_training"), tr("training_running"))
+            return
+
+        labeled_entries = [entry for entry in self._project.entries if entry.is_labeled]
+        if len(labeled_entries) < 2:
+            QMessageBox.information(self, tr("workspace_training"), tr("training_requires_labels"))
+            return
+
+        try:
+            from rootstats.ml.container.data import ImageClassificationClass
+            from rootstats.ml.container.meta import TaskKind, TrainingType
+            from rootstats.ml.run.builder import InputDataManager, TrainingConfig, create_runner
+            from rootstats.ml.run.progress import CsvTrainingProgressWriter
+
+            if self._training_settings["device"] == "cuda" and not self._training_settings["gpu_ids"]:
+                QMessageBox.information(self, tr("workspace_training"), tr("select_gpu"))
+                return
+
+            data_manager = InputDataManager()
+            data_manager.add_data(
+                [entry.image_path for entry in labeled_entries],
+                [entry.label_path for entry in labeled_entries],
+            )
+            classes = [
+                ImageClassificationClass(
+                    id=item.id,
+                    name=item.name,
+                    value=item.value,
+                    weight=item.weight,
+                    ignore=item.ignore,
+                    color=item.color,
+                )
+                for item in self._project.classes
+            ]
+            data_manager.add_classes(classes)
+            output_dir = self._base_dir / "models" / datetime.now().strftime("%Y%m%d-%H%M%S")
+            output_dir.mkdir(parents=True, exist_ok=True)
+            self._training_progress_csv = output_dir / "training_progress.csv"
+            config = TrainingConfig.create_new(
+                TrainingType.classification,
+                TaskKind.semantic_segmentation,
+                output_dir,
+                model_name=str(self._training_model_combo.currentData()),
+                model_architecture=dict(self._training_settings["architecture"]),
+                optimizer_method=self._training_settings["optimizer_method"],
+                optimizer_options=dict(self._training_settings["optimizer_options"]),
+                loss_method="CrossEntropy",
+                loss_options=[item.weight for item in classes],
+                scheduler_method=self._training_settings["scheduler_method"],
+                scheduler_options=dict(self._training_settings["scheduler_options"]),
+                enable_earlystop=self._training_settings["enable_earlystop"],
+                earlystop_patience=self._training_settings["earlystop_patience"],
+                device=self._training_settings["device"],
+                gpu_ids=self._training_settings["gpu_ids"],
+                batch_size=self._training_settings["batch_size"],
+                num_workers=0,
+                report_subscribers=[self._training_progress_notifier, CsvTrainingProgressWriter(self._training_progress_csv)],
+            )
+            bundle = create_runner(data_manager, config)
+            self._training_runner = bundle.runner
+            self._training_runner.run(self._training_epochs_spin.value())
+            self._training_status_label.setText(tr("training_running"))
+            self._training_log.appendPlainText(
+                tr(
+                    "training_started_log",
+                    model=self._training_model_combo.currentText(),
+                    count=len(labeled_entries),
+                    csv=self._training_progress_csv,
+                )
+            )
+            self._logger.info(f"Training started with {len(labeled_entries)} images in {output_dir}")
+            self.statusBar().showMessage(tr("training_started"), 5000)
+            self._training_poll_timer = QTimer(self)
+            self._training_poll_timer.timeout.connect(self._poll_training)
+            self._training_poll_timer.start(1000)
+        except Exception as exc:
+            self._logger.error("Unable to start training", exc)
+            QMessageBox.critical(self, tr("training_error"), str(exc))
+
+    def _stop_training(self) -> None:
+        if self._training_runner is None:
+            return
+        self._training_runner.abort()
+        self._training_log.appendPlainText(tr("training_stop_requested"))
+        self._logger.warning("Training stop requested")
+
+    def _poll_training(self) -> None:
+        if self._training_runner is None:
+            return
+        training_thread = self._training_runner._training_thread
+        if training_thread is not None and training_thread.is_alive():
+            return
+        if self._training_poll_timer is not None:
+            self._training_poll_timer.stop()
+        self._training_runner = None
+        self._training_status_label.setText(tr("training_completed"))
+        self._training_log.appendPlainText(tr("training_finished_log", csv=self._training_progress_csv or "-"))
+        self._logger.info("Training finished")
+        self._refresh_project_overview()
+
+    @staticmethod
+    def _default_training_settings() -> dict[str, Any]:
+        """Return UI-independent recommended values accepted by ``TrainingConfig``."""
+        try:
+            from rootstats.ml.run.builder import available_gpu_devices
+
+            gpu_ids = [index for index, _name in available_gpu_devices()]
+        except Exception:
+            gpu_ids = []
+        return {
+            "architecture": {},
+            "batch_size": 4,
+            "device": "cuda" if gpu_ids else "cpu",
+            "gpu_ids": gpu_ids[:1],
+            "optimizer_method": "AdamW",
+            "optimizer_options": {"lr": 1e-3, "weight_decay": 0.05},
+            "scheduler_method": None,
+            "scheduler_options": {},
+            "enable_earlystop": True,
+            "earlystop_patience": 10,
+        }
+
+    def _run_model_evaluation(self) -> None:
+        if not self._check_model_use_ready():
+            return
+        assert self._project is not None
+        labeled_entries = [entry for entry in self._project.entries if entry.is_labeled]
+        if not labeled_entries:
+            QMessageBox.information(self, tr("model_evaluation"), tr("evaluation_requires_labels"))
+            return
+        try:
+            from rootstats.ml.run.segmentation_analysis import evaluate_segmentation_pairs
+
+            class_values = [item.value for item in self._project.classes]
+            ignored_values = [item.value for item in self._project.classes if item.ignore]
+
+            def prediction_pairs():
+                for entry in labeled_entries:
+                    manual = self._project.load_mask(entry)
+                    predicted = self._inference_assistant.predict_mask(self._project.load_image(entry))
+                    yield manual, predicted
+
+            result = evaluate_segmentation_pairs(
+                prediction_pairs(),
+                class_values,
+                ignored_values=ignored_values,
+            )
+            self._evaluation_result = result
+            self._populate_evaluation_result(result)
+            self._evaluation_export_button.setEnabled(True)
+            self._logger.info(f"Evaluated model on {result.image_count} manually labeled images")
+            self.statusBar().showMessage(tr("evaluation_complete", count=result.image_count), 5000)
+        except Exception as exc:
+            self._logger.error("Model evaluation failed", exc)
+            QMessageBox.critical(self, tr("evaluation_error"), str(exc))
+
+    def _populate_evaluation_result(self, result: Any) -> None:
+        assert self._project is not None
+        classes = {item.value: item for item in self._project.classes}
+        self._evaluation_summary.setText(
+            tr(
+                "evaluation_summary",
+                images=result.image_count,
+                pixels=result.evaluated_pixels,
+                accuracy=f"{result.accuracy * 100:.2f}",
+                miou=f"{result.mean_iou * 100:.2f}",
+                f1=f"{result.mean_f1_score * 100:.2f}",
+            )
+        )
+        self._evaluation_table.setRowCount(len(result.classes))
+        for row, metric in enumerate(result.classes):
+            class_name = classes[metric.class_value].name if metric.class_value in classes else str(metric.class_value)
+            values = (
+                class_name,
+                str(metric.support),
+                str(metric.predicted_pixels),
+                f"{metric.precision * 100:.2f}",
+                f"{metric.recall * 100:.2f}",
+                f"{metric.f1_score * 100:.2f}",
+                f"{metric.iou * 100:.2f}",
+            )
+            for column, value in enumerate(values):
+                self._evaluation_table.setItem(row, column, QTableWidgetItem(value))
+
+        class_names = [item.name for item in self._project.classes]
+        self._evaluation_confusion_table.setRowCount(len(class_names))
+        self._evaluation_confusion_table.setColumnCount(len(class_names))
+        self._evaluation_confusion_table.setHorizontalHeaderLabels(class_names)
+        self._evaluation_confusion_table.setVerticalHeaderLabels(class_names)
+        for row in range(len(class_names)):
+            for column in range(len(class_names)):
+                self._evaluation_confusion_table.setItem(
+                    row,
+                    column,
+                    QTableWidgetItem(str(int(result.confusion_matrix[row, column]))),
+                )
+
+    def _export_model_evaluation(self) -> None:
+        if self._evaluation_result is None or self._project is None or self._inference_assistant is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("export_evaluation_csv"),
+            str(self._base_dir / "model_evaluation.csv"),
+            tr("csv_files"),
+        )
+        if not path:
+            return
+        try:
+            from rootstats.ml.run.segmentation_analysis import write_csv_records
+
+            classes = {item.value: item.name for item in self._project.classes}
+            result = self._evaluation_result
+            metric_records = [
+                {
+                    "model": self._inference_assistant.info.path.name,
+                    "class_id": metric.class_value,
+                    "class_name": classes.get(metric.class_value, str(metric.class_value)),
+                    "manual_pixels": metric.support,
+                    "predicted_pixels": metric.predicted_pixels,
+                    "precision": metric.precision,
+                    "recall": metric.recall,
+                    "f1_score": metric.f1_score,
+                    "iou": metric.iou,
+                    "overall_accuracy": result.accuracy,
+                    "mean_iou": result.mean_iou,
+                    "mean_f1_score": result.mean_f1_score,
+                }
+                for metric in result.classes
+            ]
+            output_path = Path(path)
+            write_csv_records(output_path, metric_records)
+            class_items = list(self._project.classes)
+            confusion_records = []
+            for row, manual_class in enumerate(class_items):
+                record: dict[str, object] = {
+                    "manual_class_id": manual_class.value,
+                    "manual_class_name": manual_class.name,
+                }
+                for column, predicted_class in enumerate(class_items):
+                    record[f"predicted_{predicted_class.value}_{predicted_class.name}"] = int(result.confusion_matrix[row, column])
+                confusion_records.append(record)
+            confusion_path = output_path.with_name(f"{output_path.stem}_confusion{output_path.suffix}")
+            write_csv_records(confusion_path, confusion_records)
+            self._logger.info(f"Exported model evaluation CSV: {output_path}")
+            self.statusBar().showMessage(tr("csv_exported", path=output_path), 5000)
+        except Exception as exc:
+            self._logger.error("Model evaluation CSV export failed", exc)
+            QMessageBox.critical(self, tr("csv_export_error"), str(exc))
+
+    def _run_model_statistics(self) -> None:
+        if not self._check_model_use_ready():
+            return
+        assert self._project is not None
+        if self._model_statistics_scope_combo.currentData() == "current":
+            entries = [self._project.entries[self._current_index]] if self._current_index >= 0 else []
+        else:
+            entries = list(self._project.entries)
+        if not entries:
+            return
+        try:
+            from rootstats.ml.run.segmentation_analysis import summarize_segmentation_masks
+
+            def predictions():
+                for entry in entries:
+                    predicted = self._inference_assistant.predict_mask(self._project.load_image(entry))
+                    yield entry.image_path.name, predicted
+
+            result = summarize_segmentation_masks(
+                predictions(),
+                [item.value for item in self._project.classes],
+            )
+            self._inference_statistics_result = result
+            self._populate_model_statistics(result)
+            self._model_statistics_export_button.setEnabled(True)
+            self._logger.info(f"Calculated model-prediction statistics for {result.image_count} images")
+            self.statusBar().showMessage(tr("model_statistics_complete", count=result.image_count), 5000)
+        except Exception as exc:
+            self._logger.error("Model statistics failed", exc)
+            QMessageBox.critical(self, tr("model_statistics_error"), str(exc))
+
+    def _populate_model_statistics(self, result: Any) -> None:
+        assert self._project is not None
+        classes = {item.value: item for item in self._project.classes}
+        self._model_statistics_summary.setText(tr("model_statistics_summary", images=result.image_count, pixels=result.total_pixels))
+        self._model_statistics_table.setRowCount(len(result.classes))
+        for row, summary in enumerate(result.classes):
+            class_name = classes[summary.class_value].name if summary.class_value in classes else str(summary.class_value)
+            values = (
+                class_name,
+                str(summary.pixels),
+                f"{summary.ratio * 100:.2f}",
+                str(summary.images_present),
+            )
+            for column, value in enumerate(values):
+                self._model_statistics_table.setItem(row, column, QTableWidgetItem(value))
+
+    def _export_model_statistics(self) -> None:
+        if self._inference_statistics_result is None or self._project is None or self._inference_assistant is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("export_model_statistics_csv"),
+            str(self._base_dir / "model_prediction_statistics.csv"),
+            tr("csv_files"),
+        )
+        if not path:
+            return
+        try:
+            from rootstats.ml.run.segmentation_analysis import write_csv_records
+
+            classes = {item.value: item.name for item in self._project.classes}
+            records = [
+                {
+                    "model": self._inference_assistant.info.path.name,
+                    "image": area.image_name,
+                    "class_id": area.class_value,
+                    "class_name": classes.get(area.class_value, str(area.class_value)),
+                    "pixels": area.pixels,
+                    "ratio": area.ratio,
+                    "ratio_percent": area.ratio * 100,
+                }
+                for area in self._inference_statistics_result.image_areas
+            ]
+            write_csv_records(path, records)
+            self._logger.info(f"Exported model statistics CSV: {path}")
+            self.statusBar().showMessage(tr("csv_exported", path=path), 5000)
+        except Exception as exc:
+            self._logger.error("Model statistics CSV export failed", exc)
+            QMessageBox.critical(self, tr("csv_export_error"), str(exc))
+
+    def _check_model_use_ready(self) -> bool:
+        if self._project is None:
+            QMessageBox.information(self, tr("workspace_inference"), tr("no_project"))
+            return False
+        if self._inference_assistant is None:
+            QMessageBox.information(self, tr("workspace_inference"), tr("model_not_loaded"))
+            return False
+        try:
+            self._validate_model_classes(self._inference_assistant)
+            return True
+        except Exception as exc:
+            QMessageBox.critical(self, tr("model_error"), str(exc))
+            return False
+
+    def _reset_model_use_results(self) -> None:
+        self._evaluation_result = None
+        self._inference_statistics_result = None
+        self._evaluation_export_button.setEnabled(False)
+        self._model_statistics_export_button.setEnabled(False)
+        self._evaluation_summary.clear()
+        self._model_statistics_summary.clear()
+        self._evaluation_table.setRowCount(0)
+        self._evaluation_confusion_table.setRowCount(0)
+        self._evaluation_confusion_table.setColumnCount(0)
+        self._model_statistics_table.setRowCount(0)
+
+    def _run_inference_preview(self) -> None:
+        if self._project is None:
+            QMessageBox.information(self, tr("workspace_inference"), tr("no_project"))
+            return
+        if self._inference_assistant is None:
+            QMessageBox.information(self, tr("workspace_inference"), tr("model_not_loaded"))
+            return
+        scope = str(self._inference_scope_combo.currentData())
+        entries = list(enumerate(self._project.entries))
+        if scope == "current":
+            entries = [(self._current_index, self._project.entries[self._current_index])] if self._current_index >= 0 else []
+        elif scope == "unlabeled":
+            entries = [(index, entry) for index, entry in entries if not entry.is_labeled]
+        if not entries:
+            return
+
+        try:
+            self._validate_model_classes(self._inference_assistant)
+            self._inference_previews.clear()
+            for index, entry in entries:
+                image = self._project.load_image(entry)
+                self._inference_previews[index] = self._inference_assistant.predict_mask(image)
+            if self._current_index in self._inference_previews:
+                self._canvas.replace_mask(self._inference_previews[self._current_index])
+            self.statusBar().showMessage(tr("preview_ready", count=len(self._inference_previews)), 5000)
+            self._logger.info(f"Created {len(self._inference_previews)} inference previews")
+        except Exception as exc:
+            self._logger.error("Inference preview failed", exc)
+            QMessageBox.critical(self, tr("inference_error"), str(exc))
+
+    def _apply_inference_previews(self) -> None:
+        if self._project is None or not self._inference_previews:
+            QMessageBox.information(self, tr("workspace_inference"), tr("no_preview"))
+            return
+        answer = QMessageBox.question(
+            self,
+            tr("workspace_inference"),
+            tr("apply_preview_confirmation", count=len(self._inference_previews)),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        for index, mask in self._inference_previews.items():
+            self._project.save_mask(self._project.entries[index], mask)
+            self._refresh_file_list_item(index)
+        if self._current_index in self._inference_previews:
+            self._canvas.replace_mask(self._inference_previews[self._current_index])
+            self._dirty = False
+        count = len(self._inference_previews)
+        self._inference_previews.clear()
+        self._reset_model_use_results()
+        self._update_progress_label()
+        self._refresh_project_overview()
+        self._logger.info(f"Applied {count} inference previews")
+        self.statusBar().showMessage(tr("inference_applied", count=count), 5000)
+
+    def _run_label_analysis(self) -> None:
+        if self._project is None:
+            QMessageBox.information(self, tr("workspace_analysis"), tr("no_project"))
+            return
+        labeled_entries = [entry for entry in self._project.entries if entry.is_labeled]
+        if not labeled_entries:
+            QMessageBox.information(self, tr("workspace_analysis"), tr("analysis_empty"))
+            return
+
+        try:
+            from rootstats.ml.run.segmentation_analysis import summarize_segmentation_masks
+
+            result = summarize_segmentation_masks(
+                ((entry.image_path.name, self._project.load_mask(entry)) for entry in labeled_entries),
+                [item.value for item in self._project.classes],
+            )
+            classes = {item.value: item for item in self._project.classes}
+            self._analysis_table.setRowCount(len(result.classes))
+            for row, summary in enumerate(result.classes):
+                item = classes[summary.class_value]
+                values = (
+                    item.name,
+                    str(summary.pixels),
+                    f"{summary.ratio * 100:.2f}",
+                    str(summary.images_present),
+                )
+                for column, value in enumerate(values):
+                    self._analysis_table.setItem(row, column, QTableWidgetItem(value))
+            self._logger.info(f"Analyzed {len(labeled_entries)} label images")
+            self.statusBar().showMessage(tr("analysis_complete", count=len(labeled_entries)), 5000)
+        except Exception as exc:
+            self._logger.error("Label analysis failed", exc)
+            QMessageBox.critical(self, tr("workspace_analysis"), str(exc))
+
     def _confirm_discard_changes(self) -> bool:
         if not self._dirty:
             return True
@@ -678,7 +1682,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self._confirm_discard_changes():
+            self._stop_training()
             self._cancel_active_script()
+            self._logger.info("Application window closed")
             event.accept()
         else:
             event.ignore()

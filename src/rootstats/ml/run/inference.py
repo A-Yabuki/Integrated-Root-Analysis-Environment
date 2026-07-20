@@ -119,9 +119,7 @@ class InferenceSession:
         tensor = _prepare_image_tensor(image)
         channel_count = tensor.shape[1]
         if self.mean.size not in (1, channel_count) or self.std.size not in (1, channel_count):
-            raise ValueError(
-                f"Normalization has {self.mean.size} channels, but image has {channel_count} channels."
-            )
+            raise ValueError(f"Normalization has {self.mean.size} channels, but image has {channel_count} channels.")
         mean = torch.as_tensor(self.mean, dtype=tensor.dtype).view(1, -1, 1, 1)
         std = torch.as_tensor(self.std, dtype=tensor.dtype).view(1, -1, 1, 1)
         return (tensor - mean) / std
@@ -142,8 +140,10 @@ def build_model_from_metadata(meta: TrainingMeta) -> nn.Module:
         case "deeplabv3+":
             return DeepLabV3Plus(
                 num_class=num_classes,
-                mid_layers=architecture.get("mid_layer_num", 16),
-                mid_stride=architecture.get("mid_layer_scale", 16),
+                mid_layers=architecture["mid_layer_num"],
+                mid_stride=architecture["mid_layer_scale"],
+                normalization=architecture["normalization"],
+                activation=architecture["activation"],
             )
         case "vit":
             image_size = architecture.get("image_size")
@@ -152,121 +152,6 @@ def build_model_from_metadata(meta: TrainingMeta) -> nn.Module:
             return ViTSegmentation(num_classes=num_classes, image_size=int(image_size or 224))
         case model_name:
             raise ValueError(f"Unsupported checkpoint model: {model_name}")
-
-
-def load_trained_model(model: nn.Module, weight_path: str | Path, device: str | torch.device = "cpu") -> nn.Module:
-    """Load standalone parameters into a caller-created model."""
-    torch_device = _resolve_device(device)
-    load_weight(model, str(weight_path), str(torch_device))
-    return model.to(torch_device).eval()
-
-
-def run_inference(
-    model: nn.Module,
-    image: np.ndarray | torch.Tensor,
-    task: TaskType | str,
-    device: str | torch.device = "cpu",
-    *,
-    class_values: Iterable[int] | None = None,
-    mean: Iterable[float] | float | None = None,
-    std: Iterable[float] | float | None = None,
-) -> InferenceResult:
-    """Run one prediction with explicitly supplied preprocessing settings."""
-    return InferenceSession(
-        model,
-        task,
-        class_values=class_values,
-        mean=mean,
-        std=std,
-        device=device,
-    ).predict(image)
-
-
-def evaluate_prediction(
-    task: TaskType | str,
-    teacher: np.ndarray | torch.Tensor | int,
-    prediction: np.ndarray | torch.Tensor | int,
-    class_ids: Iterable[int] | None = None,
-) -> dict[str, Any]:
-    """Evaluate a prediction against labels using the existing metric primitives."""
-    task = TaskType(task)
-    y_true = np.asarray(teacher, dtype=np.uint8).reshape(-1)
-    y_pred = np.asarray(prediction, dtype=np.uint8).reshape(-1)
-    if y_true.shape != y_pred.shape:
-        raise ValueError("Teacher and prediction must have the same shape.")
-
-    ids = [int(value) for value in class_ids] if class_ids is not None else sorted(set(y_true) | set(y_pred))
-    matrix = MultiClassConfusionMatrix(ids)
-    matrix.add(y_true, y_pred)
-    micro = matrix.get_micro_average_confusion_matrix()
-    per_class: dict[int, dict[str, float]] = {}
-    for class_id in ids:
-        class_matrix = matrix.get_class_confusion_matrix(class_id)
-        per_class[class_id] = {
-            "accuracy": float(class_matrix.accuracy),
-            "precision": float(class_matrix.precision),
-            "recall": float(recall(class_matrix)),
-            "f1_score": float(f1_score(class_matrix)),
-            "jaccard": float(jaccard_coef(class_matrix)),
-        }
-    return {
-        "task": task.value,
-        "num_samples": int(y_true.size),
-        "class_ids": ids,
-        "micro": {
-            "accuracy": float(accuracy(micro)),
-            "precision": float(precision(micro)),
-            "recall": float(recall(micro)),
-            "f1_score": float(f1_score(micro)),
-            "jaccard": float(jaccard_coef(micro)),
-        },
-        "per_class": per_class,
-    }
-
-
-def infer_and_evaluate(
-    model: nn.Module,
-    image: np.ndarray | torch.Tensor,
-    teacher: np.ndarray | torch.Tensor | int,
-    task: TaskType | str,
-    class_ids: Iterable[int] | None = None,
-    device: str | torch.device = "cpu",
-) -> tuple[InferenceResult, dict[str, Any]]:
-    """Run one inference and evaluate it against teacher labels."""
-    inference = run_inference(model, image, task=task, device=device, class_values=class_ids)
-    return inference, evaluate_prediction(task, teacher, inference.prediction, class_ids=class_ids)
-
-
-def run_classification_from_files(
-    image_path: str | Path,
-    teacher_label: int,
-    weight_path: str | Path,
-    num_classes: int,
-    class_ids: Iterable[int] | None = None,
-    device: str | torch.device = "cpu",
-) -> tuple[InferenceResult, dict[str, Any]]:
-    """Compatibility helper for standalone MobileNet image-classification weights."""
-    image = _read_image(image_path)
-    model = load_trained_model(MobileNetV3Small(num_classes=num_classes), weight_path, device=device)
-    return infer_and_evaluate(model, image, teacher_label, TaskType.classification, class_ids, device)
-
-
-def run_segmentation_from_files(
-    image_path: str | Path,
-    teacher_mask_path: str | Path,
-    weight_path: str | Path,
-    num_classes: int,
-    class_ids: Iterable[int] | None = None,
-    device: str | torch.device = "cpu",
-) -> tuple[InferenceResult, dict[str, Any]]:
-    """Compatibility helper for standalone default DeepLabV3+ weights."""
-    image = _read_image(image_path)
-    teacher_mask = cv2.imread(str(teacher_mask_path), cv2.IMREAD_GRAYSCALE)
-    if teacher_mask is None:
-        raise FileNotFoundError(f"Teacher mask not found: {teacher_mask_path}")
-    values = list(range(num_classes)) if class_ids is None else list(class_ids)
-    model = load_trained_model(DeepLabV3Plus(num_class=num_classes), weight_path, device=device)
-    return infer_and_evaluate(model, image, teacher_mask, TaskType.semantic_segmentation, values, device)
 
 
 def _result_from_output(output: torch.Tensor, task: TaskType, class_values: tuple[int, ...] | None) -> InferenceResult:
@@ -348,10 +233,3 @@ def _task_from_metadata(meta: TrainingMeta) -> TaskType:
         return TaskType(meta.task.value)
     except ValueError as exc:
         raise ValueError(f"Unsupported checkpoint task: {meta.task}") from exc
-
-
-def _read_image(image_path: str | Path) -> np.ndarray:
-    image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
-    if image is None:
-        raise FileNotFoundError(f"Image not found: {image_path}")
-    return image

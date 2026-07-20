@@ -11,20 +11,19 @@ class TanhExp(nn.Module):
         """
         super().__init__()
 
-    @torch.jit.script
-    def forward(self, in_: torch.Tensor) -> torch.Tensor:
+    def forward(self, input: torch.Tensor) -> torch.Tensor:
         """
         Feed forward
 
         Parameters
         ----------
-        in_: Tensor
+        input: Tensor
 
         Returns
         -------
         out: Tensor
         """
-        return torch.mul(in_, torch.tanh(torch.exp(in_)))
+        return torch.mul(input, torch.tanh(torch.exp(input)))
 
 
 def get_act(act_name: str, *args, **kwargs) -> nn.Module:

@@ -14,7 +14,7 @@ from typing import Optional
 from PySide6 import QtGui as Qtg, QtWidgets as Qtw
 from PySide6.QtCore import Qt
 
-from lib.img import cv2ext, transforms
+from rootstats.img import cv2ext, transforms
 
 
 def is_supported_image_format(filename: str) -> bool:

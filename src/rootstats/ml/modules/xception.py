@@ -9,10 +9,10 @@ a feature extractor in various computer vision tasks.
 import torch
 import torch.nn as nn
 
-from ..utils.functions import get_padding_size
-from .activations import get_act
-from .convolutions import SeparableConv2d
-from .normalizations import get_norm2d
+from rootstats.ml.utils.functions import get_padding_size
+from rootstats.ml.modules.activations import get_act
+from rootstats.ml.modules.convolutions import SeparableConv2d
+from rootstats.ml.modules.normalizations import get_norm2d
 
 
 class Xception(nn.Module):

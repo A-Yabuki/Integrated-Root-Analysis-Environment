@@ -1,0 +1,294 @@
+"""Dialogs for model-training options and optional structure export."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGroupBox,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QSpinBox,
+    QVBoxLayout,
+)
+
+from annotator.i18n import tr
+
+
+class ModelSettingsDialog(QDialog):
+    """Edit architecture, runtime, and hyperparameter settings for one training run."""
+
+    def __init__(self, model_name: str, settings: dict[str, Any], parent=None) -> None:
+        super().__init__(parent)
+        self._model_name = model_name
+        self.setModal(True)
+        self.setWindowTitle(tr("training_details"))
+        layout = QVBoxLayout(self)
+
+        architecture_box = QGroupBox(tr("model_details"))
+        architecture_form = QFormLayout(architecture_box)
+        architecture = settings.get("architecture", {})
+        self._mid_layers = QSpinBox()
+        self._mid_layers.setRange(1, 32)
+        self._mid_layers.setValue(int(architecture.get("mid_layer_num", 16)))
+        self._mid_stride = QComboBox()
+        for value in (8, 16, 32):
+            self._mid_stride.addItem(str(value), value)
+        self._mid_stride.setCurrentIndex(max(0, self._mid_stride.findData(int(architecture.get("mid_layer_scale", 16)))))
+        self._image_size = QSpinBox()
+        self._image_size.setRange(32, 4096)
+        self._image_size.setSingleStep(16)
+        self._image_size.setValue(int(architecture.get("image_size", 224)))
+        self._normalization = QComboBox()
+        self._normalization.addItem(tr("normalization_instance"), "instance")
+        self._normalization.addItem(tr("normalization_batch"), "batch")
+        self._normalization.setCurrentIndex(max(0, self._normalization.findData(architecture.get("normalization", "batch"))))
+        self._activation = QComboBox()
+        for label, value in (
+            ("ReLU", "relu"),
+            ("Leaky ReLU", "leaky_relu"),
+            ("GELU", "gelu"),
+            ("PReLU", "prelu"),
+            ("Tanh", "tanh"),
+            ("TanhExp", "tanhexp"),
+        ):
+            self._activation.addItem(label, value)
+        self._activation.setCurrentIndex(max(0, self._activation.findData(architecture.get("activation", "relu"))))
+        self._mid_layers_caption = QLabel(tr("mid_layers"))
+        self._mid_stride_caption = QLabel(tr("mid_stride"))
+        self._image_size_caption = QLabel(tr("model_image_size"))
+        self._normalization_caption = QLabel(tr("normalization"))
+        self._activation_caption = QLabel(tr("activation"))
+        architecture_form.addRow(self._mid_layers_caption, self._mid_layers)
+        architecture_form.addRow(self._mid_stride_caption, self._mid_stride)
+        architecture_form.addRow(self._normalization_caption, self._normalization)
+        architecture_form.addRow(self._activation_caption, self._activation)
+        architecture_form.addRow(self._image_size_caption, self._image_size)
+        self._update_visible_fields()
+        layout.addWidget(architecture_box)
+
+        runtime_box = QGroupBox(tr("runtime_settings"))
+        runtime_form = QFormLayout(runtime_box)
+        self._batch_size = QSpinBox()
+        self._batch_size.setRange(1, 1024)
+        self._batch_size.setValue(int(settings.get("batch_size", 4)))
+        self._device_mode = QComboBox()
+        self._device_mode.addItem(tr("cpu"), "cpu")
+        self._device_mode.addItem(tr("gpu"), "cuda")
+        self._device_mode.setCurrentIndex(max(0, self._device_mode.findData(settings.get("device", "cpu"))))
+        self._gpu_list = QListWidget()
+        self._gpu_list.setMaximumHeight(96)
+        self._populate_gpus(settings.get("gpu_ids", []))
+        self._device_mode.currentIndexChanged.connect(self._update_gpu_enabled)
+        self._update_gpu_enabled()
+        runtime_form.addRow(tr("batch_size"), self._batch_size)
+        runtime_form.addRow(tr("compute_device"), self._device_mode)
+        runtime_form.addRow(tr("selected_gpus"), self._gpu_list)
+        layout.addWidget(runtime_box)
+
+        optimization_box = QGroupBox(tr("optimization_settings"))
+        optimization_form = QFormLayout(optimization_box)
+        optimizer_options = settings.get("optimizer_options", {})
+        scheduler_options = settings.get("scheduler_options", {})
+        self._optimizer = QComboBox()
+        self._optimizer.addItem("AdamW", "AdamW")
+        self._optimizer.addItem("SGD", "SGD")
+        self._optimizer.setCurrentIndex(max(0, self._optimizer.findData(settings.get("optimizer_method", "AdamW"))))
+        self._learning_rate = self._decimal_spin(1e-8, 10.0, float(optimizer_options.get("lr", 1e-3)))
+        self._weight_decay = self._decimal_spin(0.0, 10.0, float(optimizer_options.get("weight_decay", 0.05)))
+        self._momentum = self._decimal_spin(0.0, 0.9999, float(optimizer_options.get("momentum", 0.9)))
+        self._scheduler = QComboBox()
+        self._scheduler.addItem(tr("scheduler_none"), None)
+        self._scheduler.addItem("StepLR", "StepLR")
+        self._scheduler.addItem("CosineAnnealingLR", "CosineAnnealingLR")
+        self._scheduler.setCurrentIndex(max(0, self._scheduler.findData(settings.get("scheduler_method"))))
+        self._scheduler_step = QSpinBox()
+        self._scheduler_step.setRange(1, 100_000)
+        self._scheduler_step.setValue(int(scheduler_options.get("step_size", 10)))
+        self._scheduler_gamma = self._decimal_spin(0.0001, 1.0, float(scheduler_options.get("gamma", 0.1)))
+        self._scheduler_tmax = QSpinBox()
+        self._scheduler_tmax.setRange(1, 100_000)
+        self._scheduler_tmax.setValue(int(scheduler_options.get("T_max", 50)))
+        self._early_stop = QCheckBox()
+        self._early_stop.setChecked(bool(settings.get("enable_earlystop", True)))
+        self._early_stop_patience = QSpinBox()
+        self._early_stop_patience.setRange(1, 10_000)
+        self._early_stop_patience.setValue(int(settings.get("earlystop_patience", 10)))
+        self._optimizer.currentIndexChanged.connect(self._update_optimizer_fields)
+        self._scheduler.currentIndexChanged.connect(self._update_scheduler_fields)
+        optimization_form.addRow(tr("optimizer"), self._optimizer)
+        optimization_form.addRow(tr("learning_rate"), self._learning_rate)
+        optimization_form.addRow(tr("weight_decay"), self._weight_decay)
+        self._momentum_caption = QLabel(tr("momentum"))
+        optimization_form.addRow(self._momentum_caption, self._momentum)
+        optimization_form.addRow(tr("scheduler"), self._scheduler)
+        self._scheduler_step_caption = QLabel(tr("scheduler_step"))
+        optimization_form.addRow(self._scheduler_step_caption, self._scheduler_step)
+        self._scheduler_gamma_caption = QLabel(tr("scheduler_gamma"))
+        optimization_form.addRow(self._scheduler_gamma_caption, self._scheduler_gamma)
+        self._scheduler_tmax_caption = QLabel(tr("scheduler_tmax"))
+        optimization_form.addRow(self._scheduler_tmax_caption, self._scheduler_tmax)
+        optimization_form.addRow(tr("early_stopping"), self._early_stop)
+        optimization_form.addRow(tr("early_stop_patience"), self._early_stop_patience)
+        self._update_optimizer_fields()
+        self._update_scheduler_fields()
+        self._apply_tooltips()
+        layout.addWidget(optimization_box)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    @staticmethod
+    def _decimal_spin(minimum: float, maximum: float, value: float) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox()
+        spin.setRange(minimum, maximum)
+        spin.setDecimals(8)
+        spin.setSingleStep(max(value / 10, 0.0001))
+        spin.setValue(value)
+        return spin
+
+    def _populate_gpus(self, selected: list[int]) -> None:
+        try:
+            from rootstats.ml.run.builder import available_gpu_devices
+
+            devices = available_gpu_devices()
+        except Exception:
+            devices = []
+        for index, name in devices:
+            item = QListWidgetItem(f"GPU {index}: {name}")
+            item.setData(Qt.ItemDataRole.UserRole, index)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if index in selected else Qt.CheckState.Unchecked)
+            self._gpu_list.addItem(item)
+
+    def _update_visible_fields(self) -> None:
+        deeplab = self._model_name == "deeplabv3+"
+        for widget in (
+            self._mid_layers_caption,
+            self._mid_layers,
+            self._mid_stride_caption,
+            self._mid_stride,
+            self._normalization_caption,
+            self._normalization,
+            self._activation_caption,
+            self._activation,
+        ):
+            widget.setVisible(deeplab)
+        for widget in (self._image_size_caption, self._image_size):
+            widget.setVisible(not deeplab)
+
+    def _update_gpu_enabled(self) -> None:
+        self._gpu_list.setEnabled(self._device_mode.currentData() == "cuda")
+
+    def _update_optimizer_fields(self) -> None:
+        visible = self._optimizer.currentData() == "SGD"
+        self._momentum_caption.setVisible(visible)
+        self._momentum.setVisible(visible)
+
+    def _update_scheduler_fields(self) -> None:
+        method = self._scheduler.currentData()
+        step = method == "StepLR"
+        cosine = method == "CosineAnnealingLR"
+        for widget in (self._scheduler_step_caption, self._scheduler_step, self._scheduler_gamma_caption, self._scheduler_gamma):
+            widget.setVisible(step)
+        self._scheduler_tmax_caption.setVisible(cosine)
+        self._scheduler_tmax.setVisible(cosine)
+
+    def _apply_tooltips(self) -> None:
+        """Attach localized guidance to every advanced setting control."""
+        tooltips = (
+            ("tooltip_mid_layers", self._mid_layers_caption, self._mid_layers),
+            ("tooltip_mid_stride", self._mid_stride_caption, self._mid_stride),
+            ("tooltip_model_image_size", self._image_size_caption, self._image_size),
+            ("tooltip_normalization", self._normalization_caption, self._normalization),
+            ("tooltip_activation", self._activation_caption, self._activation),
+            ("tooltip_batch_size", self._batch_size),
+            ("tooltip_compute_device", self._device_mode),
+            ("tooltip_selected_gpus", self._gpu_list),
+            ("tooltip_optimizer", self._optimizer),
+            ("tooltip_learning_rate", self._learning_rate),
+            ("tooltip_weight_decay", self._weight_decay),
+            ("tooltip_momentum", self._momentum_caption, self._momentum),
+            ("tooltip_scheduler", self._scheduler),
+            ("tooltip_scheduler_step", self._scheduler_step_caption, self._scheduler_step),
+            ("tooltip_scheduler_gamma", self._scheduler_gamma_caption, self._scheduler_gamma),
+            ("tooltip_scheduler_tmax", self._scheduler_tmax_caption, self._scheduler_tmax),
+            ("tooltip_early_stopping", self._early_stop),
+            ("tooltip_early_stop_patience", self._early_stop_patience),
+        )
+        for key, *widgets in tooltips:
+            text = tr(key)
+            for widget in widgets:
+                widget.setToolTip(text)
+
+    def settings(self) -> dict[str, Any]:
+        """Return values ready for :class:`rootstats.ml.run.builder.TrainingConfig`."""
+        gpu_ids = [
+            int(self._gpu_list.item(row).data(Qt.ItemDataRole.UserRole))
+            for row in range(self._gpu_list.count())
+            if self._gpu_list.item(row).checkState() == Qt.CheckState.Checked
+        ]
+        architecture = (
+            {
+                "mid_layer_num": self._mid_layers.value(),
+                "mid_layer_scale": int(self._mid_stride.currentData()),
+                "normalization": str(self._normalization.currentData()),
+                "activation": str(self._activation.currentData()),
+            }
+            if self._model_name == "deeplabv3+"
+            else {"image_size": self._image_size.value()}
+        )
+        optimizer = str(self._optimizer.currentData())
+        optimizer_options: dict[str, float] = {"lr": self._learning_rate.value(), "weight_decay": self._weight_decay.value()}
+        if optimizer == "SGD":
+            optimizer_options["momentum"] = self._momentum.value()
+        scheduler = self._scheduler.currentData()
+        scheduler_options: dict[str, float | int] = {}
+        if scheduler == "StepLR":
+            scheduler_options = {"step_size": self._scheduler_step.value(), "gamma": self._scheduler_gamma.value()}
+        elif scheduler == "CosineAnnealingLR":
+            scheduler_options = {"T_max": self._scheduler_tmax.value()}
+        return {
+            "architecture": architecture,
+            "batch_size": self._batch_size.value(),
+            "device": str(self._device_mode.currentData()),
+            "gpu_ids": gpu_ids,
+            "optimizer_method": optimizer,
+            "optimizer_options": optimizer_options,
+            "scheduler_method": scheduler,
+            "scheduler_options": scheduler_options,
+            "enable_earlystop": self._early_stop.isChecked(),
+            "earlystop_patience": self._early_stop_patience.value(),
+        }
+
+
+class ModelExportDialog(QDialog):
+    """Choose optional graph representations without crowding the training form."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setModal(True)
+        self.setWindowTitle(tr("model_structure_output"))
+        layout = QVBoxLayout(self)
+        self._onnx = QCheckBox(tr("export_onnx"))
+        self._onnx.setChecked(True)
+        self._tfevent = QCheckBox(tr("export_tfevent"))
+        self._tfevent.setChecked(True)
+        layout.addWidget(self._onnx)
+        layout.addWidget(self._tfevent)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def formats(self) -> tuple[bool, bool]:
+        return self._onnx.isChecked(), self._tfevent.isChecked()
