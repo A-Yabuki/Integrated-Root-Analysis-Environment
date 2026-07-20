@@ -1,5 +1,4 @@
 from enum import IntEnum
-from numbers import Rational
 from typing import Any
 
 import cv2
@@ -56,31 +55,72 @@ _orientation_dict = {
 }
 
 
-def get_dpi(x_res: float | None, y_res: float | None, unit: ResolutionUnit) -> tuple[float, float]:
-    if x_res is None or y_res is None:
+def get_dpi(
+    x_res: float | None,
+    y_res: float | None,
+    unit: ResolutionUnit | None,
+) -> tuple[float, float] | tuple[None, None]:
+    """Convert image resolution metadata to dots per inch.
+
+    Parameters
+    ----------
+    x_res, y_res:
+        Horizontal and vertical resolution values from image metadata.
+    unit:
+        Unit used by the resolution values.
+
+    Returns
+    -------
+    tuple[float, float] or tuple[None, None]
+        Horizontal and vertical DPI, or two ``None`` values when either
+        resolution value is unavailable.
+    """
+    if x_res is None or y_res is None or unit is None:
         return None, None
-    scale = 1
+    scale = 1.0
     match unit:
         case ResolutionUnit.Centimeters:
             # pixels/cm -> pixels/inch
             scale = 2.54
         case ResolutionUnit.Inches:
-             # inch
+            # pixels/inch needs no conversion.
             pass
         case _:
-            # In general, default is "inches".
-            pass
-    
+            return None, None
+
     x_dpi = x_res * scale
     y_dpi = y_res * scale
 
     return x_dpi, y_dpi
 
 
+def _dpi_from_pillow_info(value: Any) -> tuple[float, float] | tuple[None, None]:
+    """Normalize Pillow's format-specific ``dpi`` metadata.
 
-def read_meta(img_path: str) -> dict[str, Any]: 
+    Parameters
+    ----------
+    value:
+        Value stored in ``PIL.Image.info['dpi']``.
+
+    Returns
+    -------
+    tuple[float, float] or tuple[None, None]
+        Positive horizontal and vertical DPI values when available.
     """
-    Read metadata of an image using Pillow.
+    if not isinstance(value, (tuple, list)) or len(value) < 2:
+        return None, None
+    try:
+        x_dpi = float(value[0])
+        y_dpi = float(value[1])
+    except TypeError, ValueError, ZeroDivisionError:
+        return None, None
+    if x_dpi <= 0 or y_dpi <= 0:
+        return None, None
+    return x_dpi, y_dpi
+
+
+def read_meta(img_path: str) -> dict[str, Any]:
+    """Read metadata of an image using Pillow.
 
     Parameters
     ----------
@@ -89,28 +129,35 @@ def read_meta(img_path: str) -> dict[str, Any]:
 
     Returns
     -------
-    meta : dict[str, typing.Any]
+    dict[str, typing.Any]
+        Normalized image metadata.
     """
     with Image.open(img_path) as img:
         exif_data = img.getexif() or {}
-        tag_map = {ExifTags.TAGS.get(tag_id, tag_id): value for tag_id, value in exif_data.items()}
+        raw_orientation = exif_data.get(ExifTags.Base.Orientation)
+        raw_x_resolution = exif_data.get(ExifTags.Base.XResolution)
+        raw_y_resolution = exif_data.get(ExifTags.Base.YResolution)
+        raw_resolution_unit = exif_data.get(ExifTags.Base.ResolutionUnit)
 
-        raw_orientation = tag_map.get(ExifTags.Base.Orientation)
-        raw_x_resolution = tag_map.get(ExifTags.Base.XResolution)
-        raw_y_resolution = tag_map.get(ExifTags.Base.YResolution)        
-        raw_resolution_unit = tag_map.get(ExifTags.Base.ResolutionUnit)
-        
-        orientation = Orientation(raw_orientation) \
-            if raw_orientation in Orientation else Orientation.Original
+        try:
+            orientation = Orientation(raw_orientation)
+        except TypeError, ValueError:
+            orientation = Orientation.Original
 
-        resolution_unit = ResolutionUnit(raw_resolution_unit) \
-            if raw_resolution_unit in ResolutionUnit else ResolutionUnit.Inches
+        try:
+            resolution_unit = ResolutionUnit(raw_resolution_unit)
+        except TypeError, ValueError:
+            resolution_unit = None
 
         # Data type of EXIF value in PIL is Rational or IFD Rational, so convert to float
         x_resolution = float(raw_x_resolution) if raw_x_resolution is not None else None
         y_resolution = float(raw_y_resolution) if raw_y_resolution is not None else None
 
-        dpi = get_dpi(x_resolution, y_resolution, resolution_unit)
+        # Prefer an explicit format-level DPI value, then derive it from EXIF
+        # X/YResolution when a physical ResolutionUnit is available.
+        dpi = _dpi_from_pillow_info(img.info.get("dpi"))
+        if dpi == (None, None):
+            dpi = get_dpi(x_resolution, y_resolution, resolution_unit)
 
         meta = {
             _KEY_ORIENTATION: orientation,
@@ -213,7 +260,7 @@ class ImageMeta:
         return y_resolution
 
     @property
-    def resolution_unit(self) -> ResolutionUnit:
+    def resolution_unit(self) -> ResolutionUnit | None:
         unit = self._meta.get(self.__class__.key_resolution_unit, None)
         return unit
 

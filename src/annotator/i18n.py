@@ -29,7 +29,61 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "workspace_annotation": "アノテーション",
         "workspace_training": "モデル訓練",
         "workspace_inference": "モデル活用",
-        "workspace_analysis": "教師データ統計",
+        "workspace_analysis": "解析",
+        "analysis_profile": "解析テンプレート",
+        "analysis_profile_fine_root": "細根動態解析（推奨）",
+        "analysis_profile_generic": "汎用セマンティックセグメンテーション",
+        "analysis_settings": "解析設定…",
+        "root_classes": "根として扱うクラス",
+        "pixel_size_x_mm": "横方向の画素寸法 (mm/pixel)",
+        "pixel_size_y_mm": "縦方向の画素寸法 (mm/pixel)",
+        "minimum_component_area_mm2": "最小連結領域面積 (mm²)",
+        "timestamp_pattern": "日時抽出用の正規表現",
+        "timestamp_format": "日時形式",
+        "group_pattern": "系列グループ抽出用の正規表現",
+        "trend_method": "トレンド抽出",
+        "trend_window": "トレンド窓幅",
+        "trend_moving_average": "移動平均",
+        "trend_none": "使用しない",
+        "tooltip_root_classes": "複数選択したクラスを一つの根領域として解析します。",
+        "tooltip_pixel_size": "画像上の1画素が表す実寸をミリメートル単位で指定します。",
+        "calculate_pixel_size_from_dpi": "画像メタデータから画素寸法を計算",
+        "tooltip_calculate_pixel_size_from_dpi": (
+            "現在の対象画像のDPI、またはXResolution・YResolution・ResolutionUnitから横・縦方向の画素寸法を計算します。"
+        ),
+        "no_image_for_dpi": "解像度を読み取る対象画像がありません。先に画像フォルダを指定してください。",
+        "dpi_not_available": "{name} に利用可能なDPIまたは単位付き解像度メタデータがありません。",
+        "dpi_calibration_applied": (
+            "{name} のDPI (X={dpi_x}, Y={dpi_y}) から画素寸法を計算しました。\n"
+            "X={pixel_x} mm/pixel, Y={pixel_y} mm/pixel\n"
+            "DPIは印刷用の値の場合があるため、実寸スケールと一致するか確認してください。"
+        ),
+        "tooltip_minimum_component_area": "この投影面積より小さい連結領域をノイズとして除外します。0で無効です。",
+        "tooltip_timestamp_pattern": (
+            "ファイル名から日時文字列を取り出す正規表現です。最初のキャプチャグループを使用します。空欄なら日時を使用しません。"
+        ),
+        "tooltip_timestamp_format": "抽出した日時文字列を解釈するPython strptime形式です。例: %Y%m%d",
+        "tooltip_group_pattern": ("チューブや観察位置などをファイル名から取り出す正規表現です。最初のキャプチャグループを系列名として使用します。"),
+        "tooltip_trend_method": "生の計測値から表示用トレンドを抽出する方法です。CSVには生値も常に出力されます。",
+        "tooltip_trend_window": "移動平均に使用する観測数です。偶数の場合は次の奇数として計算します。",
+        "root_class_required": "細根解析では、根として扱うクラスを少なくとも1つ選択してください。",
+        "analysis_source": "解析対象",
+        "analysis_source_manual": "マニュアルラベル",
+        "analysis_source_prediction": "モデル推論結果",
+        "analysis_workspace_description": "入力元と解析テンプレートを選択します。細根解析では校正値に基づく根長、投影面積、トレンドを計算します。",
+        "image": "画像",
+        "series_group": "系列",
+        "capture_time": "撮影日時",
+        "root_length_mm": "根長 (mm)",
+        "projected_area_mm2": "投影面積 (mm²)",
+        "root_length_density": "根長/観察面積 (mm/cm²)",
+        "trend_root_length_mm": "根長トレンド (mm)",
+        "observation_index": "観測順",
+        "measurement": "計測値",
+        "fine_root_trend": "細根トレンド",
+        "fine_root_analysis_summary": "{images}画像　平均根長: {length} mm　平均投影面積: {area} mm²　平均面積率: {ratio}%",
+        "generic_analysis_summary": "{images}画像 / {pixels}画素を解析しました",
+        "export_analysis_csv": "解析結果CSVの保存先を選択",
         "model_use_setup": "共通モデル設定",
         "model_use_description": (
             "目的を選択してください。モデル評価と推論統計解析では教師ラベルを変更しません。"
@@ -188,7 +242,7 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "apply_preview_confirmation": "{count} 枚の推論結果をラベルとして保存します。続行しますか？",
         "inference_applied": "{count} 枚の推論結果を保存しました",
         "analysis_setup": "解析設定",
-        "run_analysis": "ラベル統計を計算",
+        "run_analysis": "解析を実行",
         "analysis_empty": "解析できるラベルがありません。",
         "analysis_complete": "{count} 枚のラベルを解析しました",
         "class_name": "クラス",
@@ -294,7 +348,66 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "workspace_annotation": "Annotation",
         "workspace_training": "Model training",
         "workspace_inference": "Model use",
-        "workspace_analysis": "Manual-label statistics",
+        "workspace_analysis": "Analysis",
+        "analysis_profile": "Analysis template",
+        "analysis_profile_fine_root": "Fine-root dynamics (recommended)",
+        "analysis_profile_generic": "General semantic segmentation",
+        "analysis_settings": "Analysis settings…",
+        "root_classes": "Classes treated as roots",
+        "pixel_size_x_mm": "Horizontal pixel size (mm/pixel)",
+        "pixel_size_y_mm": "Vertical pixel size (mm/pixel)",
+        "minimum_component_area_mm2": "Minimum component area (mm²)",
+        "timestamp_pattern": "Timestamp regular expression",
+        "timestamp_format": "Timestamp format",
+        "group_pattern": "Series-group regular expression",
+        "trend_method": "Trend extraction",
+        "trend_window": "Trend window",
+        "trend_moving_average": "Moving average",
+        "trend_none": "None",
+        "tooltip_root_classes": "Selected classes are combined into one root foreground for analysis.",
+        "tooltip_pixel_size": "Physical size represented by one image pixel, in millimetres.",
+        "calculate_pixel_size_from_dpi": "Calculate pixel size from image metadata",
+        "tooltip_calculate_pixel_size_from_dpi": (
+            "Calculate horizontal and vertical pixel sizes from DPI, or from XResolution, YResolution, and ResolutionUnit."
+        ),
+        "no_image_for_dpi": "There is no target image from which to read resolution metadata. Select an image folder first.",
+        "dpi_not_available": "{name} has no usable DPI or physically calibrated resolution metadata.",
+        "dpi_calibration_applied": (
+            "Calculated pixel dimensions from {name} DPI (X={dpi_x}, Y={dpi_y}).\n"
+            "X={pixel_x} mm/pixel, Y={pixel_y} mm/pixel\n"
+            "DPI can be print metadata, so verify it against a known physical scale."
+        ),
+        "tooltip_minimum_component_area": "Connected regions below this projected area are removed as noise. Use zero to disable filtering.",
+        "tooltip_timestamp_pattern": (
+            "Regular expression used to extract a timestamp from each filename. The first capture group is used; leave empty to disable timestamps."
+        ),
+        "tooltip_timestamp_format": "Python strptime format used to parse the extracted text, for example %Y%m%d.",
+        "tooltip_group_pattern": (
+            "Regular expression used to extract a tube, observation window, or other series ID from a filename. "
+            "The first capture group is used as the series name."
+        ),
+        "tooltip_trend_method": "Method used to extract a display trend. Raw measurements are always retained in CSV output.",
+        "tooltip_trend_window": "Number of observations in the moving average. Even values are increased to the next odd value.",
+        "root_class_required": "Select at least one class to treat as a root for fine-root analysis.",
+        "analysis_source": "Analysis source",
+        "analysis_source_manual": "Manual labels",
+        "analysis_source_prediction": "Model predictions",
+        "analysis_workspace_description": (
+            "Choose a mask source and analysis template. Fine-root analysis calculates calibrated root length, projected area, and trends."
+        ),
+        "image": "Image",
+        "series_group": "Series",
+        "capture_time": "Capture time",
+        "root_length_mm": "Root length (mm)",
+        "projected_area_mm2": "Projected area (mm²)",
+        "root_length_density": "Length / observed area (mm/cm²)",
+        "trend_root_length_mm": "Root-length trend (mm)",
+        "observation_index": "Observation",
+        "measurement": "Measurement",
+        "fine_root_trend": "Fine-root trend",
+        "fine_root_analysis_summary": "{images} images　Mean root length: {length} mm　Mean projected area: {area} mm²　Mean area ratio: {ratio}%",
+        "generic_analysis_summary": "Analyzed {images} images / {pixels} pixels",
+        "export_analysis_csv": "Select analysis CSV path",
         "model_use_setup": "Shared model setup",
         "model_use_description": (
             "Choose a purpose. Model evaluation and prediction statistics never modify manual labels. "
@@ -461,7 +574,7 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "apply_preview_confirmation": "Save inference results for {count} images as labels?",
         "inference_applied": "Saved inference results for {count} images",
         "analysis_setup": "Analysis setup",
-        "run_analysis": "Calculate label statistics",
+        "run_analysis": "Run analysis",
         "analysis_empty": "There are no labels to analyze.",
         "analysis_complete": "Analyzed {count} labels",
         "class_name": "Class",

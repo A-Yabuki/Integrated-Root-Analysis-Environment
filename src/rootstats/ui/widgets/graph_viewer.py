@@ -12,6 +12,7 @@ GraphViewer
     A Qt widget that displays the OnlineLineChart with interactive features
 """
 
+import numpy as np
 import pandas as pd
 from PySide6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis
 from PySide6.QtCore import Qt
@@ -19,8 +20,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from rootstats.utils.transfer import Packet
-
-from ..components.notif import QtUpdateNotifier
+from rootstats.ui.components.notif import QtUpdateNotifier
 
 
 class OnlineLineChart:
@@ -163,7 +163,8 @@ class OnlineLineChart:
         for y_name, series in self._seriesDict.items():
             y_values = df[y_name].values
             for x, y in zip(x_values, y_values):
-                series.append(x, y)
+                if np.isfinite(x) and np.isfinite(y):
+                    series.append(x, y)
 
         if self._data is None or self._data.empty or list(self._data.columns) != list(df.columns):
             self._data = df
@@ -176,8 +177,9 @@ class OnlineLineChart:
             if len(all_x) > 0:
                 self._axisX.setRange(min(all_x), max(all_x))
         values = self._data.iloc[:, 1:].to_numpy(dtype=float, copy=False)
-        if values.size:
-            low, high = float(values.min()), float(values.max())
+        finite_values = values[np.isfinite(values)]
+        if finite_values.size:
+            low, high = float(finite_values.min()), float(finite_values.max())
             if low == high:
                 padding = abs(low) * 0.1 or 1.0
                 low, high = low - padding, high + padding

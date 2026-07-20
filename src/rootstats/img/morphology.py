@@ -89,7 +89,7 @@ def extract_graph_from_skeleton(skeleton: npt.NDArray[np.uint8]) -> nx.Graph:
     nx.Graph
         Graph representation of the skeleton where:
         - Nodes are (y, x) coordinates of skeleton pixels
-        - Edges connect adjacent pixels with weight 1
+        - Edges connect adjacent pixels using Euclidean pixel distance
     """
     G = nx.Graph()
     points = np.column_stack(np.where(skeleton > 0))  # returns (y, x) coordinates
@@ -102,7 +102,11 @@ def extract_graph_from_skeleton(skeleton: npt.NDArray[np.uint8]) -> nx.Graph:
         ]
 
         for neighbor_y, neighbor_x in neighbors:
-            G.add_edge((y, x), (neighbor_y, neighbor_x), weight=1)
+            G.add_edge(
+                (y, x),
+                (neighbor_y, neighbor_x),
+                weight=float(np.hypot(neighbor_y - y, neighbor_x - x)),
+            )
 
     return G
 
@@ -149,7 +153,18 @@ def measure_component_lengths(G: nx.Graph) -> list[dict]:
 
 
 def measure_graph_length(G: nx.Graph) -> tuple[float, float]:
-    """Calculate the length of the graph"""
+    """Calculate total and longest-path skeleton lengths.
+
+    Parameters
+    ----------
+    G : nx.Graph
+        Weighted skeleton graph.
+
+    Returns
+    -------
+    tuple[float, float]
+        Total edge length and longest shortest-path length in pixel units.
+    """
     total_length = sum(nx.get_edge_attributes(G, "weight").values())
 
     # calculate the longest path (maximum distance between all nodes)

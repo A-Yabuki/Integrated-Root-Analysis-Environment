@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 import scipy as scipy
 
-from .exceptions import UnsuitableSolutionException
+from rootstats.logic.exceptions import UnsuitableSolutionException
 
 
 def l1_trend(y: npt.NDArray[np.float32], vlambda: float = 0.05, debug: bool = False) -> npt.NDArray[np.float32]:

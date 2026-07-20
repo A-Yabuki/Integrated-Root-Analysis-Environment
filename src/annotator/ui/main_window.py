@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -40,9 +41,10 @@ from annotator.app_logging import ApplicationLogger
 from annotator.classes import ClassDefinition, load_classes
 from annotator.i18n import current_language, set_language, tr
 from annotator.mask_ops import ToolKind, copy_mask_from_previous
-from annotator.project import AnnotationProject
-from annotator.project_registry import ProjectProfile, ProjectRegistry
+from annotator.project import IMAGE_EXTENSIONS, AnnotationProject
+from annotator.project_registry import ProjectAnalysisSettings, ProjectProfile, ProjectRegistry
 from annotator.script_plugins import ScriptInvocation, ScriptPlugin, ScriptPluginRegistry, create_invocation
+from annotator.ui.analysis_settings import AnalysisSettingsDialog
 from annotator.ui.canvas import AnnotationCanvas
 from annotator.ui.class_editor import ClassEditorDialog
 from annotator.ui.model_settings import ModelExportDialog, ModelSettingsDialog
@@ -69,6 +71,7 @@ class MainWindow(QMainWindow):
         self._project: AnnotationProject | None = None
         self._project_registry = ProjectRegistry(base_dir / "config")
         self._project_form_classes: list[ClassDefinition] = []
+        self._project_analysis_settings = ProjectAnalysisSettings(profile="fine_root")
         self._current_index = -1
         self._dirty = False
         self._clean_mask: np.ndarray | None = None
@@ -87,6 +90,9 @@ class MainWindow(QMainWindow):
         self._inference_previews: dict[int, np.ndarray] = {}
         self._evaluation_result: Any | None = None
         self._inference_statistics_result: Any | None = None
+        self._analysis_result: Any | None = None
+        self._analysis_result_kind: str | None = None
+        self._analysis_result_source: str | None = None
         self._thumbnail_cache = ThumbnailCache(str(base_dir / ".thumbnail_cache"))
 
         self._canvas = AnnotationCanvas()
@@ -218,6 +224,12 @@ class MainWindow(QMainWindow):
         self._project_classes_summary = QLabel()
         self._project_edit_classes_button = QPushButton()
         self._project_edit_classes_button.clicked.connect(self._edit_project_classes)
+        self._project_analysis_profile_combo = QComboBox()
+        self._project_analysis_profile_combo.addItem("", "fine_root")
+        self._project_analysis_profile_combo.addItem("", "generic")
+        self._project_analysis_profile_combo.currentIndexChanged.connect(self._on_analysis_profile_changed)
+        self._project_analysis_settings_button = QPushButton()
+        self._project_analysis_settings_button.clicked.connect(self._edit_analysis_settings)
         self._project_save_button = QPushButton()
         self._project_save_button.clicked.connect(self._save_project_profile)
         self._project_active_status = QLabel()
@@ -225,6 +237,7 @@ class MainWindow(QMainWindow):
         self._project_image_dir_caption = QLabel()
         self._project_label_dir_caption = QLabel()
         self._project_classes_caption = QLabel()
+        self._project_analysis_profile_caption = QLabel()
         image_row = QHBoxLayout()
         image_row.addWidget(self._project_image_dir_edit)
         image_row.addWidget(self._project_image_browse_button)
@@ -234,10 +247,14 @@ class MainWindow(QMainWindow):
         class_row = QHBoxLayout()
         class_row.addWidget(self._project_classes_summary)
         class_row.addWidget(self._project_edit_classes_button)
+        analysis_row = QHBoxLayout()
+        analysis_row.addWidget(self._project_analysis_profile_combo)
+        analysis_row.addWidget(self._project_analysis_settings_button)
         form.addRow(self._project_name_caption, self._project_name_edit)
         form.addRow(self._project_image_dir_caption, image_row)
         form.addRow(self._project_label_dir_caption, label_row)
         form.addRow(self._project_classes_caption, class_row)
+        form.addRow(self._project_analysis_profile_caption, analysis_row)
         layout.addWidget(self._saved_projects_box)
         layout.addWidget(self._project_settings_box)
         layout.addWidget(self._project_save_button)
@@ -440,27 +457,58 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_analysis_workspace(self) -> QWidget:
-        """Construct the manual-label statistics page.
+        """Construct the profile-aware segmentation analysis page.
 
         Returns
         -------
         QWidget
-            Manual-label analysis controls and table.
+            Generic and fine-root analysis controls, chart, and table.
         """
         page = QWidget()
         layout = QVBoxLayout(page)
         self._analysis_box = QGroupBox()
+        analysis_form = QFormLayout(self._analysis_box)
+        self._analysis_source_caption = QLabel()
+        self._analysis_source_combo = QComboBox()
+        self._analysis_source_combo.addItem("", "manual")
+        self._analysis_source_combo.addItem("", "prediction")
+        self._analysis_source_combo.currentIndexChanged.connect(lambda _index: self._reset_analysis_result())
+        self._analysis_mode_caption = QLabel()
+        self._analysis_mode_combo = QComboBox()
+        self._analysis_mode_combo.addItem("", "fine_root")
+        self._analysis_mode_combo.addItem("", "generic")
+        self._analysis_mode_combo.currentIndexChanged.connect(self._update_analysis_mode_visibility)
+        analysis_form.addRow(self._analysis_source_caption, self._analysis_source_combo)
+        analysis_form.addRow(self._analysis_mode_caption, self._analysis_mode_combo)
         self._analysis_description = QLabel()
         self._analysis_description.setWordWrap(True)
+        self._analysis_summary = QLabel()
+        self._analysis_summary.setWordWrap(True)
         self._analysis_run_button = QPushButton()
         self._analysis_run_button.clicked.connect(self._run_label_analysis)
+        self._analysis_export_button = QPushButton()
+        self._analysis_export_button.setEnabled(False)
+        self._analysis_export_button.clicked.connect(self._export_analysis_result)
         self._analysis_table = QTableWidget(0, 4)
         self._analysis_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._analysis_table.setAlternatingRowColors(True)
+        analysis_buttons = QHBoxLayout()
+        analysis_buttons.addWidget(self._analysis_run_button)
+        analysis_buttons.addWidget(self._analysis_export_button)
+
+        self._analysis_graph_box = QGroupBox()
+        self._analysis_notifier = QtUpdateNotifier()
+        self._analysis_chart = OnlineLineChart(tr("observation_index"), tr("measurement"), tr("fine_root_trend"))
+        self._analysis_graph = GraphViewer(self._analysis_notifier, self._analysis_chart, self._analysis_graph_box)
+        graph_layout = QVBoxLayout(self._analysis_graph_box)
+        graph_layout.addWidget(self._analysis_graph)
         layout.addWidget(self._analysis_box)
         layout.addWidget(self._analysis_description)
-        layout.addWidget(self._analysis_run_button)
+        layout.addLayout(analysis_buttons)
+        layout.addWidget(self._analysis_summary)
+        layout.addWidget(self._analysis_graph_box)
         layout.addWidget(self._analysis_table, stretch=1)
+        self._update_analysis_mode_visibility()
         return page
 
     def _build_actions(self) -> None:
@@ -676,6 +724,10 @@ class MainWindow(QMainWindow):
         self._project_image_dir_caption.setText(tr("image_folder"))
         self._project_label_dir_caption.setText(tr("label_folder"))
         self._project_classes_caption.setText(tr("class_summary"))
+        self._project_analysis_profile_caption.setText(tr("analysis_profile"))
+        self._project_analysis_profile_combo.setItemText(0, tr("analysis_profile_fine_root"))
+        self._project_analysis_profile_combo.setItemText(1, tr("analysis_profile_generic"))
+        self._project_analysis_settings_button.setText(tr("analysis_settings"))
         self._project_load_button.setText(tr("load_project"))
         self._project_new_button.setText(tr("new_project"))
         self._project_edit_classes_button.setText(tr("edit_classes"))
@@ -728,10 +780,18 @@ class MainWindow(QMainWindow):
         self._inference_load_button.setText(tr("load_model"))
         self._inference_preview_button.setText(tr("run_preview"))
         self._inference_apply_button.setText(tr("apply_preview"))
-        self._analysis_box.setTitle(tr("manual_statistics_setup"))
-        self._analysis_description.setText(tr("manual_statistics_description"))
+        self._analysis_box.setTitle(tr("analysis_setup"))
+        self._analysis_source_caption.setText(tr("analysis_source"))
+        self._analysis_source_combo.setItemText(0, tr("analysis_source_manual"))
+        self._analysis_source_combo.setItemText(1, tr("analysis_source_prediction"))
+        self._analysis_mode_caption.setText(tr("analysis_profile"))
+        self._analysis_mode_combo.setItemText(0, tr("analysis_profile_fine_root"))
+        self._analysis_mode_combo.setItemText(1, tr("analysis_profile_generic"))
+        self._analysis_description.setText(tr("analysis_workspace_description"))
         self._analysis_run_button.setText(tr("run_analysis"))
-        self._analysis_table.setHorizontalHeaderLabels([tr("class_name"), tr("labeled_pixels"), tr("area_ratio"), tr("images_present")])
+        self._analysis_export_button.setText(tr("export_csv"))
+        self._analysis_graph_box.setTitle(tr("fine_root_trend"))
+        self._update_analysis_table_headers()
         self._refresh_project_overview()
         self._refresh_inference_workspace()
         self._update_progress_label()
@@ -798,6 +858,12 @@ class MainWindow(QMainWindow):
             self._project_form_classes = load_classes(self._base_dir / "config" / "classes.example.json")
         except Exception:
             self._project_form_classes = [ClassDefinition(id=0, name="background", value=0, weight=1, ignore=False, color="#000000")]
+        root_values = tuple(item.value for item in self._project_form_classes[1:] if not item.ignore)
+        self._project_analysis_settings = ProjectAnalysisSettings(profile="fine_root", root_class_values=root_values)
+        self._project_analysis_profile_combo.blockSignals(True)
+        self._project_analysis_profile_combo.setCurrentIndex(0)
+        self._project_analysis_profile_combo.blockSignals(False)
+        self._analysis_mode_combo.setCurrentIndex(0)
         self._project_name_edit.clear()
         self._project_image_dir_edit.clear()
         self._project_label_dir_edit.clear()
@@ -822,6 +888,11 @@ class MainWindow(QMainWindow):
         dialog = ClassEditorDialog(self._project_form_classes, self)
         if dialog.exec() == dialog.DialogCode.Accepted:
             self._project_form_classes = dialog.classes()
+            available_values = {item.value for item in self._project_form_classes}
+            root_values = tuple(value for value in self._project_analysis_settings.root_class_values if value in available_values)
+            if self._project_analysis_settings.profile == "fine_root" and not root_values:
+                root_values = tuple(item.value for item in self._project_form_classes[1:] if not item.ignore)
+            self._project_analysis_settings = replace(self._project_analysis_settings, root_class_values=root_values)
             self._update_project_class_summary()
             if self._project is not None:
                 self._project.classes = list(self._project_form_classes)
@@ -830,11 +901,76 @@ class MainWindow(QMainWindow):
                 self._inference_assistant = None
                 self._inference_previews.clear()
                 self._reset_model_use_results()
+                self._reset_analysis_result()
                 self._refresh_inference_workspace()
                 self._populate_class_list()
                 if self._current_index >= 0:
                     self._load_entry(self._current_index)
                 self._logger.info("Updated project classes in the editor")
+
+    def _on_analysis_profile_changed(self) -> None:
+        """Synchronize the project analysis profile with its selector."""
+        profile = str(self._project_analysis_profile_combo.currentData())
+        if profile:
+            if profile == "fine_root" and not self._project_analysis_settings.root_class_values:
+                root_values = tuple(item.value for item in self._project_form_classes[1:] if not item.ignore)
+                self._project_analysis_settings = replace(self._project_analysis_settings, root_class_values=root_values)
+            self._project_analysis_settings = replace(self._project_analysis_settings, profile=profile)
+            self._analysis_mode_combo.setCurrentIndex(max(0, self._analysis_mode_combo.findData(profile)))
+
+    def _edit_analysis_settings(self) -> None:
+        """Open project-level calibration and fine-root analysis settings."""
+        profile = str(self._project_analysis_profile_combo.currentData())
+        settings = replace(self._project_analysis_settings, profile=profile)
+        dialog = AnalysisSettingsDialog(
+            self._project_form_classes,
+            settings,
+            self,
+            sample_image_path=self._analysis_sample_image_path(),
+        )
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        self._project_analysis_settings = dialog.settings()
+        self._project_analysis_profile_combo.blockSignals(True)
+        self._project_analysis_profile_combo.setCurrentIndex(
+            max(0, self._project_analysis_profile_combo.findData(self._project_analysis_settings.profile))
+        )
+        self._project_analysis_profile_combo.blockSignals(False)
+        self._analysis_mode_combo.setCurrentIndex(max(0, self._analysis_mode_combo.findData(self._project_analysis_settings.profile)))
+        self._reset_analysis_result()
+        self._logger.info(
+            "Updated project analysis settings: "
+            f"profile={self._project_analysis_settings.profile}, "
+            f"pixel_size=({self._project_analysis_settings.pixel_size_x_mm}, "
+            f"{self._project_analysis_settings.pixel_size_y_mm}) mm/pixel"
+        )
+
+    def _analysis_sample_image_path(self) -> Path | None:
+        """Select the most relevant project image for DPI calibration.
+
+        Returns
+        -------
+        pathlib.Path or None
+            Current image when it belongs to the configured image directory,
+            otherwise the first supported image in that directory.
+        """
+        image_dir_text = self._project_image_dir_edit.text().strip()
+        if not image_dir_text:
+            return None
+        image_dir = Path(image_dir_text)
+        if not image_dir.is_dir():
+            return None
+        if self._project is not None and 0 <= self._current_index < len(self._project.entries):
+            current = self._project.entries[self._current_index].image_path
+            try:
+                if current.parent.resolve() == image_dir.resolve():
+                    return current
+            except OSError:
+                pass
+        return next(
+            (path for path in sorted(image_dir.iterdir()) if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS),
+            None,
+        )
 
     def _update_project_class_summary(self) -> None:
         """Display the number of classes currently defined in the form."""
@@ -866,7 +1002,10 @@ class MainWindow(QMainWindow):
             raise ValueError("The label directory is not a directory.")
         if not self._project_form_classes:
             raise ValueError("At least one class is required.")
-        return ProjectProfile(name, image_dir, label_dir, tuple(self._project_form_classes))
+        analysis = replace(self._project_analysis_settings, profile=str(self._project_analysis_profile_combo.currentData()))
+        if analysis.profile == "fine_root" and not analysis.root_class_values:
+            raise ValueError(tr("root_class_required"))
+        return ProjectProfile(name, image_dir, label_dir, tuple(self._project_form_classes), analysis)
 
     def _save_project_profile(self) -> None:
         """Validate, persist, and activate the project form."""
@@ -899,6 +1038,11 @@ class MainWindow(QMainWindow):
         self._project_image_dir_edit.setText(str(profile.image_dir))
         self._project_label_dir_edit.setText(str(profile.label_dir))
         self._project_form_classes = list(profile.classes)
+        self._project_analysis_settings = profile.analysis
+        self._project_analysis_profile_combo.blockSignals(True)
+        self._project_analysis_profile_combo.setCurrentIndex(max(0, self._project_analysis_profile_combo.findData(profile.analysis.profile)))
+        self._project_analysis_profile_combo.blockSignals(False)
+        self._analysis_mode_combo.setCurrentIndex(max(0, self._analysis_mode_combo.findData(profile.analysis.profile)))
         self._update_project_class_summary()
         try:
             self._load_project(profile.image_dir, profile.label_dir, list(profile.classes))
@@ -941,6 +1085,7 @@ class MainWindow(QMainWindow):
         self._inference_assistant = None
         self._inference_previews.clear()
         self._reset_model_use_results()
+        self._reset_analysis_result()
         self._populate_class_list()
         self._canvas.set_background_value(self._project.background_value())
         self._populate_file_list()
@@ -1145,6 +1290,7 @@ class MainWindow(QMainWindow):
         self._clean_mask = self._canvas.mask.copy()
         self._previous_mask = self._canvas.mask.copy()
         self._reset_model_use_results()
+        self._reset_analysis_result()
         self._refresh_file_list_item(self._current_index)
         self._update_progress_label()
         self.statusBar().showMessage(tr("saved", name=entry.label_path.name), 3000)
@@ -1200,6 +1346,7 @@ class MainWindow(QMainWindow):
         self._inference_assistant = None
         self._inference_previews.clear()
         self._reset_model_use_results()
+        self._reset_analysis_result()
         self._refresh_inference_workspace()
         self._populate_class_list()
         if self._current_index >= 0:
@@ -1228,6 +1375,7 @@ class MainWindow(QMainWindow):
             self._inference_assistant = assistant
             self._inference_previews.clear()
             self._reset_model_use_results()
+            self._reset_analysis_result()
             self._refresh_inference_workspace()
             self.statusBar().showMessage(tr("model_loaded", name=Path(model_path).name), 5000)
             self._logger.info(f"Loaded inference model: {model_path}")
@@ -1983,45 +2131,266 @@ class MainWindow(QMainWindow):
         count = len(self._inference_previews)
         self._inference_previews.clear()
         self._reset_model_use_results()
+        self._reset_analysis_result()
         self._update_progress_label()
         self._refresh_project_overview()
         self._logger.info(f"Applied {count} inference previews")
         self.statusBar().showMessage(tr("inference_applied", count=count), 5000)
 
+    def _update_analysis_mode_visibility(self) -> None:
+        """Adapt analysis result controls to the selected profile."""
+        selected = str(self._analysis_mode_combo.currentData())
+        if self._analysis_result_kind is not None and self._analysis_result_kind != selected:
+            self._reset_analysis_result()
+        fine_root = self._analysis_mode_combo.currentData() == "fine_root"
+        self._analysis_graph_box.setVisible(fine_root)
+        self._update_analysis_table_headers()
+
+    def _update_analysis_table_headers(self) -> None:
+        """Set result-table columns for the selected analysis profile."""
+        if self._analysis_mode_combo.currentData() == "fine_root":
+            headers = [
+                tr("image"),
+                tr("series_group"),
+                tr("capture_time"),
+                tr("root_length_mm"),
+                tr("projected_area_mm2"),
+                tr("area_ratio"),
+                tr("root_length_density"),
+                tr("trend_root_length_mm"),
+            ]
+        else:
+            headers = [tr("class_name"), tr("labeled_pixels"), tr("area_ratio"), tr("images_present")]
+        self._analysis_table.setColumnCount(len(headers))
+        self._analysis_table.setHorizontalHeaderLabels(headers)
+
+    def _collect_analysis_masks(self) -> list[tuple[Any, np.ndarray]]:
+        """Load masks from the selected manual or prediction source.
+
+        Returns
+        -------
+        list[tuple[Any, numpy.ndarray]]
+            Project entries paired with class-value masks.
+
+        Raises
+        ------
+        ValueError
+            If the selected source has no data or requires an unloaded model.
+        """
+        assert self._project is not None
+        source = str(self._analysis_source_combo.currentData())
+        if source == "manual":
+            entries = [entry for entry in self._project.entries if entry.is_labeled]
+            if not entries:
+                raise ValueError(tr("analysis_empty"))
+            return [(entry, self._project.load_mask(entry)) for entry in entries]
+        if self._inference_assistant is None:
+            raise ValueError(tr("model_not_loaded"))
+        self._validate_model_classes(self._inference_assistant)
+        return [(entry, self._inference_assistant.predict_mask(self._project.load_image(entry))) for entry in self._project.entries]
+
     def _run_label_analysis(self) -> None:
-        """Calculate area statistics from manually created masks."""
+        """Run the selected generic or fine-root analysis workflow."""
         if self._project is None:
             QMessageBox.information(self, tr("workspace_analysis"), tr("no_project"))
             return
-        labeled_entries = [entry for entry in self._project.entries if entry.is_labeled]
-        if not labeled_entries:
-            QMessageBox.information(self, tr("workspace_analysis"), tr("analysis_empty"))
-            return
 
         try:
-            from rootstats.ml.run.segmentation_analysis import summarize_segmentation_masks
-
-            result = summarize_segmentation_masks(
-                ((entry.image_path.name, self._project.load_mask(entry)) for entry in labeled_entries),
-                [item.value for item in self._project.classes],
-            )
-            classes = {item.value: item for item in self._project.classes}
-            self._analysis_table.setRowCount(len(result.classes))
-            for row, summary in enumerate(result.classes):
-                item = classes[summary.class_value]
-                values = (
-                    item.name,
-                    str(summary.pixels),
-                    f"{summary.ratio * 100:.2f}",
-                    str(summary.images_present),
+            masks = self._collect_analysis_masks()
+            mode = str(self._analysis_mode_combo.currentData())
+            if mode == "fine_root":
+                from rootstats.analysis import (
+                    AnalysisRecord,
+                    SpatialCalibration,
+                    analyze_fine_root_records,
+                    parse_capture_time,
+                    parse_group,
                 )
-                for column, value in enumerate(values):
-                    self._analysis_table.setItem(row, column, QTableWidgetItem(value))
-            self._logger.info(f"Analyzed {len(labeled_entries)} label images")
-            self.statusBar().showMessage(tr("analysis_complete", count=len(labeled_entries)), 5000)
+
+                settings = self._project_analysis_settings
+                if not settings.root_class_values:
+                    raise ValueError(tr("root_class_required"))
+                records = [
+                    AnalysisRecord(
+                        name=entry.image_path.name,
+                        mask=mask,
+                        captured_at=parse_capture_time(
+                            entry.image_path.name,
+                            settings.timestamp_pattern,
+                            settings.timestamp_format,
+                        ),
+                        group=parse_group(entry.image_path.name, settings.group_pattern),
+                    )
+                    for entry, mask in masks
+                ]
+                result = analyze_fine_root_records(
+                    records,
+                    root_class_values=settings.root_class_values,
+                    calibration=SpatialCalibration(settings.pixel_size_x_mm, settings.pixel_size_y_mm),
+                    minimum_component_area_mm2=settings.minimum_component_area_mm2,
+                    trend_method=settings.trend_method,
+                    trend_window=settings.trend_window,
+                )
+                self._populate_fine_root_analysis(result)
+            else:
+                from rootstats.ml.run.segmentation_analysis import summarize_segmentation_masks
+
+                result = summarize_segmentation_masks(
+                    ((entry.image_path.name, mask) for entry, mask in masks),
+                    [item.value for item in self._project.classes],
+                )
+                self._populate_generic_analysis(result)
+
+            self._analysis_result = result
+            self._analysis_result_kind = mode
+            self._analysis_result_source = str(self._analysis_source_combo.currentData())
+            self._analysis_export_button.setEnabled(True)
+            self._logger.info(f"Completed {mode} analysis for {len(masks)} images")
+            self.statusBar().showMessage(tr("analysis_complete", count=len(masks)), 5000)
         except Exception as exc:
-            self._logger.error("Label analysis failed", exc)
+            self._logger.error("Segmentation analysis failed", exc)
             QMessageBox.critical(self, tr("workspace_analysis"), str(exc))
+
+    def _populate_generic_analysis(self, result: Any) -> None:
+        """Render generic class-area statistics.
+
+        Parameters
+        ----------
+        result:
+            Segmentation statistics result.
+        """
+        assert self._project is not None
+        self._analysis_mode_combo.setCurrentIndex(max(0, self._analysis_mode_combo.findData("generic")))
+        self._update_analysis_table_headers()
+        classes = {item.value: item for item in self._project.classes}
+        self._analysis_table.setRowCount(len(result.classes))
+        for row, summary in enumerate(result.classes):
+            item = classes[summary.class_value]
+            values = (item.name, str(summary.pixels), f"{summary.ratio * 100:.2f}", str(summary.images_present))
+            for column, value in enumerate(values):
+                self._analysis_table.setItem(row, column, QTableWidgetItem(value))
+        self._analysis_summary.setText(tr("generic_analysis_summary", images=result.image_count, pixels=result.total_pixels))
+        self._analysis_graph_box.setVisible(False)
+
+    def _populate_fine_root_analysis(self, result: Any) -> None:
+        """Render physical fine-root metrics and their trend graph.
+
+        Parameters
+        ----------
+        result:
+            Fine-root analysis result.
+        """
+        import pandas as pd
+
+        self._analysis_mode_combo.setCurrentIndex(max(0, self._analysis_mode_combo.findData("fine_root")))
+        self._update_analysis_table_headers()
+        self._analysis_table.setRowCount(len(result.records))
+        for row, metric in enumerate(result.records):
+            values = (
+                metric.image_name,
+                metric.group,
+                metric.captured_at.isoformat(sep=" ") if metric.captured_at else "-",
+                f"{metric.root_length_mm:.4f}",
+                f"{metric.projected_area_mm2:.4f}",
+                f"{metric.area_ratio * 100:.4f}",
+                f"{metric.length_density_mm_per_cm2:.4f}",
+                f"{metric.trend_root_length_mm:.4f}",
+            )
+            for column, value in enumerate(values):
+                self._analysis_table.setItem(row, column, QTableWidgetItem(value))
+        self._analysis_summary.setText(
+            tr(
+                "fine_root_analysis_summary",
+                images=len(result.records),
+                length=f"{result.mean_root_length_mm:.4f}",
+                area=f"{result.mean_projected_area_mm2:.4f}",
+                ratio=f"{result.mean_area_ratio * 100:.4f}",
+            )
+        )
+        chart_data: dict[str, list[float]] = {tr("observation_index"): [float(index) for index in range(1, len(result.records) + 1)]}
+        groups = sorted({item.group for item in result.records})
+        for group in groups:
+            chart_data[f"{group}: {tr('root_length_mm')}"] = [item.root_length_mm if item.group == group else np.nan for item in result.records]
+            chart_data[f"{group}: {tr('trend_root_length_mm')}"] = [
+                item.trend_root_length_mm if item.group == group else np.nan for item in result.records
+            ]
+        frame = pd.DataFrame(chart_data)
+        self._analysis_chart.initialize(frame)
+        self._analysis_graph.setChart(self._analysis_chart.chart)
+        self._analysis_graph_box.setVisible(True)
+
+    def _export_analysis_result(self) -> None:
+        """Export the current generic or fine-root analysis as CSV."""
+        if self._analysis_result is None or self._project is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("export_analysis_csv"),
+            str(self._base_dir / "analysis.csv"),
+            tr("csv_files"),
+        )
+        if not path:
+            return
+        try:
+            from rootstats.analysis import write_analysis_metadata
+            from rootstats.ml.run.segmentation_analysis import write_csv_records
+
+            if self._analysis_result_kind == "fine_root":
+                records = [
+                    {
+                        "source": self._analysis_result_source,
+                        "image": item.image_name,
+                        "group": item.group,
+                        "captured_at": item.captured_at.isoformat() if item.captured_at else "",
+                        "root_pixels": item.root_pixels,
+                        "component_count": item.component_count,
+                        "root_length_mm": item.root_length_mm,
+                        "projected_area_mm2": item.projected_area_mm2,
+                        "area_ratio": item.area_ratio,
+                        "length_density_mm_per_cm2": item.length_density_mm_per_cm2,
+                        "trend_root_length_mm": item.trend_root_length_mm,
+                        "trend_projected_area_mm2": item.trend_projected_area_mm2,
+                    }
+                    for item in self._analysis_result.records
+                ]
+            else:
+                classes = {item.value: item.name for item in self._project.classes}
+                records = [
+                    {
+                        "source": self._analysis_result_source,
+                        "image": item.image_name,
+                        "class_id": item.class_value,
+                        "class_name": classes.get(item.class_value, str(item.class_value)),
+                        "pixels": item.pixels,
+                        "ratio": item.ratio,
+                    }
+                    for item in self._analysis_result.image_areas
+                ]
+            write_csv_records(path, records)
+            write_analysis_metadata(
+                path,
+                {
+                    "schema_version": 1,
+                    "project": self._project_name_edit.text().strip(),
+                    "profile": self._analysis_result_kind,
+                    "source": self._analysis_result_source,
+                    "analysis_settings": self._project_analysis_settings.to_dict(),
+                },
+            )
+            self._logger.info(f"Exported analysis CSV: {path}")
+            self.statusBar().showMessage(tr("csv_exported", path=path), 5000)
+        except Exception as exc:
+            self._logger.error("Analysis CSV export failed", exc)
+            QMessageBox.critical(self, tr("csv_export_error"), str(exc))
+
+    def _reset_analysis_result(self) -> None:
+        """Clear analysis output after project, labels, or settings change."""
+        self._analysis_result = None
+        self._analysis_result_kind = None
+        self._analysis_result_source = None
+        self._analysis_export_button.setEnabled(False)
+        self._analysis_summary.clear()
+        self._analysis_table.setRowCount(0)
 
     def _confirm_discard_changes(self) -> bool:
         """Ask whether unsaved canvas changes may be discarded.
