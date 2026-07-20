@@ -9,6 +9,7 @@ from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPen, QPixmap, QWheelEv
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView
 
 from annotator.i18n import tr
+from annotator.mask_history import MaskHistory
 from annotator.mask_ops import ToolKind, flood_fill_mask, overlay_mask, paint_disk, paint_line, run_grabcut, smart_select_region
 
 
@@ -34,6 +35,7 @@ class ViewState:
 
 class AnnotationCanvas(QGraphicsView):
     mask_changed = Signal()
+    history_changed = Signal(bool, bool)
     status_message = Signal(str)
 
     def __init__(self, parent=None) -> None:
@@ -46,6 +48,7 @@ class AnnotationCanvas(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
 
         self._state = ViewState()
+        self._history = MaskHistory()
         self._mode = InteractionMode.IDLE
         self._last_point: QPoint | None = None
         self._pixmap_item = QGraphicsPixmapItem()
@@ -65,10 +68,13 @@ class AnnotationCanvas(QGraphicsView):
         self._state.image_bgr = image_bgr
         self._state.mask = mask
         self._state.color_lut = color_lut
+        self._history.reset()
+        self._emit_history_changed()
         self._refresh_pixmap()
         self.fitInView(self._pixmap_item, Qt.AspectRatioMode.KeepAspectRatio)
 
     def set_tool(self, tool: ToolKind) -> None:
+        self._finish_mask_edit()
         self._state.current_tool = tool
         self._cancel_grabcut()
 
@@ -94,9 +100,38 @@ class AnnotationCanvas(QGraphicsView):
             self._refresh_pixmap()
 
     def replace_mask(self, mask: np.ndarray) -> None:
-        self._state.mask = mask
+        current = self._state.mask
+        if current is not None and current.shape != mask.shape:
+            raise ValueError(f"Replacement mask shape {mask.shape} does not match current mask shape {current.shape}.")
+        if current is not None:
+            self._history.begin(current)
+        self._state.mask = mask.copy()
+        self._refresh_pixmap()
+        self._finish_mask_edit()
+
+    def undo(self) -> None:
+        """Restore the previous mask state for the current image."""
+        if self._state.mask is None:
+            return
+        previous = self._history.undo(self._state.mask)
+        if previous is None:
+            return
+        self._state.mask = previous
         self._refresh_pixmap()
         self.mask_changed.emit()
+        self._emit_history_changed()
+
+    def redo(self) -> None:
+        """Restore the next mask state for the current image."""
+        if self._state.mask is None:
+            return
+        next_mask = self._history.redo(self._state.mask)
+        if next_mask is None:
+            return
+        self._state.mask = next_mask
+        self._refresh_pixmap()
+        self.mask_changed.emit()
+        self._emit_history_changed()
 
     def _refresh_pixmap(self) -> None:
         image = self._state.image_bgr
@@ -149,13 +184,14 @@ class AnnotationCanvas(QGraphicsView):
         if tool in (ToolKind.BRUSH, ToolKind.ERASER):
             self._mode = InteractionMode.DRAWING
             self._last_point = QPoint(*pos)
+            self._history.begin(self._state.mask)
             value = self._eraser_value() if tool == ToolKind.ERASER else self._state.current_value
             paint_disk(self._state.mask, pos, self._state.brush_radius, value)
             self._refresh_pixmap()
-            self.mask_changed.emit()
             return
 
         if tool == ToolKind.FLOOD_FILL:
+            self._history.begin(self._state.mask)
             flood_fill_mask(
                 self._state.image_bgr,
                 self._state.mask,
@@ -164,15 +200,16 @@ class AnnotationCanvas(QGraphicsView):
                 self._state.tolerance,
             )
             self._refresh_pixmap()
-            self.mask_changed.emit()
+            self._finish_mask_edit()
             self.status_message.emit(tr("applied_flood_fill"))
             return
 
         if tool == ToolKind.SMART_SELECT:
+            self._history.begin(self._state.mask)
             region = smart_select_region(self._state.image_bgr, pos, self._state.tolerance)
             self._state.mask[region] = self._state.current_value
             self._refresh_pixmap()
-            self.mask_changed.emit()
+            self._finish_mask_edit()
             self.status_message.emit(tr("applied_smart_select"))
             return
 
@@ -199,7 +236,6 @@ class AnnotationCanvas(QGraphicsView):
             )
             self._last_point = QPoint(*pos)
             self._refresh_pixmap()
-            self.mask_changed.emit()
             return
 
         super().mouseMoveEvent(event)
@@ -211,6 +247,8 @@ class AnnotationCanvas(QGraphicsView):
             self._cancel_grabcut()
             return
 
+        if self._mode == InteractionMode.DRAWING:
+            self._finish_mask_edit()
         self._mode = InteractionMode.IDLE
         self._last_point = None
         super().mouseReleaseEvent(event)
@@ -225,11 +263,23 @@ class AnnotationCanvas(QGraphicsView):
         y = int(rect.y())
         w = int(rect.width())
         h = int(rect.height())
+        self._history.begin(self._state.mask)
         region = run_grabcut(self._state.image_bgr, (x, y, w, h))
         self._state.mask[region] = self._state.current_value
         self._refresh_pixmap()
-        self.mask_changed.emit()
+        self._finish_mask_edit()
         self.status_message.emit(tr("applied_grabcut"))
+
+    def _finish_mask_edit(self) -> None:
+        if self._state.mask is None:
+            self._history.cancel()
+            return
+        if self._history.commit(self._state.mask):
+            self.mask_changed.emit()
+        self._emit_history_changed()
+
+    def _emit_history_changed(self) -> None:
+        self.history_changed.emit(self._history.can_undo, self._history.can_redo)
 
     def _cancel_grabcut(self) -> None:
         self._mode = InteractionMode.IDLE

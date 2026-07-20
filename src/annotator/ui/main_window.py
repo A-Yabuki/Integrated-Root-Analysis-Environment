@@ -63,6 +63,7 @@ class MainWindow(QMainWindow):
         self._project_form_classes: list[ClassDefinition] = []
         self._current_index = -1
         self._dirty = False
+        self._clean_mask: np.ndarray | None = None
         self._previous_mask = None
         self._inference_assistant: Any | None = None
         self._script_registry = ScriptPluginRegistry(base_dir / "config")
@@ -70,6 +71,7 @@ class MainWindow(QMainWindow):
         self._active_script_invocation: ScriptInvocation | None = None
         self._script_timeout_timer: QTimer | None = None
         self._script_timed_out = False
+        self._crop_tool: Any | None = None
         self._training_runner: Any | None = None
         self._training_poll_timer: QTimer | None = None
         self._training_settings = self._default_training_settings()
@@ -115,6 +117,7 @@ class MainWindow(QMainWindow):
         self._build_layout()
         self._canvas.status_message.connect(self.statusBar().showMessage)
         self._build_actions()
+        self._canvas.history_changed.connect(self._update_history_actions)
         self._build_toolbar()
         self._build_shortcuts()
         self._retranslate_ui()
@@ -409,6 +412,14 @@ class MainWindow(QMainWindow):
         self._save_action = QAction(self)
         self._save_action.triggered.connect(self._save_current_mask)
 
+        self._undo_action = QAction(self)
+        self._undo_action.setEnabled(False)
+        self._undo_action.triggered.connect(self._canvas.undo)
+
+        self._redo_action = QAction(self)
+        self._redo_action.setEnabled(False)
+        self._redo_action.triggered.connect(self._canvas.redo)
+
         self._prev_action = QAction(self)
         self._prev_action.triggered.connect(self._goto_previous)
 
@@ -430,6 +441,11 @@ class MainWindow(QMainWindow):
         self._register_script_action = QAction(self)
         self._register_script_action.triggered.connect(self._register_script_dialog)
 
+        self._crop_action = QAction(self)
+        self._crop_action.triggered.connect(self._show_crop_tool)
+        self._tools_menu = self.menuBar().addMenu("")
+        self._tools_menu.addAction(self._crop_action)
+
         self._language_menu = self.menuBar().addMenu("")
         language_group = QActionGroup(self)
         language_group.setExclusive(True)
@@ -447,6 +463,8 @@ class MainWindow(QMainWindow):
         for action in (
             self._open_project_action,
             self._save_action,
+            self._undo_action,
+            self._redo_action,
             self._prev_action,
             self._next_action,
             self._copy_prev_action,
@@ -454,6 +472,7 @@ class MainWindow(QMainWindow):
             self._load_model_action,
             self._infer_action,
             self._register_script_action,
+            self._crop_action,
         ):
             self.addAction(action)
 
@@ -481,6 +500,8 @@ class MainWindow(QMainWindow):
         for action in (
             self._open_project_action,
             self._save_action,
+            self._undo_action,
+            self._redo_action,
             self._copy_prev_action,
             self._prev_action,
             self._next_action,
@@ -508,6 +529,8 @@ class MainWindow(QMainWindow):
 
     def _build_shortcuts(self) -> None:
         self._save_action.setShortcut(QKeySequence.StandardKey.Save)
+        self._undo_action.setShortcut(QKeySequence.StandardKey.Undo)
+        self._redo_action.setShortcut(QKeySequence.StandardKey.Redo)
         self._prev_action.setShortcut(QKeySequence("A"))
         self._next_action.setShortcut(QKeySequence("D"))
         self._copy_prev_action.setShortcut(QKeySequence("C"))
@@ -548,6 +571,8 @@ class MainWindow(QMainWindow):
         action_text = {
             self._open_project_action: "open_project",
             self._save_action: "save",
+            self._undo_action: "undo",
+            self._redo_action: "redo",
             self._prev_action: "previous_image",
             self._next_action: "next_image",
             self._copy_prev_action: "copy_previous",
@@ -555,6 +580,7 @@ class MainWindow(QMainWindow):
             self._load_model_action: "load_model",
             self._infer_action: "run_inference",
             self._register_script_action: "register_script",
+            self._crop_action: "crop",
         }
         for action, key in action_text.items():
             action.setText(tr(key))
@@ -564,6 +590,7 @@ class MainWindow(QMainWindow):
         self._toolbar.setWindowTitle(tr("tools"))
         self._semi_auto_bar.setWindowTitle(tr("semi_automatic"))
         self._model_bar.setWindowTitle(tr("model_assistance"))
+        self._tools_menu.setTitle(tr("tools"))
         self._language_menu.setTitle(tr("language"))
         self._scripts_menu.setTitle(tr("scripts"))
         self._japanese_action.setText(tr("language_japanese"))
@@ -644,6 +671,8 @@ class MainWindow(QMainWindow):
     def _set_language(self, language: str) -> None:
         set_language(language)
         self._retranslate_ui()
+        if self._crop_tool is not None:
+            self._crop_tool.retranslate_ui()
 
     def _try_load_default_project(self) -> None:
         self._refresh_project_selector()
@@ -651,6 +680,16 @@ class MainWindow(QMainWindow):
 
     def _show_project_workspace(self) -> None:
         self._workspace_tabs.setCurrentIndex(0)
+
+    def _show_crop_tool(self) -> None:
+        """Show and focus the image crop utility window."""
+        if self._crop_tool is None:
+            from annotator.ui.crop_tool import CropTool
+
+            self._crop_tool = CropTool(self)
+        self._crop_tool.show()
+        self._crop_tool.raise_()
+        self._crop_tool.activateWindow()
 
     def _refresh_project_selector(self, selected_name: str | None = None) -> None:
         profiles = self._project_registry.list_profiles()
@@ -872,6 +911,7 @@ class MainWindow(QMainWindow):
         self._canvas.set_background_value(self._project.background_value())
         self._canvas.set_content(image, mask, self._project._color_lut)
         self._current_index = index
+        self._clean_mask = mask.copy()
         self._dirty = False
         self._image_label.setText(entry.image_path.name)
         self.statusBar().showMessage(tr("image_position", current=index + 1, total=len(self._project.entries), name=entry.image_path.name))
@@ -893,7 +933,13 @@ class MainWindow(QMainWindow):
         self._canvas.set_tool(kind)
 
     def _on_mask_changed(self) -> None:
-        self._dirty = True
+        mask = self._canvas.mask
+        self._dirty = self._clean_mask is None or mask is None or not np.array_equal(mask, self._clean_mask)
+
+    def _update_history_actions(self, can_undo: bool, can_redo: bool) -> None:
+        """Keep annotation history actions synchronized with the current image."""
+        self._undo_action.setEnabled(can_undo)
+        self._redo_action.setEnabled(can_redo)
 
     def _save_current_mask(self) -> None:
         if self._project is None or self._current_index < 0 or self._canvas.mask is None:
@@ -901,6 +947,7 @@ class MainWindow(QMainWindow):
         entry = self._project.entries[self._current_index]
         self._project.save_mask(entry, self._canvas.mask)
         self._dirty = False
+        self._clean_mask = self._canvas.mask.copy()
         self._previous_mask = self._canvas.mask.copy()
         self._reset_model_use_results()
         self._refresh_file_list_item(self._current_index)
@@ -1161,7 +1208,7 @@ class MainWindow(QMainWindow):
         if self._inference_assistant is None:
             self._inference_model_label.setText(tr("no_model_loaded"))
             return
-        self._inference_model_label.setText(self._inference_assistant.info.path.name)
+        self._inference_model_label.setText(f"{self._inference_assistant.info.path.name} ({self._inference_assistant.info.model_name})")
 
     def _edit_training_model_settings(self) -> None:
         model_name = str(self._training_model_combo.currentData())
@@ -1626,6 +1673,8 @@ class MainWindow(QMainWindow):
             self._refresh_file_list_item(index)
         if self._current_index in self._inference_previews:
             self._canvas.replace_mask(self._inference_previews[self._current_index])
+            if self._canvas.mask is not None:
+                self._clean_mask = self._canvas.mask.copy()
             self._dirty = False
         count = len(self._inference_previews)
         self._inference_previews.clear()

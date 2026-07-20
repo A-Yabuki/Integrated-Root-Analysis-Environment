@@ -1,221 +1,149 @@
-"""
-Image cropping tool with graphical user interface.
+"""GUI utility for cropping every image in a directory into patches."""
 
-This module provides a GUI tool for cropping images in a directory into smaller patches.
-It supports various image formats and allows users to specify source/destination directories
-and crop size through a simple interface.
-"""
+from __future__ import annotations
 
 import glob
 import os
-import cv2
 from functools import partial
-from typing import Optional
-from PySide6 import QtGui as Qtg, QtWidgets as Qtw
+
+import cv2
+from PySide6 import QtGui as Qtg
+from PySide6 import QtWidgets as Qtw
 from PySide6.QtCore import Qt
 
+from annotator.i18n import tr
 from rootstats.img import cv2ext, transforms
 
 
 def is_supported_image_format(filename: str) -> bool:
-    """
-    @todo: move to suitable place 
-    Check if the given filename has a supported image format extension.
-    
-    Parameters
-    ----------
-    filename : str
-        Name of the file to check
-        
-    Returns
-    -------
-    bool
-        True if the file extension is supported, False otherwise
-    """
-    ext = os.path.splitext(filename)[-1]
-    supported_ext = [".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"]
-    supported_ext.extend([str.upper(i) for i in supported_ext])
-    return ext in supported_ext
-    
+    """Return whether ``filename`` has an image extension supported by the tool."""
+    extension = os.path.splitext(filename)[-1].lower()
+    return extension in {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
+
+
+def crop_images(source_dir: str, destination_dir: str, crop_size: int) -> int:
+    """Crop supported images and return the number of patches written."""
+    if not os.path.isdir(source_dir):
+        raise ValueError("source_dir must be an existing directory")
+    if crop_size < 1:
+        raise ValueError("crop_size must be at least 1")
+
+    os.makedirs(destination_dir, exist_ok=True)
+    filepaths = [path for path in glob.iglob(os.path.join(source_dir, "*.*")) if is_supported_image_format(path)]
+    written = 0
+    for filepath in filepaths:
+        image = cv2ext.imread(filepath, cv2.IMREAD_UNCHANGED)
+        cropped_images = transforms.crop(image, crop_size, crop_size)
+        stem, extension = os.path.splitext(os.path.basename(filepath))
+        for index, cropped_image in enumerate(cropped_images):
+            output_path = os.path.join(destination_dir, f"{stem}_{index}{extension}")
+            cv2ext.imwrite(output_path, cropped_image)
+            written += 1
+    return written
+
 
 class CropTool(Qtw.QWidget):
-    """
-    GUI tool for cropping images into smaller patches.
-    
-    This widget provides a user interface for:
-    - Selecting source and destination directories
-    - Specifying crop size
-    - Processing multiple images in batch
-    - Supporting various image formats
-    
-    Parameters
-    ----------
-    parent : QWidget, optional
-        Parent widget
-    """
+    """Window for selecting directories and running batch image cropping."""
 
-    def __init__(self, parent: Optional[Qtw.QWidget]=None) -> None:
-        super().__init__(parent)
+    def __init__(self, parent: Qtw.QWidget | None = None) -> None:
+        super().__init__(parent, Qt.WindowType.Tool)
         self._setup_ui()
-    
+        self.retranslate_ui()
+
     def _setup_ui(self) -> None:
-        """
-        Set up the user interface components.
-        
-        Creates and arranges:
-        - Source directory selection
-        - Destination directory selection
-        - Crop size input
-        - Execute button
-        """
-        self.setWindowTitle("Crop Tool")
-        layout = Qtw.QVBoxLayout()
+        layout = Qtw.QVBoxLayout(self)
 
-        # Add source directory label
-        src_dir_layout = Qtw.QHBoxLayout()
-        self._src_dir_label = Qtw.QLabel("Source: ")
-        self._src_dir_label.setFixedSize(70, 22)
-
-        # Add source directory textedit
+        source_layout = Qtw.QHBoxLayout()
+        self._src_dir_label = Qtw.QLabel()
+        self._src_dir_label.setFixedWidth(110)
         self._src_dir_lineedit = Qtw.QLineEdit()
-        self._src_dir_lineedit.setFixedSize(300, 22)
-
-        # Add button to open folder browser dialog
-        self._src_dir_button = Qtw.QPushButton("..")
-        self._src_dir_button.setFixedSize(40, 24)
+        self._src_dir_lineedit.setMinimumWidth(300)
+        self._src_dir_button = Qtw.QPushButton("…")
+        self._src_dir_button.setFixedWidth(40)
         self._src_dir_button.clicked.connect(partial(self.set_text_to_lineedit, self._src_dir_lineedit))
+        source_layout.addWidget(self._src_dir_label)
+        source_layout.addWidget(self._src_dir_lineedit)
+        source_layout.addWidget(self._src_dir_button)
 
-        src_dir_layout.addWidget(self._src_dir_label)
-        src_dir_layout.addWidget(self._src_dir_lineedit)
-        src_dir_layout.addWidget(self._src_dir_button)
-
-        dst_dir_layout = Qtw.QHBoxLayout()
-
-        # Add dst directory label
-        self._dst_dir_label = Qtw.QLabel("Destination: ")
-        self._dst_dir_label.setFixedSize(70, 22)
-
-        # Add dst directory textedit
+        destination_layout = Qtw.QHBoxLayout()
+        self._dst_dir_label = Qtw.QLabel()
+        self._dst_dir_label.setFixedWidth(110)
         self._dst_dir_lineedit = Qtw.QLineEdit()
-        self._dst_dir_lineedit.setFixedSize(300, 22)
-
-        # Add button to open folder browser dialog
-        self._dst_dir_button = Qtw.QPushButton("..", self)
-        self._dst_dir_button.setFixedSize(40, 24)
+        self._dst_dir_lineedit.setMinimumWidth(300)
+        self._dst_dir_button = Qtw.QPushButton("…")
+        self._dst_dir_button.setFixedWidth(40)
         self._dst_dir_button.clicked.connect(partial(self.set_text_to_lineedit, self._dst_dir_lineedit))
+        destination_layout.addWidget(self._dst_dir_label)
+        destination_layout.addWidget(self._dst_dir_lineedit)
+        destination_layout.addWidget(self._dst_dir_button)
 
-        dst_dir_layout.addWidget(self._dst_dir_label)
-        dst_dir_layout.addWidget(self._dst_dir_lineedit)
-        dst_dir_layout.addWidget(self._dst_dir_button)
-
-        # Add crop size input field
-        crop_size_field_layout = Qtw.QHBoxLayout()
-        self._crop_size_label = Qtw.QLabel("Crop Size: ")
-        self._crop_size_label.setFixedSize(70, 22)
-
-        # Add crop size edit control
+        crop_size_layout = Qtw.QHBoxLayout()
+        self._crop_size_label = Qtw.QLabel()
+        self._crop_size_label.setFixedWidth(110)
         self._crop_size_edit = Qtw.QLineEdit()
-        self._crop_size_edit.setFixedSize(100, 22)
+        self._crop_size_edit.setFixedWidth(100)
         self._crop_size_edit.setAlignment(Qt.AlignmentFlag.AlignRight)
-
-        # Add input limit
-        int_validator = Qtg.QIntValidator()
-        self._crop_size_edit.setValidator(int_validator)
-
-        # Add run button
-        self._crop_exec_button = Qtw.QPushButton("Run")
+        validator = Qtg.QIntValidator(1, 1_000_000, self)
+        self._crop_size_edit.setValidator(validator)
+        self._crop_exec_button = Qtw.QPushButton()
         self._crop_exec_button.clicked.connect(self.run)
+        crop_size_layout.addWidget(self._crop_size_label)
+        crop_size_layout.addWidget(self._crop_size_edit)
+        crop_size_layout.addWidget(self._crop_exec_button)
+        crop_size_layout.addStretch(1)
 
-        # Set layout
-        crop_size_field_layout.addWidget(self._crop_size_label)
-        crop_size_field_layout.addWidget(self._crop_size_edit)
-        crop_size_field_layout.addWidget(self._crop_exec_button)
+        layout.addLayout(source_layout)
+        layout.addLayout(destination_layout)
+        layout.addLayout(crop_size_layout)
+        self.setMinimumSize(self.minimumSizeHint())
 
-        layout.addLayout(src_dir_layout)
-        layout.addLayout(dst_dir_layout)
-        layout.addLayout(crop_size_field_layout)
-        self.setLayout(layout)
-
-        # Set fixed size
-        self.setFixedSize(self.minimumSizeHint())
-
-        # Set tab order
         self.setTabOrder(self._src_dir_lineedit, self._src_dir_button)
         self.setTabOrder(self._src_dir_button, self._dst_dir_lineedit)
         self.setTabOrder(self._dst_dir_lineedit, self._dst_dir_button)
+        self.setTabOrder(self._dst_dir_button, self._crop_size_edit)
         self.setTabOrder(self._crop_size_edit, self._crop_exec_button)
 
+    def retranslate_ui(self) -> None:
+        """Apply the currently selected application language."""
+        self.setWindowTitle(tr("crop_tool_title"))
+        self._src_dir_label.setText(tr("crop_source"))
+        self._dst_dir_label.setText(tr("crop_destination"))
+        self._crop_size_label.setText(tr("crop_size"))
+        self._crop_exec_button.setText(tr("run"))
 
     def run(self) -> None:
-        """
-        Execute the image cropping operation.
-        
-        This method:
-        1. Validates input parameters
-        2. Processes each image in the source directory
-        3. Saves cropped patches to the destination directory
-        4. Shows completion message
-        """
-        src_path = self._src_dir_lineedit.text()
-        dir_path = self._src_dir_lineedit.text()
-        
-        if not os.path.exists(src_path):
+        """Validate the form and crop all supported source images."""
+        source_dir = self._src_dir_lineedit.text().strip()
+        destination_dir = self._dst_dir_lineedit.text().strip()
+        crop_size_text = self._crop_size_edit.text().strip()
+
+        if not os.path.isdir(source_dir):
+            self._show_warning(tr("crop_invalid_source"))
+            return
+        if not destination_dir:
+            self._show_warning(tr("crop_invalid_destination"))
+            return
+        if not crop_size_text.isnumeric() or int(crop_size_text) < 1:
+            self._show_warning(tr("crop_invalid_size"))
             return
 
-        if not os.path.exists(dir_path):
+        try:
+            count = crop_images(source_dir, destination_dir, int(crop_size_text))
+        except Exception as exc:
+            Qtw.QMessageBox.critical(self, tr("crop_tool_title"), tr("crop_failed", error=exc))
             return
-        
-        txt = self._crop_size_edit.text()
-        if not str.isnumeric(txt):
-            return
+        Qtw.QMessageBox.information(self, tr("crop_tool_title"), tr("crop_finished", count=count))
 
-        filepaths = [i for i in glob.iglob(f"{src_path}/*.*") if is_supported_image_format(i)]
-        crop_size = int(txt)
+    def _show_warning(self, message: str) -> None:
+        Qtw.QMessageBox.warning(self, tr("crop_tool_title"), message)
 
-        for filepath in filepaths:
-            # Read an image
-            image = cv2ext.imread(filepath, cv2.IMREAD_UNCHANGED)
-
-            # Crop
-            cropped_images = transforms.crop(image, crop_size, crop_size)
-            
-            # Write cropped images
-            file_name_without_ext, file_ext = os.path.splitext(filepath)
-            for i, image_cropped in enumerate(cropped_images):
-                cv2ext.imwrite(f"{file_name_without_ext}_{i}{file_ext}", image_cropped)
-
-        # show message box
-        msg_box = Qtw.QMessageBox(Qtw.QMessageBox.Information, "Info",  "Finish!", Qtw.QMessageBox.Ok, self)
-        msg_box.show()
-
-    def set_text_to_lineedit(self, textedit: Qtw.QLineEdit) -> None:
-        """
-        Set the selected directory path to the specified line edit.
-        
-        Parameters
-        ----------
-        textedit : QLineEdit
-            Line edit widget to update with selected path
-        """
-        selected_dirpath = self.show_folder_browser_dialog("Select Directory")
-        textedit.setText(selected_dirpath)
+    def set_text_to_lineedit(self, line_edit: Qtw.QLineEdit) -> None:
+        """Set a selected directory path on ``line_edit``."""
+        selected_path = self.show_folder_browser_dialog(tr("select_directory"))
+        if selected_path:
+            line_edit.setText(selected_path)
 
     def show_folder_browser_dialog(self, caption: str) -> str:
-        """
-        Show a folder selection dialog.
-        
-        Parameters
-        ----------
-        caption : str
-            Dialog window title
-            
-        Returns
-        -------
-        str
-            Selected directory path or empty string if cancelled
-        """
-        options = Qtw.QFileDialog.Options()
-        options |= Qtw.QFileDialog.ReadOnly
-        dirpath = Qtw.QFileDialog.getExistingDirectory(
-            self, caption, options=options)
-        return dirpath
+        """Show a read-only directory-selection dialog."""
+        options = Qtw.QFileDialog.Option.ReadOnly
+        return Qtw.QFileDialog.getExistingDirectory(self, caption, options=options)

@@ -1,8 +1,11 @@
+from types import SimpleNamespace
+
 import numpy as np
 import torch
 from torch import nn
 
-from rootstats.ml.run.inference import InferenceSession, TaskType
+from rootstats.ml.run import inference
+from rootstats.ml.run.inference import InferenceSession, TaskType, build_model_from_metadata
 
 
 class _ConstantSegmentationModel(nn.Module):
@@ -29,3 +32,31 @@ def test_segmentation_session_applies_normalization_and_class_values() -> None:
 
     assert prepared.shape == (1, 3, 3, 5)
     assert np.array_equal(mask, np.full((3, 5), 7, dtype=np.uint8))
+
+
+def test_checkpoint_metadata_selects_vit_instead_of_defaulting_to_deeplab(monkeypatch) -> None:
+    created: dict[str, object] = {}
+    expected_model = nn.Identity()
+
+    def create_model(model_name: str, num_classes: int, architecture: dict, image_size: int):
+        created["model_name"] = model_name
+        created["num_classes"] = num_classes
+        created["architecture"] = architecture
+        created["image_size"] = image_size
+        return expected_model
+
+    monkeypatch.setattr(inference, "create_segmentation_model", create_model)
+    meta = SimpleNamespace(
+        input=SimpleNamespace(classes=[object(), object(), object()], input_data=None),
+        model=SimpleNamespace(model="vit", architecture={"image_size": 384}),
+    )
+
+    model = build_model_from_metadata(meta)
+
+    assert model is expected_model
+    assert created == {
+        "model_name": "vit",
+        "num_classes": 3,
+        "architecture": {"image_size": 384},
+        "image_size": 384,
+    }

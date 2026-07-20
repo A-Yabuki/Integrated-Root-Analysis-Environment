@@ -19,8 +19,7 @@ from torch import nn
 
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.meta import TrainingMeta
-from rootstats.ml.modules.deeplabv3plus import DeepLabV3Plus
-from rootstats.ml.modules.vit import ViTSegmentation
+from rootstats.ml.run.builder import create_segmentation_model
 
 
 class TaskType(StrEnum):
@@ -125,30 +124,22 @@ class InferenceSession:
 def build_model_from_metadata(meta: TrainingMeta) -> nn.Module:
     """Create the segmentation model specified in training metadata.
 
-    This mirrors ``rootstats.ml.run.builder._create_model`` so checkpoint
-    inference cannot silently use a different network configuration.
+    This uses the same model factory as training so checkpoint inference cannot
+    silently use a different network configuration.
     """
     if meta.input is None or not meta.input.classes:
         raise ValueError("Checkpoint does not define output classes.")
 
-    num_classes = len(meta.input.classes)
     architecture: dict[str, Any] = meta.model.architecture
-    match meta.model.model:
-        case "deeplabv3+":
-            return DeepLabV3Plus(
-                num_class=num_classes,
-                mid_layers=architecture["mid_layer_num"],
-                mid_stride=architecture["mid_layer_scale"],
-                normalization=architecture["normalization"],
-                activation=architecture["activation"],
-            )
-        case "vit":
-            image_size = architecture.get("image_size")
-            if image_size is None and meta.input.input_data is not None:
-                image_size = max(meta.input.input_data.size)
-            return ViTSegmentation(num_classes=num_classes, image_size=int(image_size or 224))
-        case model_name:
-            raise ValueError(f"Unsupported checkpoint model: {model_name}")
+    image_size = architecture.get("image_size")
+    if image_size is None and meta.input.input_data is not None:
+        image_size = max(meta.input.input_data.size)
+    return create_segmentation_model(
+        meta.model.model,
+        len(meta.input.classes),
+        architecture,
+        int(image_size or 224),
+    )
 
 
 def _result_from_output(output: torch.Tensor, task: TaskType, class_values: tuple[int, ...] | None) -> InferenceResult:
