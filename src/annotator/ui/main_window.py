@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -47,10 +48,11 @@ from annotator.script_plugins import ScriptInvocation, ScriptPlugin, ScriptPlugi
 from annotator.ui.analysis_settings import AnalysisSettingsDialog
 from annotator.ui.canvas import AnnotationCanvas
 from annotator.ui.class_editor import ClassEditorDialog
-from annotator.ui.model_settings import ModelExportDialog, ModelSettingsDialog
+from annotator.ui.model_settings import ModelExportDialog, ModelSettingsDialog, ModelStructureDialog
 from rootstats.ui.components.notif import QtUpdateNotifier
 from rootstats.ui.components.thumbnail import ThumbnailCache
 from rootstats.ui.widgets.graph_viewer import GraphViewer, OnlineLineChart
+from rootstats.utils.cache import DiskCacheManager
 
 
 class MainWindow(QMainWindow):
@@ -90,6 +92,11 @@ class MainWindow(QMainWindow):
         self._inference_previews: dict[int, np.ndarray] = {}
         self._evaluation_result: Any | None = None
         self._inference_statistics_result: Any | None = None
+        self._model_prediction_cache = DiskCacheManager(base_dir / ".model_prediction_cache", cleanup_on_exit=True)
+        self._model_prediction_cache.clear_cache()
+        self._evaluation_prediction_indices: tuple[int, ...] = ()
+        self._statistics_prediction_indices: tuple[int, ...] = ()
+        self._last_model_prediction_indices: tuple[int, ...] = ()
         self._analysis_result: Any | None = None
         self._analysis_result_kind: str | None = None
         self._analysis_result_source: str | None = None
@@ -208,9 +215,12 @@ class MainWindow(QMainWindow):
         self._project_load_button.clicked.connect(self._load_selected_project)
         self._project_new_button = QPushButton()
         self._project_new_button.clicked.connect(self._new_project)
+        self._project_delete_button = QPushButton()
+        self._project_delete_button.clicked.connect(self._delete_selected_project)
         saved_layout.addWidget(self._project_selector)
         saved_layout.addWidget(self._project_load_button)
         saved_layout.addWidget(self._project_new_button)
+        saved_layout.addWidget(self._project_delete_button)
 
         self._project_settings_box = QGroupBox()
         form = QFormLayout(self._project_settings_box)
@@ -296,6 +306,8 @@ class MainWindow(QMainWindow):
         self._training_log.setReadOnly(True)
         self._training_export_button = QPushButton()
         self._training_export_button.clicked.connect(self._export_training_model_structure)
+        self._training_structure_view_button = QPushButton()
+        self._training_structure_view_button.clicked.connect(self._show_training_model_structure)
         self._training_progress_box = QGroupBox()
         self._training_progress_notifier = QtUpdateNotifier()
         self._training_chart = OnlineLineChart(tr("epochs"), tr("loss"), tr("training_progress"))
@@ -313,7 +325,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._training_stop_button)
         layout.addWidget(self._training_status_caption)
         layout.addWidget(self._training_status_label)
-        layout.addWidget(self._training_export_button)
+        structure_buttons = QHBoxLayout()
+        structure_buttons.addWidget(self._training_structure_view_button)
+        structure_buttons.addWidget(self._training_export_button)
+        layout.addLayout(structure_buttons)
         layout.addWidget(self._training_progress_box)
         layout.addWidget(self._training_log, stretch=1)
         return page
@@ -340,9 +355,11 @@ class MainWindow(QMainWindow):
         self._model_use_tabs = QTabWidget()
         self._evaluation_page = self._build_evaluation_page()
         self._model_statistics_page = self._build_model_statistics_page()
+        self._prediction_export_page = self._build_prediction_export_page()
         self._annotation_assistance_page = self._build_annotation_assistance_page()
         self._model_use_tabs.addTab(self._evaluation_page, "")
         self._model_use_tabs.addTab(self._model_statistics_page, "")
+        self._model_use_tabs.addTab(self._prediction_export_page, "")
         self._model_use_tabs.addTab(self._annotation_assistance_page, "")
         self._model_use_tabs.setCurrentIndex(0)
         layout.addWidget(self._inference_box)
@@ -368,6 +385,11 @@ class MainWindow(QMainWindow):
         self._evaluation_export_button = QPushButton()
         self._evaluation_export_button.setEnabled(False)
         self._evaluation_export_button.clicked.connect(self._export_model_evaluation)
+        self._evaluation_prediction_export_button = QPushButton()
+        self._evaluation_prediction_export_button.setEnabled(False)
+        self._evaluation_prediction_export_button.clicked.connect(
+            lambda _checked=False: self._show_cached_prediction_export(self._evaluation_prediction_indices)
+        )
         self._evaluation_summary = QLabel()
         self._evaluation_summary.setWordWrap(True)
         self._evaluation_table = QTableWidget(0, 7)
@@ -380,6 +402,7 @@ class MainWindow(QMainWindow):
         buttons = QHBoxLayout()
         buttons.addWidget(self._evaluation_run_button)
         buttons.addWidget(self._evaluation_export_button)
+        buttons.addWidget(self._evaluation_prediction_export_button)
         layout.addWidget(self._evaluation_description)
         layout.addLayout(buttons)
         layout.addWidget(self._evaluation_summary)
@@ -411,6 +434,11 @@ class MainWindow(QMainWindow):
         self._model_statistics_export_button = QPushButton()
         self._model_statistics_export_button.setEnabled(False)
         self._model_statistics_export_button.clicked.connect(self._export_model_statistics)
+        self._model_statistics_prediction_export_button = QPushButton()
+        self._model_statistics_prediction_export_button.setEnabled(False)
+        self._model_statistics_prediction_export_button.clicked.connect(
+            lambda _checked=False: self._show_cached_prediction_export(self._statistics_prediction_indices)
+        )
         self._model_statistics_summary = QLabel()
         self._model_statistics_table = QTableWidget(0, 4)
         self._model_statistics_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -418,11 +446,62 @@ class MainWindow(QMainWindow):
         buttons = QHBoxLayout()
         buttons.addWidget(self._model_statistics_run_button)
         buttons.addWidget(self._model_statistics_export_button)
+        buttons.addWidget(self._model_statistics_prediction_export_button)
         layout.addWidget(self._model_statistics_description)
         layout.addLayout(scope_form)
         layout.addLayout(buttons)
         layout.addWidget(self._model_statistics_summary)
         layout.addWidget(self._model_statistics_table, stretch=1)
+        return page
+
+    def _build_prediction_export_page(self) -> QWidget:
+        """Construct the non-annotation prediction-image export page.
+
+        Returns
+        -------
+        QWidget
+            Controls for independent inference and image persistence.
+        """
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self._prediction_export_description = QLabel()
+        self._prediction_export_description.setWordWrap(True)
+        form = QFormLayout()
+        self._prediction_export_scope_caption = QLabel()
+        self._prediction_export_scope_combo = QComboBox()
+        self._prediction_export_scope_combo.addItem("", "last_result")
+        self._prediction_export_scope_combo.addItem("", "all")
+        self._prediction_export_scope_combo.addItem("", "current")
+        self._prediction_export_scope_combo.setCurrentIndex(1)
+        form.addRow(self._prediction_export_scope_caption, self._prediction_export_scope_combo)
+
+        self._prediction_output_dir_caption = QLabel()
+        self._prediction_output_dir_edit = QLineEdit(str(self._base_dir / "predictions"))
+        self._prediction_output_browse_button = QPushButton("…")
+        self._prediction_output_browse_button.clicked.connect(self._choose_prediction_output_directory)
+        output_row = QHBoxLayout()
+        output_row.addWidget(self._prediction_output_dir_edit)
+        output_row.addWidget(self._prediction_output_browse_button)
+        form.addRow(self._prediction_output_dir_caption, output_row)
+
+        self._prediction_image_format_caption = QLabel()
+        self._prediction_image_format_combo = QComboBox()
+        self._prediction_image_format_combo.addItem("", "color")
+        self._prediction_image_format_combo.addItem("", "class_id")
+        self._prediction_image_format_combo.addItem("", "both")
+        form.addRow(self._prediction_image_format_caption, self._prediction_image_format_combo)
+        self._prediction_overwrite_check = QCheckBox()
+        form.addRow(self._prediction_overwrite_check)
+
+        self._prediction_export_button = QPushButton()
+        self._prediction_export_button.clicked.connect(self._export_prediction_images)
+        self._prediction_export_summary = QLabel()
+        self._prediction_export_summary.setWordWrap(True)
+        layout.addWidget(self._prediction_export_description)
+        layout.addLayout(form)
+        layout.addWidget(self._prediction_export_button)
+        layout.addWidget(self._prediction_export_summary)
+        layout.addStretch(1)
         return page
 
     def _build_annotation_assistance_page(self) -> QWidget:
@@ -548,11 +627,6 @@ class MainWindow(QMainWindow):
         self._register_script_action = QAction(self)
         self._register_script_action.triggered.connect(self._register_script_dialog)
 
-        self._crop_action = QAction(self)
-        self._crop_action.triggered.connect(self._show_crop_tool)
-        self._tools_menu = self.menuBar().addMenu("")
-        self._tools_menu.addAction(self._crop_action)
-
         self._language_menu = self.menuBar().addMenu("")
         language_group = QActionGroup(self)
         language_group.setExclusive(True)
@@ -563,6 +637,11 @@ class MainWindow(QMainWindow):
         language_group.addAction(self._japanese_action)
         language_group.addAction(self._english_action)
         self._language_menu.addActions((self._japanese_action, self._english_action))
+
+        self._crop_action = QAction(self)
+        self._crop_action.triggered.connect(self._show_crop_tool)
+        self._tools_menu = self.menuBar().addMenu("")
+        self._tools_menu.addAction(self._crop_action)
 
         self._scripts_menu = self.menuBar().addMenu("")
         self._scripts_menu.aboutToShow.connect(self._populate_scripts_menu)
@@ -706,8 +785,8 @@ class MainWindow(QMainWindow):
         self._toolbar.setWindowTitle(tr("tools"))
         self._semi_auto_bar.setWindowTitle(tr("semi_automatic"))
         self._model_bar.setWindowTitle(tr("model_assistance"))
-        self._tools_menu.setTitle(tr("tools"))
         self._language_menu.setTitle(tr("language"))
+        self._tools_menu.setTitle(tr("tools"))
         self._scripts_menu.setTitle(tr("scripts"))
         self._japanese_action.setText(tr("language_japanese"))
         self._english_action.setText(tr("language_english"))
@@ -730,6 +809,7 @@ class MainWindow(QMainWindow):
         self._project_analysis_settings_button.setText(tr("analysis_settings"))
         self._project_load_button.setText(tr("load_project"))
         self._project_new_button.setText(tr("new_project"))
+        self._project_delete_button.setText(tr("delete_project"))
         self._project_edit_classes_button.setText(tr("edit_classes"))
         self._project_save_button.setText(tr("save_project"))
         self._training_box.setTitle(tr("training_setup"))
@@ -739,7 +819,8 @@ class MainWindow(QMainWindow):
         self._training_start_button.setText(tr("start_training"))
         self._training_stop_button.setText(tr("stop_training"))
         self._training_status_caption.setText(tr("training_status"))
-        self._training_export_button.setText(tr("export_model_structure"))
+        self._training_structure_view_button.setText(tr("view_model_structure"))
+        self._training_export_button.setText(tr("export_advanced_model_structure"))
         self._training_progress_box.setTitle(tr("training_progress"))
         if self._training_runner is None:
             self._training_status_label.setText(tr("training_idle"))
@@ -748,10 +829,12 @@ class MainWindow(QMainWindow):
         self._model_use_description.setText(tr("model_use_description"))
         self._model_use_tabs.setTabText(0, tr("model_evaluation"))
         self._model_use_tabs.setTabText(1, tr("model_statistics"))
-        self._model_use_tabs.setTabText(2, tr("annotation_assistance"))
+        self._model_use_tabs.setTabText(2, tr("prediction_image_export"))
+        self._model_use_tabs.setTabText(3, tr("annotation_assistance"))
         self._evaluation_description.setText(tr("evaluation_description"))
         self._evaluation_run_button.setText(tr("run_evaluation"))
         self._evaluation_export_button.setText(tr("export_csv"))
+        self._evaluation_prediction_export_button.setText(tr("open_prediction_export"))
         self._evaluation_table.setHorizontalHeaderLabels(
             [
                 tr("class_name"),
@@ -770,7 +853,20 @@ class MainWindow(QMainWindow):
         self._model_statistics_scope_combo.setItemText(1, tr("current_image_only"))
         self._model_statistics_run_button.setText(tr("run_model_statistics"))
         self._model_statistics_export_button.setText(tr("export_csv"))
+        self._model_statistics_prediction_export_button.setText(tr("open_prediction_export"))
         self._model_statistics_table.setHorizontalHeaderLabels([tr("class_name"), tr("predicted_pixels"), tr("area_ratio"), tr("images_present")])
+        self._prediction_export_description.setText(tr("prediction_export_description"))
+        self._prediction_export_scope_caption.setText(tr("prediction_scope"))
+        self._prediction_export_scope_combo.setItemText(0, tr("last_model_result"))
+        self._prediction_export_scope_combo.setItemText(1, tr("all_images"))
+        self._prediction_export_scope_combo.setItemText(2, tr("current_image_only"))
+        self._prediction_output_dir_caption.setText(tr("prediction_output_directory"))
+        self._prediction_image_format_caption.setText(tr("prediction_image_format"))
+        self._prediction_image_format_combo.setItemText(0, tr("prediction_format_color"))
+        self._prediction_image_format_combo.setItemText(1, tr("prediction_format_class_id"))
+        self._prediction_image_format_combo.setItemText(2, tr("prediction_format_both"))
+        self._prediction_overwrite_check.setText(tr("overwrite_existing_predictions"))
+        self._prediction_export_button.setText(tr("export_prediction_images"))
         self._annotation_assistance_description.setText(tr("annotation_assistance_description"))
         self._annotation_inference_box.setTitle(tr("annotation_assistance_setup"))
         self._inference_scope_caption.setText(tr("prediction_scope"))
@@ -842,10 +938,12 @@ class MainWindow(QMainWindow):
         if not profiles:
             self._project_selector.addItem(tr("no_saved_projects"), None)
             self._project_load_button.setEnabled(False)
+            self._project_delete_button.setEnabled(False)
         else:
             for profile in profiles:
                 self._project_selector.addItem(profile.name, profile)
             self._project_load_button.setEnabled(True)
+            self._project_delete_button.setEnabled(True)
             if selected_name:
                 index = self._project_selector.findText(selected_name)
                 if index >= 0:
@@ -1025,6 +1123,33 @@ class MainWindow(QMainWindow):
         profile = self._project_selector.currentData()
         if isinstance(profile, ProjectProfile):
             self._load_profile(profile)
+
+    def _delete_selected_project(self) -> None:
+        """Delete the selected profile while preserving all project data."""
+        profile = self._project_selector.currentData()
+        if not isinstance(profile, ProjectProfile):
+            return
+        answer = QMessageBox.question(
+            self,
+            tr("delete_project"),
+            tr("delete_project_confirmation", name=profile.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            if not self._project_registry.delete(profile.name):
+                return
+            self._refresh_project_selector()
+            if self._project_name_edit.text().strip().casefold() == profile.name.casefold():
+                self._project_name_edit.clear()
+                self._project_active_status.setText(tr("deleted_project_still_open"))
+            self._logger.info(f"Deleted project profile without deleting data: {profile.name}")
+            self.statusBar().showMessage(tr("project_deleted", name=profile.name), 5000)
+        except Exception as exc:
+            self._logger.error("Project profile deletion failed", exc)
+            QMessageBox.critical(self, tr("project_delete_error"), str(exc))
 
     def _load_profile(self, profile: ProjectProfile) -> None:
         """Load a saved profile into the form and activate its project.
@@ -1616,6 +1741,57 @@ class MainWindow(QMainWindow):
             self._training_log.appendPlainText(tr("training_settings_updated", model=self._training_model_combo.currentText()))
             self._logger.info(f"Updated training settings: {self._training_settings}")
 
+    def _create_training_model_for_inspection(self) -> tuple[Any, tuple[int, int]]:
+        """Build the currently configured training model on the CPU.
+
+        Returns
+        -------
+        tuple[typing.Any, tuple[int, int]]
+            Model instance and source image height/width.
+
+        Raises
+        ------
+        RuntimeError
+            If no project image is available.
+        """
+        if self._project is None or not self._project.entries:
+            raise RuntimeError(tr("no_project"))
+        from rootstats.ml.run.builder import create_segmentation_model
+
+        image = self._project.load_image(self._project.entries[0])
+        height, width = image.shape[:2]
+        model = create_segmentation_model(
+            str(self._training_model_combo.currentData()),
+            len(self._project.classes),
+            self._training_settings["architecture"],
+            max(height, width),
+        )
+        return model.cpu().eval(), (height, width)
+
+    def _show_training_model_structure(self) -> None:
+        """Show a human-readable summary of the configured training model."""
+        if self._project is None or not self._project.entries:
+            QMessageBox.information(self, tr("workspace_training"), tr("no_project"))
+            return
+        try:
+            from rootstats.ml.utils.model_summary import summarize_model_structure
+
+            model, input_size = self._create_training_model_for_inspection()
+            summary = summarize_model_structure(model)
+            dialog = ModelStructureDialog(
+                summary,
+                self._training_model_combo.currentText(),
+                input_size,
+                len(self._project.classes),
+                dict(self._training_settings["architecture"]),
+                self,
+            )
+            dialog.exec()
+            self._logger.info(f"Displayed model structure for {self._training_model_combo.currentData()}")
+        except Exception as exc:
+            self._logger.error("Model structure display failed", exc)
+            QMessageBox.critical(self, tr("model_structure_error"), str(exc))
+
     def _export_training_model_structure(self) -> None:
         """Export optional ONNX and TensorBoard model structure files."""
         if self._project is None or not self._project.entries:
@@ -1637,16 +1813,9 @@ class MainWindow(QMainWindow):
         try:
             import torch
 
-            from rootstats.ml.run.builder import create_segmentation_model, export_model_structure
+            from rootstats.ml.run.builder import export_model_structure
 
-            image = self._project.load_image(self._project.entries[0])
-            height, width = image.shape[:2]
-            model = create_segmentation_model(
-                str(self._training_model_combo.currentData()),
-                len(self._project.classes),
-                self._training_settings["architecture"],
-                max(height, width),
-            )
+            model, (height, width) = self._create_training_model_for_inspection()
             sample = torch.zeros((1, 3, height, width), dtype=torch.float32)
             export_model_structure(
                 model,
@@ -1804,7 +1973,7 @@ class MainWindow(QMainWindow):
         if not self._check_model_use_ready():
             return
         assert self._project is not None
-        labeled_entries = [entry for entry in self._project.entries if entry.is_labeled]
+        labeled_entries = [(index, entry) for index, entry in enumerate(self._project.entries) if entry.is_labeled]
         if not labeled_entries:
             QMessageBox.information(self, tr("model_evaluation"), tr("evaluation_requires_labels"))
             return
@@ -1822,9 +1991,9 @@ class MainWindow(QMainWindow):
                 tuple[numpy.ndarray, numpy.ndarray]
                     Manual and model-predicted class-value masks.
                 """
-                for entry in labeled_entries:
+                for index, entry in labeled_entries:
                     manual = self._project.load_mask(entry)
-                    predicted = self._inference_assistant.predict_mask(self._project.load_image(entry))
+                    predicted = self._prediction_for_entry(index, entry)
                     yield manual, predicted
 
             result = evaluate_segmentation_pairs(
@@ -1835,6 +2004,9 @@ class MainWindow(QMainWindow):
             self._evaluation_result = result
             self._populate_evaluation_result(result)
             self._evaluation_export_button.setEnabled(True)
+            self._evaluation_prediction_export_button.setEnabled(True)
+            self._evaluation_prediction_indices = tuple(index for index, _entry in labeled_entries)
+            self._last_model_prediction_indices = self._evaluation_prediction_indices
             self._logger.info(f"Evaluated model on {result.image_count} manually labeled images")
             self.statusBar().showMessage(tr("evaluation_complete", count=result.image_count), 5000)
         except Exception as exc:
@@ -1949,9 +2121,9 @@ class MainWindow(QMainWindow):
             return
         assert self._project is not None
         if self._model_statistics_scope_combo.currentData() == "current":
-            entries = [self._project.entries[self._current_index]] if self._current_index >= 0 else []
+            entries = [(self._current_index, self._project.entries[self._current_index])] if self._current_index >= 0 else []
         else:
-            entries = list(self._project.entries)
+            entries = list(enumerate(self._project.entries))
         if not entries:
             return
         try:
@@ -1965,8 +2137,8 @@ class MainWindow(QMainWindow):
                 tuple[str, numpy.ndarray]
                     Source filename and model-predicted class-value mask.
                 """
-                for entry in entries:
-                    predicted = self._inference_assistant.predict_mask(self._project.load_image(entry))
+                for index, entry in entries:
+                    predicted = self._prediction_for_entry(index, entry)
                     yield entry.image_path.name, predicted
 
             result = summarize_segmentation_masks(
@@ -1976,6 +2148,9 @@ class MainWindow(QMainWindow):
             self._inference_statistics_result = result
             self._populate_model_statistics(result)
             self._model_statistics_export_button.setEnabled(True)
+            self._model_statistics_prediction_export_button.setEnabled(True)
+            self._statistics_prediction_indices = tuple(index for index, _entry in entries)
+            self._last_model_prediction_indices = self._statistics_prediction_indices
             self._logger.info(f"Calculated model-prediction statistics for {result.image_count} images")
             self.statusBar().showMessage(tr("model_statistics_complete", count=result.image_count), 5000)
         except Exception as exc:
@@ -2040,6 +2215,124 @@ class MainWindow(QMainWindow):
             self._logger.error("Model statistics CSV export failed", exc)
             QMessageBox.critical(self, tr("csv_export_error"), str(exc))
 
+    def _prediction_for_entry(self, index: int, entry: Any) -> np.ndarray:
+        """Return a cached prediction or infer and cache it on disk.
+
+        Parameters
+        ----------
+        index:
+            Project entry index used as the session-cache key.
+        entry:
+            Project image entry to infer when no cached mask exists.
+
+        Returns
+        -------
+        numpy.ndarray
+            Two-dimensional class-value prediction mask.
+        """
+        cache_key = f"prediction_{index}"
+        if self._model_prediction_cache.is_cached(cache_key):
+            cached = self._model_prediction_cache.load_cached_data(cache_key)
+            if isinstance(cached, np.ndarray):
+                return cached
+        assert self._project is not None
+        assert self._inference_assistant is not None
+        prediction = self._inference_assistant.predict_mask(self._project.load_image(entry))
+        self._model_prediction_cache.cache_data(prediction, cache_key)
+        return prediction
+
+    def _show_cached_prediction_export(self, indices: tuple[int, ...]) -> None:
+        """Open prediction export with an existing result scope selected.
+
+        Parameters
+        ----------
+        indices:
+            Project entry indices represented by the originating result page.
+        """
+        if not indices:
+            return
+        self._last_model_prediction_indices = indices
+        self._prediction_export_scope_combo.setCurrentIndex(max(0, self._prediction_export_scope_combo.findData("last_result")))
+        self._prediction_export_summary.setText(tr("prediction_cache_ready", count=len(indices)))
+        self._model_use_tabs.setCurrentWidget(self._prediction_export_page)
+
+    def _choose_prediction_output_directory(self) -> None:
+        """Choose a directory for prediction images independent of labels."""
+        start_dir = self._prediction_output_dir_edit.text().strip() or str(self._base_dir)
+        directory = QFileDialog.getExistingDirectory(self, tr("select_prediction_output_directory"), start_dir)
+        if directory:
+            self._prediction_output_dir_edit.setText(directory)
+
+    def _export_prediction_images(self) -> None:
+        """Run inference and save prediction images outside the label store."""
+        if not self._check_model_use_ready():
+            return
+        assert self._project is not None
+        assert self._inference_assistant is not None
+        output_text = self._prediction_output_dir_edit.text().strip()
+        if not output_text:
+            QMessageBox.information(self, tr("prediction_image_export"), tr("prediction_output_directory_required"))
+            return
+        scope = str(self._prediction_export_scope_combo.currentData())
+        if scope == "last_result":
+            entries = [
+                (index, self._project.entries[index]) for index in self._last_model_prediction_indices if 0 <= index < len(self._project.entries)
+            ]
+        elif scope == "current":
+            entries = [(self._current_index, self._project.entries[self._current_index])] if self._current_index >= 0 else []
+        else:
+            entries = list(enumerate(self._project.entries))
+        if not entries:
+            message = tr("no_cached_prediction_result") if scope == "last_result" else tr("no_images")
+            QMessageBox.information(self, tr("prediction_image_export"), message)
+            return
+
+        try:
+            from rootstats.ml.run.prediction_export import export_segmentation_predictions
+
+            cached_count = sum(self._model_prediction_cache.is_cached(f"prediction_{index}") for index, _entry in entries)
+
+            def predictions() -> Iterator[tuple[str, np.ndarray]]:
+                """Yield source names and freshly inferred class masks.
+
+                Yields
+                ------
+                tuple[str, numpy.ndarray]
+                    Source filename and two-dimensional class-value mask.
+                """
+                for index, entry in entries:
+                    yield entry.image_path.name, self._prediction_for_entry(index, entry)
+
+            result = export_segmentation_predictions(
+                predictions(),
+                Path(output_text),
+                image_format=str(self._prediction_image_format_combo.currentData()),
+                class_colors={item.value: item.bgr for item in self._project.classes},
+                overwrite=self._prediction_overwrite_check.isChecked(),
+            )
+            self._prediction_export_summary.setText(
+                tr(
+                    "prediction_export_complete",
+                    count=result.image_count,
+                    files=len(result.files),
+                    path=result.output_dir,
+                    reused=cached_count,
+                    inferred=result.image_count - cached_count,
+                )
+            )
+            self._logger.info(f"Exported {result.image_count} prediction masks ({len(result.files)} files) to {result.output_dir}")
+            self.statusBar().showMessage(tr("prediction_export_complete_short", count=result.image_count), 5000)
+        except FileExistsError as exc:
+            self._logger.error("Prediction image export stopped because an output exists", exc)
+            QMessageBox.warning(
+                self,
+                tr("prediction_export_error"),
+                tr("prediction_output_exists", path=str(exc)),
+            )
+        except Exception as exc:
+            self._logger.error("Prediction image export failed", exc)
+            QMessageBox.critical(self, tr("prediction_export_error"), str(exc))
+
     def _check_model_use_ready(self) -> bool:
         """Check that a project and class-compatible model are active.
 
@@ -2068,6 +2361,14 @@ class MainWindow(QMainWindow):
         self._inference_statistics_result = None
         self._evaluation_export_button.setEnabled(False)
         self._model_statistics_export_button.setEnabled(False)
+        self._evaluation_prediction_export_button.setEnabled(False)
+        self._model_statistics_prediction_export_button.setEnabled(False)
+        self._evaluation_prediction_indices = ()
+        self._statistics_prediction_indices = ()
+        self._last_model_prediction_indices = ()
+        self._model_prediction_cache.clear_cache()
+        self._prediction_export_scope_combo.setCurrentIndex(max(0, self._prediction_export_scope_combo.findData("all")))
+        self._prediction_export_summary.clear()
         self._evaluation_summary.clear()
         self._model_statistics_summary.clear()
         self._evaluation_table.setRowCount(0)
@@ -2422,6 +2723,7 @@ class MainWindow(QMainWindow):
         if self._confirm_discard_changes():
             self._stop_training()
             self._cancel_active_script()
+            self._model_prediction_cache.clear_cache()
             self._logger.info("Application window closed")
             event.accept()
         else:

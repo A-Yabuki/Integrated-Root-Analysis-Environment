@@ -44,3 +44,24 @@ def test_project_profile_without_analysis_uses_generic_defaults() -> None:
     )
 
     assert profile.analysis == ProjectAnalysisSettings()
+
+
+def test_project_registry_deletes_profile_without_touching_directories(tmp_path) -> None:
+    registry = ProjectRegistry(tmp_path / "config")
+    image_dir = tmp_path / "images"
+    label_dir = tmp_path / "labels"
+    image_dir.mkdir()
+    label_dir.mkdir()
+    profile = ProjectProfile(
+        name="Experiment",
+        image_dir=image_dir,
+        label_dir=label_dir,
+        classes=_profile("template").classes,
+    )
+    registry.save(profile)
+
+    assert registry.delete("experiment") is True
+    assert registry.list_profiles() == []
+    assert image_dir.is_dir()
+    assert label_dir.is_dir()
+    assert registry.delete("missing") is False

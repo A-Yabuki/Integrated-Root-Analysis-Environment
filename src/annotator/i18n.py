@@ -91,6 +91,31 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         ),
         "model_evaluation": "モデル評価",
         "model_statistics": "推論統計解析",
+        "prediction_image_export": "推論結果出力",
+        "prediction_export_description": (
+            "モデル推論結果をアノテーション用ラベルへ反映せず、任意のフォルダへPNG画像として保存します。"
+            "直前のモデル評価・推論統計解析で得た結果は再推論せずに利用します。"
+            "出力は形式別のcolor、class_idサブフォルダに保存されます。"
+        ),
+        "open_prediction_export": "推論結果画像を保存…",
+        "last_model_result": "直前の評価・統計解析結果（再推論なし）",
+        "prediction_cache_ready": "直前の処理で得た{count}画像の推論結果を、そのまま保存できます。",
+        "no_cached_prediction_result": "保存できる直前の評価・統計解析結果がありません。",
+        "prediction_output_directory": "出力フォルダ",
+        "select_prediction_output_directory": "推論結果の出力フォルダを選択",
+        "prediction_image_format": "出力画像形式",
+        "prediction_format_color": "カラー画像（推奨）",
+        "prediction_format_class_id": "クラスID画像",
+        "prediction_format_both": "カラー画像とクラスID画像",
+        "overwrite_existing_predictions": "既存の推論結果を上書きする",
+        "export_prediction_images": "推論して画像を保存",
+        "prediction_output_directory_required": "推論結果の出力フォルダを指定してください。",
+        "prediction_export_complete": (
+            "{count}画像、{files}ファイルを保存しました（既存の推論結果を再利用: {reused}、追加推論: {inferred}）: {path}"
+        ),
+        "prediction_export_complete_short": "{count}画像の推論結果を保存しました",
+        "prediction_export_error": "推論結果の保存エラー",
+        "prediction_output_exists": "既存の出力ファイルがあります。上書きを有効にするか、別のフォルダを指定してください。\n{path}",
         "annotation_assistance": "アノテーション支援",
         "evaluation_description": "ラベル済み画像を教師データとして推論結果と比較します。モデル採用前の精度確認にはこの画面を使用してください。",
         "run_evaluation": "ラベル済み画像で評価を実行",
@@ -131,6 +156,13 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "project_name": "プロジェクト名",
         "new_project": "新規プロジェクト",
         "load_project": "選択したプロジェクトを開く",
+        "delete_project": "選択したプロジェクトを削除",
+        "delete_project_confirmation": (
+            "プロジェクト「{name}」の登録設定を削除しますか？\n画像、ラベル、モデルなど、登録先フォルダ内のデータは削除されません。"
+        ),
+        "project_deleted": "プロジェクト設定を削除しました: {name}",
+        "project_delete_error": "プロジェクト削除エラー",
+        "deleted_project_still_open": "登録設定は削除されました。現在開いている画像とラベルは引き続き使用できます。",
         "save_project": "プロジェクトを保存",
         "edit_classes": "クラスを編集…",
         "class_summary": "クラス定義",
@@ -209,6 +241,23 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "tooltip_early_stopping": "検証損失が改善しない状態が続いた場合に訓練を自動終了します。",
         "tooltip_early_stop_patience": "検証損失の改善を待つ最大エポック数です。",
         "model_structure_output": "モデル構造の出力",
+        "view_model_structure": "モデル構造を表示",
+        "export_advanced_model_structure": "高度な形式で出力…",
+        "model_structure_view": "モデル構造",
+        "model_structure_summary": (
+            "モデル: {model}（{implementation}）\n入力画像: {width} × {height} px　出力クラス数: {classes}\n"
+            "総パラメータ数: {total}　訓練対象: {trainable}"
+        ),
+        "model_architecture_summary": "構造設定: {settings}",
+        "recommended_defaults": "推奨初期値",
+        "model_structure_tree_help": ("モデルは複数の処理ブロックから構成されています。項目を展開すると、各ブロックに含まれる層を確認できます。"),
+        "model_block": "ブロック／層",
+        "layer_type": "種類",
+        "direct_parameters": "この層のパラメータ数",
+        "subtree_parameters": "配下を含むパラメータ数",
+        "expand_all": "すべて展開",
+        "collapse_all": "すべて折りたたむ",
+        "model_structure_error": "モデル構造の表示エラー",
         "export_onnx": "ONNX形式",
         "export_tfevent": "TensorBoard tfevent形式",
         "export_model_structure": "モデル構造を出力…",
@@ -415,6 +464,31 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         ),
         "model_evaluation": "Model evaluation",
         "model_statistics": "Prediction statistics",
+        "prediction_image_export": "Prediction image export",
+        "prediction_export_description": (
+            "Run model inference and save PNG images to any directory without applying them to annotation labels. "
+            "Results from the latest model evaluation or prediction-statistics run are reused without inference. "
+            "Outputs are stored in format-specific color and class_id subdirectories."
+        ),
+        "open_prediction_export": "Save prediction images…",
+        "last_model_result": "Latest evaluation/statistics result (no inference)",
+        "prediction_cache_ready": "The predictions for {count} images from the latest operation are ready to save.",
+        "no_cached_prediction_result": "There is no recent evaluation or prediction-statistics result to save.",
+        "prediction_output_directory": "Output directory",
+        "select_prediction_output_directory": "Select prediction output directory",
+        "prediction_image_format": "Output image format",
+        "prediction_format_color": "Color image (recommended)",
+        "prediction_format_class_id": "Class-ID image",
+        "prediction_format_both": "Color and class-ID images",
+        "overwrite_existing_predictions": "Overwrite existing prediction images",
+        "export_prediction_images": "Run inference and save images",
+        "prediction_output_directory_required": "Select a prediction output directory.",
+        "prediction_export_complete": (
+            "Saved {count} images and {files} files (reused predictions: {reused}, additional inference: {inferred}) to {path}"
+        ),
+        "prediction_export_complete_short": "Saved predictions for {count} images",
+        "prediction_export_error": "Prediction image export error",
+        "prediction_output_exists": "An output file already exists. Enable overwrite or select another directory.\n{path}",
         "annotation_assistance": "Annotation assistance",
         "evaluation_description": "Compare predictions with manually labeled images. Use this workflow to verify accuracy before adopting a model.",
         "run_evaluation": "Evaluate labeled images",
@@ -456,6 +530,13 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "project_name": "Project name",
         "new_project": "New project",
         "load_project": "Open selected project",
+        "delete_project": "Delete selected project",
+        "delete_project_confirmation": (
+            'Delete the saved settings for project "{name}"?\nImages, labels, models, and all other files in its directories will not be deleted.'
+        ),
+        "project_deleted": "Deleted project settings: {name}",
+        "project_delete_error": "Project deletion error",
+        "deleted_project_still_open": "The saved settings were deleted. The currently open images and labels remain available.",
         "save_project": "Save project",
         "edit_classes": "Edit classes…",
         "class_summary": "Class definitions",
@@ -541,6 +622,23 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "tooltip_early_stopping": "Automatically stop training when validation loss has not improved for the configured period.",
         "tooltip_early_stop_patience": "Maximum number of epochs to wait for validation-loss improvement.",
         "model_structure_output": "Model structure output",
+        "view_model_structure": "View model structure",
+        "export_advanced_model_structure": "Export advanced formats…",
+        "model_structure_view": "Model structure",
+        "model_structure_summary": (
+            "Model: {model} ({implementation})\nInput image: {width} × {height} px　Output classes: {classes}\n"
+            "Total parameters: {total}　Trainable: {trainable}"
+        ),
+        "model_architecture_summary": "Architecture settings: {settings}",
+        "recommended_defaults": "Recommended defaults",
+        "model_structure_tree_help": ("A model consists of processing blocks. Expand an item to inspect the layers contained in each block."),
+        "model_block": "Block / layer",
+        "layer_type": "Type",
+        "direct_parameters": "Direct parameters",
+        "subtree_parameters": "Parameters including children",
+        "expand_all": "Expand all",
+        "collapse_all": "Collapse all",
+        "model_structure_error": "Model structure display error",
         "export_onnx": "ONNX format",
         "export_tfevent": "TensorBoard tfevent format",
         "export_model_structure": "Export model structure…",

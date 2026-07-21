@@ -13,10 +13,14 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QPushButton,
     QSpinBox,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
 )
 
@@ -310,6 +314,140 @@ class ModelSettingsDialog(QDialog):
             "enable_earlystop": self._early_stop.isChecked(),
             "earlystop_patience": self._early_stop_patience.value(),
         }
+
+
+class ModelStructureDialog(QDialog):
+    """Display an approachable hierarchical model structure.
+
+    Parameters
+    ----------
+    summary:
+        Summary produced by ``summarize_model_structure``.
+    model_name:
+        User-facing model name.
+    input_size:
+        Input image height and width.
+    class_count:
+        Number of segmentation output classes.
+    architecture:
+        Model-specific architecture options.
+    parent:
+        Optional owning Qt widget.
+    """
+
+    def __init__(
+        self,
+        summary: Any,
+        model_name: str,
+        input_size: tuple[int, int],
+        class_count: int,
+        architecture: dict[str, Any],
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.setModal(True)
+        self.setWindowTitle(tr("model_structure_view"))
+        self.resize(900, 650)
+        layout = QVBoxLayout(self)
+        height, width = input_size
+        overview = QLabel(
+            tr(
+                "model_structure_summary",
+                model=model_name,
+                implementation=summary.model_type,
+                width=width,
+                height=height,
+                classes=class_count,
+                total=f"{summary.total_parameters:,}",
+                trainable=f"{summary.trainable_parameters:,}",
+            )
+        )
+        overview.setWordWrap(True)
+        layout.addWidget(overview)
+        setting_labels = {
+            "mid_layer_num": tr("mid_layers"),
+            "mid_layer_scale": tr("mid_stride"),
+            "normalization": tr("normalization"),
+            "activation": tr("activation"),
+            "image_size": tr("model_image_size"),
+        }
+        value_labels = {
+            "batch": tr("normalization_batch"),
+            "instance": tr("normalization_instance"),
+            "relu": "ReLU",
+            "leaky_relu": "Leaky ReLU",
+            "gelu": "GELU",
+            "prelu": "PReLU",
+            "tanh": "Tanh",
+            "tanhexp": "TanhExp",
+        }
+        settings_text = ", ".join(
+            f"{setting_labels.get(key, key)}={value_labels.get(str(value), value)}" for key, value in architecture.items()
+        ) or tr("recommended_defaults")
+        architecture_label = QLabel(tr("model_architecture_summary", settings=settings_text))
+        architecture_label.setWordWrap(True)
+        layout.addWidget(architecture_label)
+        explanation = QLabel(tr("model_structure_tree_help"))
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+
+        self._tree = QTreeWidget()
+        self._tree.setColumnCount(4)
+        self._tree.setHeaderLabels(
+            [
+                tr("model_block"),
+                tr("layer_type"),
+                tr("direct_parameters"),
+                tr("subtree_parameters"),
+            ]
+        )
+        self._tree.setAlternatingRowColors(True)
+        self._add_module(self._tree, summary.root)
+        self._tree.expandToDepth(1)
+        for column in range(4):
+            self._tree.resizeColumnToContents(column)
+        layout.addWidget(self._tree, stretch=1)
+
+        tree_buttons = QHBoxLayout()
+        expand_button = QPushButton(tr("expand_all"))
+        expand_button.clicked.connect(self._tree.expandAll)
+        collapse_button = QPushButton(tr("collapse_all"))
+        collapse_button.clicked.connect(self._tree.collapseAll)
+        tree_buttons.addWidget(expand_button)
+        tree_buttons.addWidget(collapse_button)
+        tree_buttons.addStretch(1)
+        layout.addLayout(tree_buttons)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _add_module(self, parent: QTreeWidget | QTreeWidgetItem, module: Any) -> QTreeWidgetItem:
+        """Append one summary node and its descendants to the tree.
+
+        Parameters
+        ----------
+        parent:
+            Tree or parent tree item receiving the node.
+        module:
+            ``ModuleStructure``-compatible summary node.
+
+        Returns
+        -------
+        QTreeWidgetItem
+            Newly created tree item.
+        """
+        item = QTreeWidgetItem(
+            parent,
+            [
+                module.name,
+                module.type_name,
+                f"{module.own_parameters:,}",
+                f"{module.total_parameters:,}",
+            ],
+        )
+        for child in module.children:
+            self._add_module(item, child)
+        return item
 
 
 class ModelExportDialog(QDialog):

@@ -235,3 +235,28 @@ class ProjectRegistry:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._path.open("w", encoding="utf-8") as file:
             json.dump({"projects": [item.to_dict() for item in profiles]}, file, indent=2, ensure_ascii=False)
+
+    def delete(self, name: str) -> bool:
+        """Delete one named profile without touching project data directories.
+
+        Parameters
+        ----------
+        name:
+            Project name matched case-insensitively.
+
+        Returns
+        -------
+        bool
+            ``True`` when a stored profile was removed; otherwise ``False``.
+        """
+        normalized = name.strip().casefold()
+        if not normalized:
+            return False
+        profiles = self.list_profiles()
+        retained = [profile for profile in profiles if profile.name.casefold() != normalized]
+        if len(retained) == len(profiles):
+            return False
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("w", encoding="utf-8") as file:
+            json.dump({"projects": [item.to_dict() for item in retained]}, file, indent=2, ensure_ascii=False)
+        return True
