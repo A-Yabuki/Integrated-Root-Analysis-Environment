@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -53,6 +54,7 @@ class AnalysisSettingsDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self._classes = list(classes)
+        self._settings = settings
         self._sample_image_path = sample_image_path
         self.setModal(True)
         self.setWindowTitle(tr("analysis_settings"))
@@ -127,12 +129,6 @@ class AnalysisSettingsDialog(QDialog):
             self._read_dpi_button,
             self._minimum_area_label,
             self._minimum_area,
-            self._timestamp_pattern_label,
-            self._timestamp_pattern,
-            self._timestamp_format_label,
-            self._timestamp_format,
-            self._group_pattern_label,
-            self._group_pattern,
             self._trend_method_label,
             self._trend_method,
             self._trend_window_label,
@@ -262,7 +258,8 @@ class AnalysisSettingsDialog(QDialog):
         ProjectAnalysisSettings
             Values represented by the dialog.
         """
-        return ProjectAnalysisSettings(
+        return replace(
+            self._settings,
             profile=str(self._profile.currentData()),
             root_class_values=self._selected_root_values(),
             pixel_size_x_mm=self._pixel_x.value(),

@@ -14,7 +14,7 @@ class ColorSpace(StrEnum):
     XYZ = "XYZ"
 
 
-def change_gamma(img: npt.NDArray[np.uint8], gamma: float) -> npt.NDArray[np.uint8]:
+def apply_gamma(img: npt.NDArray[np.uint8], gamma: float) -> npt.NDArray[np.uint8]:
     """
     Change gamma of a given image.
 
@@ -30,13 +30,7 @@ def change_gamma(img: npt.NDArray[np.uint8], gamma: float) -> npt.NDArray[np.uin
     -------
     gamma-changed-image: 'np.ndarray[np.uint8] (H, W, 3)'
     """
-
-    lut_g = np.zeros((256, 1), dtype=np.uint8)
-    for i in range(256):
-        lut_g[i, :] = 255 * pow(float(i) / 255, 1.0 / gamma)
-
-    gamma_img = cv2.LUT(img.astype(np.uint8), lut_g.astype(np.uint8))
-    return gamma_img
+    return (cv2.pow(img / 255.0, 1 / gamma) * 255.0).astype(np.uint8)
 
 
 def enhance_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int) -> npt.NDArray[np.uint8]:

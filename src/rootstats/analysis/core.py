@@ -57,12 +57,16 @@ class AnalysisRecord:
         Optional observation time.
     group:
         Optional series identifier, such as a tube or observation window.
+    valid_mask:
+        Optional two-dimensional mask restricting measurements to valid
+        observation pixels, such as the common region after registration.
     """
 
     name: str
     mask: npt.ArrayLike
     captured_at: datetime | None = None
     group: str = "default"
+    valid_mask: npt.ArrayLike | None = None
 
 
 class AnalysisProvider(Protocol):

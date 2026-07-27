@@ -11,8 +11,10 @@ from PySide6.QtCore import QProcess, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QProgressDialog,
     QPushButton,
     QSlider,
     QSpinBox,
@@ -49,6 +52,14 @@ from annotator.ui.analysis_settings import AnalysisSettingsDialog
 from annotator.ui.canvas import AnnotationCanvas
 from annotator.ui.class_editor import ClassEditorDialog
 from annotator.ui.model_settings import ModelExportDialog, ModelSettingsDialog, ModelStructureDialog
+from annotator.ui.registration_preview import RegistrationPreviewDialog
+from rootstats.img.registration import (
+    RegistrationCancelled,
+    TimeSeriesRegistrationResult,
+    TimeSeriesRegistrationSettings,
+    export_registration_result,
+    register_image_paths,
+)
 from rootstats.ui.components.notif import QtUpdateNotifier
 from rootstats.ui.components.thumbnail import ThumbnailCache
 from rootstats.ui.widgets.graph_viewer import GraphViewer, OnlineLineChart
@@ -100,6 +111,9 @@ class MainWindow(QMainWindow):
         self._analysis_result: Any | None = None
         self._analysis_result_kind: str | None = None
         self._analysis_result_source: str | None = None
+        self._analysis_registration_results: dict[str, TimeSeriesRegistrationResult] = {}
+        self._analysis_registration_paths: dict[str, tuple[Path, ...]] = {}
+        self._analysis_registration_signature: tuple[Any, ...] | None = None
         self._thumbnail_cache = ThumbnailCache(str(base_dir / ".thumbnail_cache"))
 
         self._canvas = AnnotationCanvas()
@@ -551,7 +565,7 @@ class MainWindow(QMainWindow):
         self._analysis_source_combo = QComboBox()
         self._analysis_source_combo.addItem("", "manual")
         self._analysis_source_combo.addItem("", "prediction")
-        self._analysis_source_combo.currentIndexChanged.connect(lambda _index: self._reset_analysis_result())
+        self._analysis_source_combo.currentIndexChanged.connect(self._on_analysis_source_changed)
         self._analysis_mode_caption = QLabel()
         self._analysis_mode_combo = QComboBox()
         self._analysis_mode_combo.addItem("", "fine_root")
@@ -559,6 +573,80 @@ class MainWindow(QMainWindow):
         self._analysis_mode_combo.currentIndexChanged.connect(self._update_analysis_mode_visibility)
         analysis_form.addRow(self._analysis_source_caption, self._analysis_source_combo)
         analysis_form.addRow(self._analysis_mode_caption, self._analysis_mode_combo)
+
+        self._analysis_registration_box = QGroupBox()
+        registration_form = QFormLayout(self._analysis_registration_box)
+        self._analysis_registration_enabled = QCheckBox()
+        self._analysis_registration_enabled.toggled.connect(self._on_registration_setting_changed)
+        self._analysis_registration_strategy_caption = QLabel()
+        self._analysis_registration_strategy = QComboBox()
+        self._analysis_registration_strategy.addItem("", "sequential")
+        self._analysis_registration_strategy.addItem("", "fixed")
+        self._analysis_registration_strategy.currentIndexChanged.connect(self._on_registration_setting_changed)
+        self._analysis_registration_common_region = QCheckBox()
+        self._analysis_registration_common_region.setChecked(True)
+        self._analysis_registration_common_region.toggled.connect(self._on_registration_setting_changed)
+        self._analysis_registration_bidirectional = QCheckBox()
+        self._analysis_registration_bidirectional.setChecked(True)
+        self._analysis_registration_bidirectional.toggled.connect(self._on_registration_setting_changed)
+        self._analysis_registration_failure_caption = QLabel()
+        self._analysis_registration_failure = QComboBox()
+        self._analysis_registration_failure.addItem("", "exclude")
+        self._analysis_registration_failure.addItem("", "stop")
+        self._analysis_registration_failure.currentIndexChanged.connect(self._on_registration_setting_changed)
+        self._analysis_registration_advanced = QCheckBox()
+        self._analysis_registration_advanced.toggled.connect(self._update_registration_advanced_visibility)
+        self._analysis_registration_ecc_caption = QLabel()
+        self._analysis_registration_ecc = QDoubleSpinBox()
+        self._analysis_registration_ecc.setRange(0.0, 1.0)
+        self._analysis_registration_ecc.setDecimals(3)
+        self._analysis_registration_ecc.setSingleStep(0.01)
+        self._analysis_registration_ecc.setValue(0.8)
+        self._analysis_registration_ecc.valueChanged.connect(self._on_registration_setting_changed)
+        self._analysis_registration_translation_caption = QLabel()
+        self._analysis_registration_translation = QDoubleSpinBox()
+        self._analysis_registration_translation.setRange(0.0, 10000.0)
+        self._analysis_registration_translation.setDecimals(1)
+        self._analysis_registration_translation.setValue(50.0)
+        self._analysis_registration_translation.valueChanged.connect(self._on_registration_setting_changed)
+        self._analysis_registration_fb_caption = QLabel()
+        self._analysis_registration_fb = QDoubleSpinBox()
+        self._analysis_registration_fb.setRange(0.0, 1000.0)
+        self._analysis_registration_fb.setDecimals(2)
+        self._analysis_registration_fb.setValue(3.0)
+        self._analysis_registration_fb.valueChanged.connect(self._on_registration_setting_changed)
+        registration_form.addRow(self._analysis_registration_enabled)
+        registration_form.addRow(self._analysis_registration_strategy_caption, self._analysis_registration_strategy)
+        registration_form.addRow(self._analysis_registration_common_region)
+        registration_form.addRow(self._analysis_registration_bidirectional)
+        registration_form.addRow(self._analysis_registration_failure_caption, self._analysis_registration_failure)
+        registration_form.addRow(self._analysis_registration_advanced)
+        registration_form.addRow(self._analysis_registration_ecc_caption, self._analysis_registration_ecc)
+        registration_form.addRow(self._analysis_registration_translation_caption, self._analysis_registration_translation)
+        registration_form.addRow(self._analysis_registration_fb_caption, self._analysis_registration_fb)
+        registration_buttons = QHBoxLayout()
+        self._analysis_registration_prepare_button = QPushButton()
+        self._analysis_registration_prepare_button.clicked.connect(self._prepare_registration_from_ui)
+        self._analysis_registration_preview_button = QPushButton()
+        self._analysis_registration_preview_button.setEnabled(False)
+        self._analysis_registration_preview_button.clicked.connect(self._show_registration_preview)
+        self._analysis_registration_export_button = QPushButton()
+        self._analysis_registration_export_button.setEnabled(False)
+        self._analysis_registration_export_button.clicked.connect(self._export_registration_results)
+        registration_buttons.addWidget(self._analysis_registration_prepare_button)
+        registration_buttons.addWidget(self._analysis_registration_preview_button)
+        registration_buttons.addWidget(self._analysis_registration_export_button)
+        self._analysis_registration_summary = QLabel()
+        self._analysis_registration_summary.setWordWrap(True)
+        self._analysis_registration_table = QTableWidget(0, 9)
+        self._analysis_registration_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._analysis_registration_table.setAlternatingRowColors(True)
+        self._analysis_registration_table.setMaximumHeight(210)
+        registration_layout = QVBoxLayout()
+        registration_layout.addLayout(registration_buttons)
+        registration_layout.addWidget(self._analysis_registration_summary)
+        registration_layout.addWidget(self._analysis_registration_table)
+        registration_form.addRow(registration_layout)
         self._analysis_description = QLabel()
         self._analysis_description.setWordWrap(True)
         self._analysis_summary = QLabel()
@@ -582,11 +670,14 @@ class MainWindow(QMainWindow):
         graph_layout = QVBoxLayout(self._analysis_graph_box)
         graph_layout.addWidget(self._analysis_graph)
         layout.addWidget(self._analysis_box)
+        layout.addWidget(self._analysis_registration_box)
         layout.addWidget(self._analysis_description)
         layout.addLayout(analysis_buttons)
         layout.addWidget(self._analysis_summary)
         layout.addWidget(self._analysis_graph_box)
         layout.addWidget(self._analysis_table, stretch=1)
+        self._update_registration_controls()
+        self._update_registration_advanced_visibility()
         self._update_analysis_mode_visibility()
         return page
 
@@ -884,6 +975,43 @@ class MainWindow(QMainWindow):
         self._analysis_mode_combo.setItemText(0, tr("analysis_profile_fine_root"))
         self._analysis_mode_combo.setItemText(1, tr("analysis_profile_generic"))
         self._analysis_description.setText(tr("analysis_workspace_description"))
+        self._analysis_registration_box.setTitle(tr("time_series_registration"))
+        self._analysis_registration_enabled.setText(tr("enable_registration"))
+        self._analysis_registration_strategy_caption.setText(tr("registration_strategy"))
+        self._analysis_registration_strategy.setItemText(0, tr("registration_strategy_sequential"))
+        self._analysis_registration_strategy.setItemText(1, tr("registration_strategy_fixed"))
+        self._analysis_registration_common_region.setText(tr("use_common_valid_region"))
+        self._analysis_registration_bidirectional.setText(tr("bidirectional_quality_check"))
+        self._analysis_registration_failure_caption.setText(tr("registration_failure_policy"))
+        self._analysis_registration_failure.setItemText(0, tr("registration_failure_exclude"))
+        self._analysis_registration_failure.setItemText(1, tr("registration_failure_stop"))
+        self._analysis_registration_advanced.setText(tr("show_advanced_quality_settings"))
+        self._analysis_registration_ecc_caption.setText(tr("minimum_ecc_score"))
+        self._analysis_registration_translation_caption.setText(tr("maximum_translation_px"))
+        self._analysis_registration_fb_caption.setText(tr("maximum_round_trip_error_px"))
+        self._analysis_registration_prepare_button.setText(tr("prepare_registration"))
+        self._analysis_registration_preview_button.setText(tr("registration_preview"))
+        self._analysis_registration_export_button.setText(tr("export_registration_results"))
+        self._analysis_registration_strategy.setToolTip(tr("tooltip_registration_strategy"))
+        self._analysis_registration_common_region.setToolTip(tr("tooltip_common_valid_region"))
+        self._analysis_registration_bidirectional.setToolTip(tr("tooltip_bidirectional_quality_check"))
+        self._analysis_registration_failure.setToolTip(tr("tooltip_registration_failure_policy"))
+        self._analysis_registration_ecc.setToolTip(tr("tooltip_minimum_ecc_score"))
+        self._analysis_registration_translation.setToolTip(tr("tooltip_maximum_translation_px"))
+        self._analysis_registration_fb.setToolTip(tr("tooltip_maximum_round_trip_error_px"))
+        self._analysis_registration_table.setHorizontalHeaderLabels(
+            [
+                tr("series_group"),
+                tr("image"),
+                tr("registration_reference"),
+                tr("ecc_score"),
+                tr("translation_px"),
+                tr("rotation_degrees"),
+                tr("scale"),
+                tr("round_trip_error_px"),
+                tr("status"),
+            ]
+        )
         self._analysis_run_button.setText(tr("run_analysis"))
         self._analysis_export_button.setText(tr("export_csv"))
         self._analysis_graph_box.setTitle(tr("fine_root_trend"))
@@ -958,6 +1086,7 @@ class MainWindow(QMainWindow):
             self._project_form_classes = [ClassDefinition(id=0, name="background", value=0, weight=1, ignore=False, color="#000000")]
         root_values = tuple(item.value for item in self._project_form_classes[1:] if not item.ignore)
         self._project_analysis_settings = ProjectAnalysisSettings(profile="fine_root", root_class_values=root_values)
+        self._sync_registration_controls_from_project()
         self._project_analysis_profile_combo.blockSignals(True)
         self._project_analysis_profile_combo.setCurrentIndex(0)
         self._project_analysis_profile_combo.blockSignals(False)
@@ -1036,6 +1165,7 @@ class MainWindow(QMainWindow):
         self._project_analysis_profile_combo.blockSignals(False)
         self._analysis_mode_combo.setCurrentIndex(max(0, self._analysis_mode_combo.findData(self._project_analysis_settings.profile)))
         self._reset_analysis_result()
+        self._invalidate_analysis_registration()
         self._logger.info(
             "Updated project analysis settings: "
             f"profile={self._project_analysis_settings.profile}, "
@@ -1164,6 +1294,7 @@ class MainWindow(QMainWindow):
         self._project_label_dir_edit.setText(str(profile.label_dir))
         self._project_form_classes = list(profile.classes)
         self._project_analysis_settings = profile.analysis
+        self._sync_registration_controls_from_project()
         self._project_analysis_profile_combo.blockSignals(True)
         self._project_analysis_profile_combo.setCurrentIndex(max(0, self._project_analysis_profile_combo.findData(profile.analysis.profile)))
         self._project_analysis_profile_combo.blockSignals(False)
@@ -1211,6 +1342,7 @@ class MainWindow(QMainWindow):
         self._inference_previews.clear()
         self._reset_model_use_results()
         self._reset_analysis_result()
+        self._invalidate_analysis_registration()
         self._populate_class_list()
         self._canvas.set_background_value(self._project.background_value())
         self._populate_file_list()
@@ -2438,6 +2570,399 @@ class MainWindow(QMainWindow):
         self._logger.info(f"Applied {count} inference previews")
         self.statusBar().showMessage(tr("inference_applied", count=count), 5000)
 
+    def _on_analysis_source_changed(self, *_args) -> None:
+        """Invalidate measured results after changing the mask source."""
+        self._reset_analysis_result()
+
+    def _on_registration_setting_changed(self, *_args) -> None:
+        """Invalidate registration results after changing a registration option."""
+        self._project_analysis_settings = replace(
+            self._project_analysis_settings,
+            registration_enabled=self._analysis_registration_enabled.isChecked(),
+            registration_strategy=str(self._analysis_registration_strategy.currentData()),
+            registration_common_region=self._analysis_registration_common_region.isChecked(),
+            registration_bidirectional_check=self._analysis_registration_bidirectional.isChecked(),
+            registration_failure_policy=str(self._analysis_registration_failure.currentData()),
+            registration_min_ecc_score=self._analysis_registration_ecc.value(),
+            registration_max_translation_px=self._analysis_registration_translation.value(),
+            registration_max_round_trip_error_px=self._analysis_registration_fb.value(),
+        )
+        self._reset_analysis_result()
+        self._invalidate_analysis_registration()
+        self._update_registration_controls()
+
+    def _sync_registration_controls_from_project(self) -> None:
+        """Load persistent project registration settings into analysis controls."""
+        settings = self._project_analysis_settings
+        controls = (
+            self._analysis_registration_enabled,
+            self._analysis_registration_strategy,
+            self._analysis_registration_common_region,
+            self._analysis_registration_bidirectional,
+            self._analysis_registration_failure,
+            self._analysis_registration_ecc,
+            self._analysis_registration_translation,
+            self._analysis_registration_fb,
+        )
+        for control in controls:
+            control.blockSignals(True)
+        try:
+            self._analysis_registration_enabled.setChecked(settings.registration_enabled)
+            self._analysis_registration_strategy.setCurrentIndex(
+                max(0, self._analysis_registration_strategy.findData(settings.registration_strategy))
+            )
+            self._analysis_registration_common_region.setChecked(settings.registration_common_region)
+            self._analysis_registration_bidirectional.setChecked(settings.registration_bidirectional_check)
+            self._analysis_registration_failure.setCurrentIndex(
+                max(0, self._analysis_registration_failure.findData(settings.registration_failure_policy))
+            )
+            self._analysis_registration_ecc.setValue(settings.registration_min_ecc_score)
+            self._analysis_registration_translation.setValue(settings.registration_max_translation_px)
+            self._analysis_registration_fb.setValue(settings.registration_max_round_trip_error_px)
+        finally:
+            for control in controls:
+                control.blockSignals(False)
+        self._invalidate_analysis_registration()
+        self._update_registration_controls()
+
+    def _update_registration_controls(self) -> None:
+        """Enable registration controls only when registration is requested."""
+        enabled = self._analysis_registration_enabled.isChecked()
+        for widget in (
+            self._analysis_registration_strategy,
+            self._analysis_registration_common_region,
+            self._analysis_registration_bidirectional,
+            self._analysis_registration_failure,
+            self._analysis_registration_ecc,
+            self._analysis_registration_translation,
+            self._analysis_registration_fb,
+            self._analysis_registration_prepare_button,
+        ):
+            widget.setEnabled(enabled)
+        self._analysis_registration_fb.setEnabled(enabled and self._analysis_registration_bidirectional.isChecked())
+        self._analysis_registration_preview_button.setEnabled(enabled and bool(self._analysis_registration_results))
+        self._analysis_registration_export_button.setEnabled(enabled and bool(self._analysis_registration_results))
+
+    def _update_registration_advanced_visibility(self, *_args) -> None:
+        """Show specialist quality thresholds only when explicitly requested."""
+        visible = self._analysis_registration_advanced.isChecked()
+        for widget in (
+            self._analysis_registration_ecc_caption,
+            self._analysis_registration_ecc,
+            self._analysis_registration_translation_caption,
+            self._analysis_registration_translation,
+            self._analysis_registration_fb_caption,
+            self._analysis_registration_fb,
+        ):
+            widget.setHidden(not visible)
+
+    def _registration_settings(self) -> TimeSeriesRegistrationSettings:
+        """Build UI-independent registration settings from analysis controls.
+
+        Returns
+        -------
+        TimeSeriesRegistrationSettings
+            Validated settings represented by the analysis page.
+        """
+        return TimeSeriesRegistrationSettings(
+            strategy=str(self._analysis_registration_strategy.currentData()),
+            failure_policy=str(self._analysis_registration_failure.currentData()),
+            bidirectional_check=self._analysis_registration_bidirectional.isChecked(),
+            min_ecc_score=self._analysis_registration_ecc.value(),
+            max_translation_px=self._analysis_registration_translation.value(),
+            max_bidirectional_error_px=self._analysis_registration_fb.value(),
+        )
+
+    def _analysis_entries_for_source(self) -> list[tuple[int, Any]]:
+        """Return project entries participating in the selected analysis source.
+
+        Returns
+        -------
+        list[tuple[int, Any]]
+            Project indices and entries in project order.
+        """
+        assert self._project is not None
+        entries = list(enumerate(self._project.entries))
+        if str(self._analysis_source_combo.currentData()) == "manual":
+            entries = [(index, entry) for index, entry in entries if entry.is_labeled]
+        return entries
+
+    def _group_registration_entries(self, entries: list[tuple[int, Any]]) -> dict[str, list[tuple[int, Any]]]:
+        """Group and chronologically order entries for independent registration.
+
+        Parameters
+        ----------
+        entries:
+            Project indices and entries selected for analysis.
+
+        Returns
+        -------
+        dict[str, list[tuple[int, Any]]]
+            Ordered entries keyed by series identifier.
+        """
+        from rootstats.analysis import parse_capture_time, parse_group
+
+        settings = self._project_analysis_settings
+        grouped: dict[str, list[tuple[int, Any]]] = {}
+        for index, entry in entries:
+            group = parse_group(entry.image_path.name, settings.group_pattern)
+            grouped.setdefault(group, []).append((index, entry))
+        for group_entries in grouped.values():
+            group_entries.sort(
+                key=lambda item: (
+                    (
+                        captured := parse_capture_time(
+                            item[1].image_path.name,
+                            settings.timestamp_pattern,
+                            settings.timestamp_format,
+                        )
+                    )
+                    is None,
+                    captured or datetime.max,
+                    item[1].image_path.name.casefold(),
+                )
+            )
+        return dict(sorted(grouped.items()))
+
+    def _registration_signature(
+        self,
+        grouped: dict[str, list[tuple[int, Any]]],
+        settings: TimeSeriesRegistrationSettings,
+    ) -> tuple[Any, ...]:
+        """Build a cache signature for registration inputs and settings.
+
+        Parameters
+        ----------
+        grouped:
+            Chronologically ordered project entries by series.
+        settings:
+            Registration settings represented by the analysis page.
+
+        Returns
+        -------
+        tuple[Any, ...]
+            Hashable signature containing source files and settings.
+        """
+        files = []
+        for group, items in grouped.items():
+            for _index, entry in items:
+                try:
+                    modified = entry.image_path.stat().st_mtime_ns
+                except OSError:
+                    modified = None
+                files.append((group, str(entry.image_path), modified))
+        return (
+            self._project_analysis_settings.group_pattern,
+            self._project_analysis_settings.timestamp_pattern,
+            self._project_analysis_settings.timestamp_format,
+            settings,
+            tuple(files),
+        )
+
+    def _prepare_registration_from_ui(self) -> None:
+        """Run or refresh registration from the explicit analysis-page action."""
+        if self._project is None:
+            QMessageBox.information(self, tr("workspace_analysis"), tr("no_project"))
+            return
+        entries = list(enumerate(self._project.entries))
+        if not entries:
+            QMessageBox.information(self, tr("workspace_analysis"), tr("analysis_empty"))
+            return
+        try:
+            self._prepare_analysis_registration(entries, force=True)
+        except RegistrationCancelled:
+            self.statusBar().showMessage(tr("registration_cancelled"), 5000)
+        except Exception as exc:
+            self._logger.error("Time-series image registration failed", exc)
+            QMessageBox.critical(self, tr("registration_error"), str(exc))
+
+    def _prepare_analysis_registration(
+        self,
+        entries: list[tuple[int, Any]],
+        *,
+        force: bool = False,
+    ) -> dict[str, TimeSeriesRegistrationResult]:
+        """Register analysis image series and cache reusable transforms.
+
+        Parameters
+        ----------
+        entries:
+            Project indices and entries participating in analysis.
+        force:
+            Whether to ignore a matching in-memory result.
+
+        Returns
+        -------
+        dict[str, TimeSeriesRegistrationResult]
+            Registration result for each independent series.
+        """
+        settings = self._registration_settings()
+        grouped = self._group_registration_entries(entries)
+        signature = self._registration_signature(grouped, settings)
+        if not force and signature == self._analysis_registration_signature:
+            return self._analysis_registration_results
+
+        total = sum(len(items) for items in grouped.values())
+        progress = QProgressDialog(tr("registration_progress"), tr("cancel"), 0, total, self)
+        progress.setWindowTitle(tr("time_series_registration"))
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(250)
+        completed_before = 0
+        results: dict[str, TimeSeriesRegistrationResult] = {}
+        paths_by_group: dict[str, tuple[Path, ...]] = {}
+        try:
+            for group, group_entries in grouped.items():
+                paths = tuple(entry.image_path for _index, entry in group_entries)
+
+                def update_progress(done: int, _group_total: int, name: str, *, offset: int = completed_before) -> None:
+                    """Update the modal progress display between frames.
+
+                    Parameters
+                    ----------
+                    done:
+                        Number of completed frames in the current series.
+                    _group_total:
+                        Total frames in the current series.
+                    name:
+                        Current image name.
+                    offset:
+                        Number of frames completed in preceding series.
+                    """
+                    progress.setValue(offset + done)
+                    progress.setLabelText(tr("registration_progress_detail", group=group, name=name))
+                    QApplication.processEvents()
+
+                result = register_image_paths(
+                    paths,
+                    settings=settings,
+                    progress_callback=update_progress,
+                    cancel_callback=progress.wasCanceled,
+                )
+                results[group] = result
+                paths_by_group[group] = paths
+                completed_before += len(paths)
+            progress.setValue(total)
+        finally:
+            progress.close()
+
+        self._analysis_registration_results = results
+        self._analysis_registration_paths = paths_by_group
+        self._analysis_registration_signature = signature
+        self._populate_registration_quality()
+        self._update_registration_controls()
+        included = sum(len(result.included_indices) for result in results.values())
+        excluded = total - included
+        self._logger.info(
+            f"Prepared sequential image registration: series={len(results)}, included={included}, excluded={excluded}, settings={settings.to_dict()}"
+        )
+        return results
+
+    def _populate_registration_quality(self) -> None:
+        """Display registration quality measurements and common-area coverage."""
+        rows = [(group, result, frame) for group, result in self._analysis_registration_results.items() for frame in result.frames]
+        self._analysis_registration_table.setRowCount(len(rows))
+        for row, (group, result, frame) in enumerate(rows):
+            if frame.index == 0:
+                status = tr("registration_status_reference")
+            elif frame.included:
+                status = tr("registration_status_included")
+            elif frame.is_error:
+                status = tr("registration_status_error")
+            else:
+                status = tr("registration_status_excluded")
+            reference_name = result.frames[frame.reference_index].name
+            values = (
+                group,
+                frame.name,
+                reference_name,
+                f"{frame.ecc_score:.4f}",
+                f"({frame.translation_x:.2f}, {frame.translation_y:.2f})",
+                f"{frame.rotation_degrees:.3f}",
+                f"({frame.scale_x:.5f}, {frame.scale_y:.5f})",
+                "-" if not np.isfinite(frame.bidirectional_error_px) else f"{frame.bidirectional_error_px:.3f}",
+                status,
+            )
+            for column, value in enumerate(values):
+                self._analysis_registration_table.setItem(row, column, QTableWidgetItem(value))
+        included = sum(len(result.included_indices) for result in self._analysis_registration_results.values())
+        total = sum(len(result.frames) for result in self._analysis_registration_results.values())
+        minimum_common = min((result.common_area_ratio for result in self._analysis_registration_results.values()), default=0.0)
+        self._analysis_registration_summary.setText(
+            tr(
+                "registration_summary",
+                series=len(self._analysis_registration_results),
+                included=included,
+                excluded=total - included,
+                common=f"{minimum_common * 100:.2f}",
+            )
+        )
+
+    def _show_registration_preview(self) -> None:
+        """Open visual registration inspection for cached series."""
+        if not self._analysis_registration_results:
+            return
+        series = {group: (self._analysis_registration_paths[group], result) for group, result in self._analysis_registration_results.items()}
+        RegistrationPreviewDialog(series, self).exec()
+
+    def _export_registration_results(self) -> None:
+        """Export aligned images, common regions, and quality diagnostics."""
+        if not self._analysis_registration_results:
+            return
+        directory = QFileDialog.getExistingDirectory(
+            self,
+            tr("select_registration_output_directory"),
+            str(self._base_dir / "registration"),
+        )
+        if not directory:
+            return
+        import re
+
+        root = Path(directory)
+        destinations = {
+            group: root / f"{index:03d}_{re.sub(r'[^0-9A-Za-z_.-]+', '_', group).strip('_') or 'series'}"
+            for index, group in enumerate(self._analysis_registration_results, start=1)
+        }
+        overwrite = False
+        if any(destination.exists() and any(destination.iterdir()) for destination in destinations.values()):
+            answer = QMessageBox.question(
+                self,
+                tr("export_registration_results"),
+                tr("registration_output_overwrite_confirmation"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            overwrite = True
+        try:
+            file_count = 0
+            for group, result in self._analysis_registration_results.items():
+                exported = export_registration_result(
+                    result,
+                    self._analysis_registration_paths[group],
+                    destinations[group],
+                    overwrite=overwrite,
+                )
+                file_count += len(exported.files)
+            self._logger.info(f"Exported registration results: series={len(destinations)}, files={file_count}, path={root}")
+            self.statusBar().showMessage(
+                tr("registration_export_complete", series=len(destinations), files=file_count, path=root),
+                5000,
+            )
+        except Exception as exc:
+            self._logger.error("Registration result export failed", exc)
+            QMessageBox.critical(self, tr("registration_export_error"), str(exc))
+
+    def _invalidate_analysis_registration(self) -> None:
+        """Discard cached transforms after project, source, or settings changes."""
+        self._analysis_registration_results.clear()
+        self._analysis_registration_paths.clear()
+        self._analysis_registration_signature = None
+        self._analysis_registration_summary.clear()
+        self._analysis_registration_table.setRowCount(0)
+        self._analysis_registration_preview_button.setEnabled(False)
+        self._analysis_registration_export_button.setEnabled(False)
+
     def _update_analysis_mode_visibility(self) -> None:
         """Adapt analysis result controls to the selected profile."""
         selected = str(self._analysis_mode_combo.currentData())
@@ -2465,13 +2990,13 @@ class MainWindow(QMainWindow):
         self._analysis_table.setColumnCount(len(headers))
         self._analysis_table.setHorizontalHeaderLabels(headers)
 
-    def _collect_analysis_masks(self) -> list[tuple[Any, np.ndarray]]:
+    def _collect_analysis_masks(self) -> list[tuple[int, Any, np.ndarray]]:
         """Load masks from the selected manual or prediction source.
 
         Returns
         -------
-        list[tuple[Any, numpy.ndarray]]
-            Project entries paired with class-value masks.
+        list[tuple[int, Any, numpy.ndarray]]
+            Project indices and entries paired with class-value masks.
 
         Raises
         ------
@@ -2480,15 +3005,64 @@ class MainWindow(QMainWindow):
         """
         assert self._project is not None
         source = str(self._analysis_source_combo.currentData())
+        indexed_entries = self._analysis_entries_for_source()
         if source == "manual":
-            entries = [entry for entry in self._project.entries if entry.is_labeled]
-            if not entries:
+            if not indexed_entries:
                 raise ValueError(tr("analysis_empty"))
-            return [(entry, self._project.load_mask(entry)) for entry in entries]
+            return [(index, entry, self._project.load_mask(entry)) for index, entry in indexed_entries]
         if self._inference_assistant is None:
             raise ValueError(tr("model_not_loaded"))
         self._validate_model_classes(self._inference_assistant)
-        return [(entry, self._inference_assistant.predict_mask(self._project.load_image(entry))) for entry in self._project.entries]
+        return [(index, entry, self._prediction_for_entry(index, entry)) for index, entry in indexed_entries]
+
+    def _registered_analysis_masks(
+        self,
+        masks: list[tuple[int, Any, np.ndarray]],
+    ) -> list[tuple[Any, np.ndarray, np.ndarray | None, str]]:
+        """Align analysis masks and attach the selected valid region.
+
+        Parameters
+        ----------
+        masks:
+            Project indices, entries, and source masks.
+
+        Returns
+        -------
+        list[tuple[Any, numpy.ndarray, numpy.ndarray or None, str]]
+            Entries, analysis masks, optional valid-region masks, and series
+            identifiers. Frames rejected by registration are omitted.
+        """
+        from rootstats.analysis import parse_group
+
+        if not self._analysis_registration_enabled.isChecked():
+            return [
+                (
+                    entry,
+                    mask,
+                    None,
+                    parse_group(entry.image_path.name, self._project_analysis_settings.group_pattern),
+                )
+                for _index, entry, mask in masks
+            ]
+
+        results = self._prepare_analysis_registration(list(enumerate(self._project.entries)))
+        mask_by_path = {entry.image_path: mask for _index, entry, mask in masks}
+        entry_by_path = {entry.image_path: entry for _index, entry, _mask in masks}
+        registered: list[tuple[Any, np.ndarray, np.ndarray | None, str]] = []
+        for group, result in results.items():
+            if self._analysis_registration_common_region.isChecked() and not np.any(result.common_valid_mask):
+                raise ValueError(tr("registration_common_region_empty", group=group))
+            paths = self._analysis_registration_paths[group]
+            for frame, path, valid_mask in zip(result.frames, paths, result.valid_masks, strict=True):
+                if not frame.included or path not in mask_by_path:
+                    continue
+                source_mask = mask_by_path[path]
+                aligned = result.warp_mask(source_mask, frame.index, border_value=self._project.background_value())
+                region = result.common_valid_mask if self._analysis_registration_common_region.isChecked() else valid_mask
+                registered.append((entry_by_path[path], aligned, region, group))
+        if not registered:
+            raise ValueError(tr("registration_no_valid_frames"))
+        return registered
 
     def _run_label_analysis(self) -> None:
         """Run the selected generic or fine-root analysis workflow."""
@@ -2497,7 +3071,8 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            masks = self._collect_analysis_masks()
+            source_masks = self._collect_analysis_masks()
+            masks = self._registered_analysis_masks(source_masks)
             mode = str(self._analysis_mode_combo.currentData())
             if mode == "fine_root":
                 from rootstats.analysis import (
@@ -2505,7 +3080,6 @@ class MainWindow(QMainWindow):
                     SpatialCalibration,
                     analyze_fine_root_records,
                     parse_capture_time,
-                    parse_group,
                 )
 
                 settings = self._project_analysis_settings
@@ -2520,9 +3094,10 @@ class MainWindow(QMainWindow):
                             settings.timestamp_pattern,
                             settings.timestamp_format,
                         ),
-                        group=parse_group(entry.image_path.name, settings.group_pattern),
+                        group=group,
+                        valid_mask=valid_mask,
                     )
-                    for entry, mask in masks
+                    for entry, mask, valid_mask, group in masks
                 ]
                 result = analyze_fine_root_records(
                     records,
@@ -2537,8 +3112,9 @@ class MainWindow(QMainWindow):
                 from rootstats.ml.run.segmentation_analysis import summarize_segmentation_masks
 
                 result = summarize_segmentation_masks(
-                    ((entry.image_path.name, mask) for entry, mask in masks),
+                    ((entry.image_path.name, mask) for entry, mask, _valid_mask, _group in masks),
                     [item.value for item in self._project.classes],
+                    valid_masks=(valid_mask for _entry, _mask, valid_mask, _group in masks),
                 )
                 self._populate_generic_analysis(result)
 
@@ -2676,6 +3252,18 @@ class MainWindow(QMainWindow):
                     "profile": self._analysis_result_kind,
                     "source": self._analysis_result_source,
                     "analysis_settings": self._project_analysis_settings.to_dict(),
+                    "registration": {
+                        "enabled": self._analysis_registration_enabled.isChecked(),
+                        "use_common_valid_region": self._analysis_registration_common_region.isChecked(),
+                        "settings": self._registration_settings().to_dict(),
+                        "series": {
+                            group: {
+                                "common_area_ratio": result.common_area_ratio,
+                                "quality": result.quality_records(),
+                            }
+                            for group, result in self._analysis_registration_results.items()
+                        },
+                    },
                 },
             )
             self._logger.info(f"Exported analysis CSV: {path}")

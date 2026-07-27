@@ -31,6 +31,19 @@ class ProjectAnalysisSettings:
         Optional regular expression used to group observation series.
     trend_method, trend_window:
         Default trend extraction method and centred window size.
+    registration_enabled, registration_strategy:
+        Whether analysis registration is enabled and whether adjacent or
+        fixed references are used.
+    registration_common_region:
+        Whether analysis is restricted to the valid region shared by all
+        included time points.
+    registration_bidirectional_check:
+        Whether forward/reverse consistency contributes to quality checks.
+    registration_failure_policy:
+        ``"exclude"`` omits poor-quality frames and ``"stop"`` aborts.
+    registration_min_ecc_score, registration_max_translation_px,
+    registration_max_round_trip_error_px:
+        Quality thresholds used by time-series registration.
     """
 
     profile: str = "generic"
@@ -43,6 +56,14 @@ class ProjectAnalysisSettings:
     group_pattern: str = ""
     trend_method: str = "moving_average"
     trend_window: int = 3
+    registration_enabled: bool = False
+    registration_strategy: str = "sequential"
+    registration_common_region: bool = True
+    registration_bidirectional_check: bool = True
+    registration_failure_policy: str = "exclude"
+    registration_min_ecc_score: float = 0.8
+    registration_max_translation_px: float = 50.0
+    registration_max_round_trip_error_px: float = 3.0
 
     def __post_init__(self) -> None:
         if self.profile not in {"generic", "fine_root"}:
@@ -55,6 +76,14 @@ class ProjectAnalysisSettings:
             raise ValueError(f"Unsupported trend method: {self.trend_method}")
         if self.trend_window < 1:
             raise ValueError("Trend window must be at least one.")
+        if self.registration_strategy not in {"sequential", "fixed"}:
+            raise ValueError(f"Unsupported registration strategy: {self.registration_strategy}")
+        if self.registration_failure_policy not in {"exclude", "stop"}:
+            raise ValueError(f"Unsupported registration failure policy: {self.registration_failure_policy}")
+        if not 0.0 <= self.registration_min_ecc_score <= 1.0:
+            raise ValueError("Registration ECC score must be between zero and one.")
+        if self.registration_max_translation_px < 0 or self.registration_max_round_trip_error_px < 0:
+            raise ValueError("Registration quality thresholds cannot be negative.")
 
     def to_dict(self) -> dict:
         """Serialize settings to a JSON-compatible mapping.
@@ -75,6 +104,14 @@ class ProjectAnalysisSettings:
             "group_pattern": self.group_pattern,
             "trend_method": self.trend_method,
             "trend_window": self.trend_window,
+            "registration_enabled": self.registration_enabled,
+            "registration_strategy": self.registration_strategy,
+            "registration_common_region": self.registration_common_region,
+            "registration_bidirectional_check": self.registration_bidirectional_check,
+            "registration_failure_policy": self.registration_failure_policy,
+            "registration_min_ecc_score": self.registration_min_ecc_score,
+            "registration_max_translation_px": self.registration_max_translation_px,
+            "registration_max_round_trip_error_px": self.registration_max_round_trip_error_px,
         }
 
     @classmethod
@@ -104,6 +141,14 @@ class ProjectAnalysisSettings:
             group_pattern=str(payload.get("group_pattern", "")),
             trend_method=str(payload.get("trend_method", "moving_average")),
             trend_window=int(payload.get("trend_window", 3)),
+            registration_enabled=bool(payload.get("registration_enabled", False)),
+            registration_strategy=str(payload.get("registration_strategy", "sequential")),
+            registration_common_region=bool(payload.get("registration_common_region", True)),
+            registration_bidirectional_check=bool(payload.get("registration_bidirectional_check", True)),
+            registration_failure_policy=str(payload.get("registration_failure_policy", "exclude")),
+            registration_min_ecc_score=float(payload.get("registration_min_ecc_score", 0.8)),
+            registration_max_translation_px=float(payload.get("registration_max_translation_px", 50.0)),
+            registration_max_round_trip_error_px=float(payload.get("registration_max_round_trip_error_px", 3.0)),
         )
 
 

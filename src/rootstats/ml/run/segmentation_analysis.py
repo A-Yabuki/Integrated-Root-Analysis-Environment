@@ -214,6 +214,8 @@ def evaluate_segmentation_pairs(
 def summarize_segmentation_masks(
     masks: Iterable[tuple[str, npt.ArrayLike]],
     class_values: Sequence[int],
+    *,
+    valid_masks: Iterable[npt.ArrayLike | None] | None = None,
 ) -> SegmentationStatisticsResult:
     """Calculate per-image and aggregate class areas for masks.
 
@@ -223,6 +225,9 @@ def summarize_segmentation_masks(
         Iterable of ``(image_name, class_value_mask)`` pairs.
     class_values:
         Class values included in the output.
+    valid_masks:
+        Optional valid-region masks corresponding one-to-one with ``masks``.
+        Pixels outside each valid region are excluded from counts and ratios.
 
     Returns
     -------
@@ -236,17 +241,30 @@ def summarize_segmentation_masks(
     total_pixels = 0
     image_count = 0
 
+    regions = iter(valid_masks) if valid_masks is not None else None
+    missing = object()
     for image_name, source in masks:
         mask = np.asarray(source)
-        pixels_in_image = int(mask.size)
+        region = None if regions is None else next(regions, missing)
+        if region is missing:
+            raise ValueError("valid_masks must contain one region for every class-value mask.")
+        if region is None:
+            valid = np.ones(mask.shape, dtype=bool)
+        else:
+            valid = np.asarray(region, dtype=bool)
+            if valid.shape != mask.shape:
+                raise ValueError("Each valid-region mask must match its class-value mask.")
+        pixels_in_image = int(np.count_nonzero(valid))
         total_pixels += pixels_in_image
         image_count += 1
         for class_value in values:
-            pixels = int(np.count_nonzero(mask == class_value))
+            pixels = int(np.count_nonzero((mask == class_value) & valid))
             total_counts[class_value] += pixels
             if pixels:
                 images_present[class_value] += 1
             image_areas.append(SegmentationArea(image_name, class_value, pixels, _safe_divide(pixels, pixels_in_image)))
+    if regions is not None and next(regions, missing) is not missing:
+        raise ValueError("valid_masks contains more regions than class-value masks.")
 
     summaries = tuple(
         SegmentationClassAreaSummary(

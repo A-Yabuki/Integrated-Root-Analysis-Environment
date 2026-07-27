@@ -43,6 +43,22 @@ def test_fine_root_analysis_calculates_projected_area_and_filters_noise() -> Non
     assert record.area_ratio == 4 / 25
 
 
+def test_fine_root_analysis_uses_valid_region_as_observation_area() -> None:
+    mask = np.zeros((5, 5), dtype=np.uint8)
+    mask[1:3, 1:3] = 2
+    valid = np.zeros_like(mask, dtype=bool)
+    valid[:4, :4] = True
+
+    result = analyze_fine_root_records(
+        [AnalysisRecord("sample.png", mask, valid_mask=valid)],
+        root_class_values=[2],
+        calibration=SpatialCalibration(1.0, 1.0),
+    )
+
+    assert result.records[0].root_pixels == 4
+    assert result.records[0].area_ratio == 4 / 16
+
+
 def test_capture_time_and_moving_average_preserve_series_length() -> None:
     captured = parse_capture_time("tube-a_20250318.png", r"(\d{8})", "%Y%m%d")
     group = parse_group("tube-a_20250318.png", r"(tube-[a-z])")

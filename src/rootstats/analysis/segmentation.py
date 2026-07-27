@@ -36,4 +36,8 @@ class SegmentationAreaAnalysisProvider:
         SegmentationStatisticsResult
             Per-image and aggregate class-area statistics.
         """
-        return summarize_segmentation_masks(((record.name, record.mask) for record in records), tuple(class_values))
+        return summarize_segmentation_masks(
+            ((record.name, record.mask) for record in records),
+            tuple(class_values),
+            valid_masks=(record.valid_mask for record in records),
+        )

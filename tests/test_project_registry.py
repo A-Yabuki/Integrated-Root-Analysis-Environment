@@ -15,6 +15,8 @@ def _profile(name: str) -> ProjectProfile:
             root_class_values=(1,),
             pixel_size_x_mm=0.1,
             pixel_size_y_mm=0.2,
+            registration_enabled=True,
+            registration_strategy="sequential",
         ),
     )
 
@@ -31,6 +33,8 @@ def test_project_registry_persists_and_replaces_by_name(tmp_path) -> None:
     assert profiles[0].classes[0].name == "background"
     assert profiles[0].analysis.profile == "fine_root"
     assert profiles[0].analysis.pixel_size_y_mm == 0.2
+    assert profiles[0].analysis.registration_enabled is True
+    assert profiles[0].analysis.registration_strategy == "sequential"
 
 
 def test_project_profile_without_analysis_uses_generic_defaults() -> None:

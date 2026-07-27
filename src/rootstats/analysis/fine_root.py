@@ -298,9 +298,12 @@ def analyze_fine_root_records(
     measured: list[FineRootImageMetrics] = []
     for record in records:
         source = np.asarray(record.mask)
-        binary, component_count = filter_small_components(class_mask(source, values), minimum_pixels)
+        valid = np.ones(source.shape, dtype=bool) if record.valid_mask is None else np.asarray(record.valid_mask, dtype=bool)
+        if valid.shape != source.shape:
+            raise ValueError("The valid-region mask must have the same shape as the class-value mask.")
+        binary, component_count = filter_small_components(class_mask(source, values) & valid, minimum_pixels)
         root_pixels = int(np.count_nonzero(binary))
-        image_pixels = int(binary.size)
+        image_pixels = int(np.count_nonzero(valid))
         image_area_mm2 = image_pixels * calibration.pixel_area_mm2
         projected_area_mm2 = root_pixels * calibration.pixel_area_mm2
         root_length_mm = measure_skeleton_length(skeletonize_mask(binary), calibration)

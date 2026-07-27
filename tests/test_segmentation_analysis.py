@@ -27,6 +27,16 @@ class SegmentationAnalysisTests(unittest.TestCase):
         self.assertEqual(result.classes[1].ratio, 0.75)
         self.assertEqual(result.image_areas[1].image_name, "first.png")
 
+    def test_summarize_segmentation_masks_excludes_invalid_pixels(self) -> None:
+        mask = np.array([[0, 1], [1, 1]], dtype=np.uint8)
+        valid = np.array([[True, True], [False, False]])
+
+        result = summarize_segmentation_masks([("first.png", mask)], [0, 1], valid_masks=[valid])
+
+        self.assertEqual(result.total_pixels, 2)
+        self.assertEqual(result.classes[1].pixels, 1)
+        self.assertEqual(result.classes[1].ratio, 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()
