@@ -11,7 +11,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Sequence, override
+from typing import Any, Callable, Mapping, Sequence, override
 
 import cv2
 import numpy as np
@@ -23,6 +23,7 @@ from torchvision.transforms import v2 as v2
 from rootstats.img import cv2ext
 from rootstats.img.colour import ColorSpace
 from rootstats.img.meta import ImageMeta
+from rootstats.img.preprocessing import ImagePreprocessingPipeline
 from rootstats.utils import fileio
 from rootstats.utils.cache import DiskCacheManager
 
@@ -427,9 +428,19 @@ class SemanticSegmentationTransform(MLTransform):
         The normalization parameters.
     train: bool, optional
         For training or not, by default True.
+    preprocessing:
+        Ordered deterministic image operations applied before tensor
+        conversion, normalization, and training-only augmentation.
     """
 
-    def __init__(self, input_size: int | Sequence[int], norm: Normalization, train: bool = True) -> None:
+    def __init__(
+        self,
+        input_size: int | Sequence[int],
+        norm: Normalization,
+        train: bool = True,
+        preprocessing: Sequence[Mapping[str, Any]] | None = None,
+    ) -> None:
+        self._preprocessing = ImagePreprocessingPipeline(preprocessing)
 
         mean = torch.from_numpy(np.array(norm.mean))  # norm.mean may be floating
         std = torch.from_numpy(np.array(norm.std))  # norm.std may be also floating
@@ -519,21 +530,28 @@ class SemanticSegmentationTransform(MLTransform):
                 
             elif isinstance(args[0], ImageMLData):
                 image = args[0].data
-            elif isinstance(args[0], np.ndarray) and image.ndim == 3:
+            elif isinstance(args[0], np.ndarray) and args[0].ndim == 3:
                 image = args[0]
             else:
-                raise ValueError("At least, first argument must be an instance of one of the following classes. 3D-NDArray (height, width, ch), ImageMLData or SupervisedMLData.")
+                raise ValueError(
+                    "At least, first argument must be an instance of one of the following classes: "
+                    "3D-NDArray (height, width, ch), ImageMLData, or SupervisedMLData."
+                )
 
         elif len(args) == 2:
-            if isinstance(args[0], np.ndarray) and image.ndim == 3:
+            if isinstance(args[0], np.ndarray) and args[0].ndim == 3:
                 image = args[0]
             else:
-                raise ValueError("At least, first argument must be an instance of one of the following classes. 3D-NDArray (height, width, ch), ImageMLData or SupervisedMLData.")
+                raise ValueError(
+                    "At least, first argument must be an instance of one of the following classes: "
+                    "3D-NDArray (height, width, ch), ImageMLData, or SupervisedMLData."
+                )
 
             label = args[1]
             if isinstance(args[1], np.ndarray) and image.ndim in (2, 3):
                 apply_transform_to_label = False
 
+        image = self._preprocessing.apply(image)
         image = self._image_transforms(image)
 
         if label is None:

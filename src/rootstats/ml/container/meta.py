@@ -75,6 +75,8 @@ class InputSetting:
     ``input_data`` and ``supervisor_data`` describe the feature and label sources.
     ``batch_size``, ``classes``, ``stats``, and ``options`` may be set incrementally
     as a session is prepared by :mod:`rootstats.ml.run.builder`.
+    ``preprocessing`` stores deterministic image operations that must also run
+    during validation and inference.
     """
 
     input_data: ImageInput | None = None
@@ -83,6 +85,7 @@ class InputSetting:
     classes: list[MLClass] | None = None
     stats: ImageStatistics | None = None
     options: InputOptions | None = None
+    preprocessing: list[dict[str, Any]] | None = None
 
 
 @validate_dataclass

@@ -1,4 +1,7 @@
-from rootstats.ml.run.builder import complete_model_architecture
+from pathlib import Path
+
+from rootstats.ml.container.meta import TaskKind, TrainingType
+from rootstats.ml.run.builder import TrainingConfig, complete_model_architecture
 
 
 def test_deeplab_architecture_metadata_contains_explicit_defaults() -> None:
@@ -20,3 +23,29 @@ def test_deeplab_architecture_metadata_preserves_selected_functions() -> None:
 
     assert architecture["normalization"] == "batch"
     assert architecture["activation"] == "gelu"
+
+
+def test_training_config_stores_preprocessing_in_input_metadata(tmp_path: Path) -> None:
+    preprocessing = [
+        {
+            "name": "clahe",
+            "enabled": True,
+            "options": {"clip_limit": 3.0, "tile_grid_size": 12},
+        }
+    ]
+
+    config = TrainingConfig.create_new(
+        TrainingType.classification,
+        TaskKind.semantic_segmentation,
+        tmp_path,
+        model_name="deeplabv3+",
+        model_architecture={},
+        optimizer_method="AdamW",
+        optimizer_options={"lr": 1e-3},
+        loss_method="CrossEntropy",
+        loss_options=[1.0, 1.0],
+        preprocessing=preprocessing,
+    )
+
+    assert config.meta.input is not None
+    assert config.meta.input.preprocessing == preprocessing

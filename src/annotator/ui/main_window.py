@@ -52,6 +52,7 @@ from annotator.ui.analysis_settings import AnalysisSettingsDialog
 from annotator.ui.canvas import AnnotationCanvas
 from annotator.ui.class_editor import ClassEditorDialog
 from annotator.ui.model_settings import ModelExportDialog, ModelSettingsDialog, ModelStructureDialog
+from annotator.ui.preprocessing_settings import PreprocessingSettingsDialog
 from annotator.ui.registration_preview import RegistrationPreviewDialog
 from rootstats.img.registration import (
     RegistrationCancelled,
@@ -310,6 +311,15 @@ class MainWindow(QMainWindow):
         self._training_epochs_caption = QLabel()
         form.addRow(self._training_model_caption, self._training_model_combo)
         form.addRow(self._training_epochs_caption, self._training_epochs_spin)
+        self._training_preprocessing_caption = QLabel()
+        self._training_preprocessing_summary = QLabel()
+        self._training_preprocessing_summary.setWordWrap(True)
+        self._training_preprocessing_button = QPushButton()
+        self._training_preprocessing_button.clicked.connect(self._edit_training_preprocessing)
+        preprocessing_row = QHBoxLayout()
+        preprocessing_row.addWidget(self._training_preprocessing_summary, stretch=1)
+        preprocessing_row.addWidget(self._training_preprocessing_button)
+        form.addRow(self._training_preprocessing_caption, preprocessing_row)
         self._training_details_button = QPushButton()
         self._training_details_button.clicked.connect(self._edit_training_model_settings)
         self._training_start_button = QPushButton()
@@ -913,6 +923,9 @@ class MainWindow(QMainWindow):
         self._training_box.setTitle(tr("training_setup"))
         self._training_model_caption.setText(tr("training_model"))
         self._training_epochs_caption.setText(tr("epochs"))
+        self._training_preprocessing_caption.setText(tr("training_preprocessing"))
+        self._training_preprocessing_button.setText(tr("edit_preprocessing"))
+        self._refresh_training_preprocessing_summary()
         self._training_details_button.setText(tr("open_model_details"))
         self._training_start_button.setText(tr("start_training"))
         self._training_stop_button.setText(tr("stop_training"))
@@ -1890,9 +1903,34 @@ class MainWindow(QMainWindow):
         model_name = str(self._training_model_combo.currentData())
         dialog = ModelSettingsDialog(model_name, self._training_settings, self)
         if dialog.exec() == dialog.DialogCode.Accepted:
-            self._training_settings = dialog.settings()
+            settings = dialog.settings()
+            settings["preprocessing"] = self._training_settings["preprocessing"]
+            self._training_settings = settings
             self._training_log.appendPlainText(tr("training_settings_updated", model=self._training_model_combo.currentText()))
             self._logger.info(f"Updated training settings: {self._training_settings}")
+
+    def _edit_training_preprocessing(self) -> None:
+        """Open the ordered deterministic preprocessing editor."""
+        dialog = PreprocessingSettingsDialog(
+            self._training_settings["preprocessing"],
+            self._analysis_sample_image_path(),
+            self,
+        )
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        self._training_settings["preprocessing"] = dialog.settings()
+        self._refresh_training_preprocessing_summary()
+        self._training_log.appendPlainText(tr("preprocessing_updated"))
+        self._logger.info(f"Updated training preprocessing: {self._training_settings['preprocessing']}")
+
+    def _refresh_training_preprocessing_summary(self) -> None:
+        """Refresh the concise preprocessing pipeline shown on the training page."""
+        steps = [
+            tr(f"preprocessing_{step['name']}")
+            for step in self._training_settings["preprocessing"]
+            if step.get("enabled", True)
+        ]
+        self._training_preprocessing_summary.setText(" → ".join(steps) if steps else tr("preprocessing_none"))
 
     def _create_training_model_for_inspection(self) -> tuple[Any, tuple[int, int]]:
         """Build the currently configured training model on the CPU.
@@ -2047,6 +2085,7 @@ class MainWindow(QMainWindow):
                 batch_size=self._training_settings["batch_size"],
                 num_workers=0,
                 report_subscribers=[self._training_progress_notifier, CsvTrainingProgressWriter(self._training_progress_csv)],
+                preprocessing=list(self._training_settings["preprocessing"]),
             )
             bundle = create_runner(data_manager, config)
             self._training_runner = bundle.runner
@@ -2102,6 +2141,8 @@ class MainWindow(QMainWindow):
             Values accepted by ``TrainingConfig`` and the advanced-settings
             dialog.
         """
+        from rootstats.img.preprocessing import recommended_preprocessing_config
+
         try:
             from rootstats.ml.run.builder import available_gpu_devices
 
@@ -2110,6 +2151,7 @@ class MainWindow(QMainWindow):
             gpu_ids = []
         return {
             "architecture": {},
+            "preprocessing": recommended_preprocessing_config(),
             "batch_size": 4,
             "device": "cuda" if gpu_ids else "cpu",
             "gpu_ids": gpu_ids[:1],

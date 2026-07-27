@@ -17,6 +17,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from rootstats.img.preprocessing import ImagePreprocessingPipeline, PreprocessingConfig
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.meta import TrainingMeta
 from rootstats.ml.run.builder import create_segmentation_model
@@ -74,6 +75,8 @@ class InferenceSession:
         values are broadcast to every channel.
     device:
         Torch device or ``"auto"`` to select CUDA when available.
+    preprocessing:
+        Deterministic image preprocessing restored from checkpoint metadata.
 
     Raises
     ------
@@ -91,12 +94,14 @@ class InferenceSession:
         mean: Iterable[float] | float | None = None,
         std: Iterable[float] | float | None = None,
         device: str | torch.device = "auto",
+        preprocessing: PreprocessingConfig | None = None,
     ) -> None:
         self.task = TaskType(task)
         self.device = _resolve_device(device)
         self.model = model.to(self.device).eval()
         self.class_values = tuple(int(value) for value in class_values) if class_values is not None else None
         self.mean, self.std = _normalization_arrays(mean, std)
+        self.preprocessing = ImagePreprocessingPipeline(preprocessing)
 
         if self.task == TaskType.semantic_segmentation and not self.class_values:
             raise ValueError("Segmentation inference requires output class values.")
@@ -163,6 +168,7 @@ class InferenceSession:
             mean=meta.input.stats.mean,
             std=meta.input.stats.std,
             device=device,
+            preprocessing=getattr(meta.input, "preprocessing", None),
         )
 
     def predict(self, image: np.ndarray | torch.Tensor) -> InferenceResult:
@@ -239,6 +245,10 @@ class InferenceSession:
             If its dimensions or channel count are incompatible with the
             checkpoint normalization values.
         """
+        if isinstance(image, np.ndarray):
+            image = self.preprocessing.apply(image)
+        elif self.preprocessing.enabled:
+            raise TypeError("Checkpoint preprocessing requires a NumPy BGR image.")
         tensor = _prepare_image_tensor(image)
         channel_count = tensor.shape[1]
         if self.mean.size not in (1, channel_count) or self.std.size not in (1, channel_count):

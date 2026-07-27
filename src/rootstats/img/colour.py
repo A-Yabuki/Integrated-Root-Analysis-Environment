@@ -104,6 +104,58 @@ def reduce_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int) 
     return low_cont_img
 
 
+
+def correct_illumination(image: npt.NDArray[np.uint8], sigma: float) -> npt.NDArray[np.uint8]:
+    """Remove low-frequency luminance variation.
+
+    Parameters
+    ----------
+    image:
+        Grayscale or BGR source image.
+    sigma:
+        Standard deviation used to estimate the illumination field.
+
+    Returns
+    -------
+    numpy.ndarray
+        Illumination-corrected ``uint8`` image.
+    """
+    if image.ndim == 2:
+        background = cv2.GaussianBlur(image, (0, 0), sigma)
+        return np.clip(image.astype(np.float32) - background.astype(np.float32) + 128.0, 0, 255).astype(np.uint8)
+    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+    luminance, channel_a, channel_b = cv2.split(lab)
+    background = cv2.GaussianBlur(luminance, (0, 0), sigma)
+    corrected = np.clip(luminance.astype(np.float32) - background.astype(np.float32) + 128.0, 0, 255).astype(np.uint8)
+    return cv2.cvtColor(cv2.merge((corrected, channel_a, channel_b)), cv2.COLOR_LAB2BGR)
+
+
+def gray_world_white_balance(image: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
+    """Apply Gray-World white balance to a BGR image.
+
+    Gray World Algorithm is a white balance method based on the assumption that the average color of any scene is gray,
+    meaning the average intensities of the RGB channels are equal.
+
+    Parameters
+    ----------
+    image:
+        Grayscale or BGR source image.
+
+    Returns
+    -------
+    numpy.ndarray
+        White-balanced image, or a grayscale copy when no color channels exist.
+    """
+    if image.ndim == 2:
+        return image.copy()
+    channel_means = np.mean(image, axis=(0, 1), dtype=np.float64)
+    target = float(np.mean(channel_means))
+
+    # correction coefficient = target / average of each channel
+    scale = np.divide(target, channel_means, out=np.ones_like(channel_means), where=channel_means > 0)
+    return np.clip(image.astype(np.float32) * scale.reshape(1, 1, 3), 0, 255).astype(np.uint8)
+
+
 def clahe(
     img: npt.NDArray[np.uint8],
     clip_limit: float = 2.0,

@@ -25,6 +25,7 @@ from torch import nn, optim
 from rootstats.img import cv2ext
 from rootstats.img.colour import binarize, color_to_bgr
 from rootstats.img.meta import ImageMeta
+from rootstats.img.preprocessing import ImagePreprocessingPipeline, PreprocessingConfig
 from rootstats.logic.stats import OnlineStats
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.data import (
@@ -182,6 +183,7 @@ class InputDataManager:
         batch_size: int = 8,
         num_workers: int = 1,
         for_train: bool = True,
+        preprocessing: PreprocessingConfig | None = None,
     ) -> DatasetBundle:
         """
         Build :class:`~rootstats.ml.container.meta.InputSetting` and DataLoaders.
@@ -199,6 +201,9 @@ class InputDataManager:
             ``torch.utils.data.DataLoader`` settings.
         for_train:
             Whether to enable training-time transforms and data shuffling.
+        preprocessing:
+            Ordered deterministic image operations applied before statistics,
+            normalization, and any training-only augmentation.
 
         Returns
         -------
@@ -214,6 +219,8 @@ class InputDataManager:
             raise ValueError("At least two image/label pairs are required for train/validation split.")
         if not self._classes:
             raise ValueError("No classes registered; call add_classes first.")
+
+        preprocessing_pipeline = ImagePreprocessingPipeline(preprocessing)
 
         def _load_and_update_stats(
             backet: list[SupervisedMLData], image_path: Path, label_path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None
@@ -233,7 +240,8 @@ class InputDataManager:
             """
             image = load_image(image_path, use_disk_cache, cache_manager)
             label = load_label(label_path, self._classes, use_disk_cache, cache_manager)
-            self._input_stats.update(np.mean(image.data, axis=(0, 1)))
+            processed = preprocessing_pipeline.apply(image.data).astype(np.float32) / 255.0
+            self._input_stats.update(np.mean(processed, axis=(0, 1)))
 
             data = SupervisedMLData(image, label)
             backet.append(data)
@@ -252,7 +260,12 @@ class InputDataManager:
 
         image_meta = ImageMeta(self._datasrc[0][0])
         label_meta = ImageMeta(self._datasrc[0][1])
-        transform = SemanticSegmentationTransform(image_meta.size, Normalization(self._input_stats.mean, self._input_stats.std), for_train)
+        transform = SemanticSegmentationTransform(
+            image_meta.size,
+            Normalization(self._input_stats.mean, self._input_stats.std),
+            for_train,
+            preprocessing_pipeline.config,
+        )
 
         loader_kwargs = dict(
             shuffle=for_train,
@@ -279,14 +292,15 @@ class InputDataManager:
             start += num_data
 
         input_setting = InputSetting(
-            ImageInput(len(self._datasrc), image_meta.size, image_meta.channels, image_meta.color_space, image_meta.dpi),
-            ImageInput(len(self._datasrc), label_meta.size, label_meta.channels, label_meta.color_space, label_meta.dpi),
-            batch_size,
-            self._classes,
-            ImageStatistics(
+            input_data=ImageInput(len(self._datasrc), image_meta.size, image_meta.channels, image_meta.color_space, image_meta.dpi),
+            supervisor_data=ImageInput(len(self._datasrc), label_meta.size, label_meta.channels, label_meta.color_space, label_meta.dpi),
+            batch_size=batch_size,
+            classes=self._classes,
+            stats=ImageStatistics(
                 list(float(x) for x in self._input_stats.mean),
                 list(float(x) for x in self._input_stats.std),
             ),
+            preprocessing=preprocessing_pipeline.config,
         )
 
         return DatasetBundle(datasets, transform, input_setting)
@@ -351,6 +365,7 @@ class TrainingConfig:
         num_workers: int = 1,
         report_subscribers: Iterable[DataSubscriber] | None = None,
         gpu_ids: Iterable[int] | None = None,
+        preprocessing: PreprocessingConfig | None = None,
     ) -> TrainingConfig:
         """
         Create a new training session.
@@ -385,6 +400,9 @@ class TrainingConfig:
             Optional consumers of training progress packets.
         gpu_ids:
             CUDA device IDs used for single- or multi-GPU training.
+        preprocessing:
+            Ordered deterministic image operations persisted in checkpoint
+            input metadata.
 
         Returns
         -------
@@ -405,6 +423,7 @@ class TrainingConfig:
                 device=device,
                 input=InputSetting(
                     batch_size=batch_size,
+                    preprocessing=ImagePreprocessingPipeline(preprocessing).config,
                     options=InputOptions(
                         num_workers,
                         use_cache,
@@ -617,6 +636,7 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
         batch_size=config.meta.input.batch_size,
         num_workers=config.meta.input.options.num_loader_workers,
         for_train=True,
+        preprocessing=config.meta.input.preprocessing,
     )
     config.meta.input = bundle.setting
 

@@ -4,6 +4,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from rootstats.img.preprocessing import apply_preprocessing
 from rootstats.ml.run import inference
 from rootstats.ml.run.inference import InferenceSession, TaskType, build_model_from_metadata
 
@@ -32,6 +33,32 @@ def test_segmentation_session_applies_normalization_and_class_values() -> None:
 
     assert prepared.shape == (1, 3, 3, 5)
     assert np.array_equal(mask, np.full((3, 5), 7, dtype=np.uint8))
+
+
+def test_session_applies_checkpoint_preprocessing_before_normalization() -> None:
+    preprocessing = [
+        {
+            "name": "brightness_contrast",
+            "enabled": True,
+            "options": {"contrast": 1.0, "brightness": 20},
+        }
+    ]
+    session = InferenceSession(
+        _ConstantSegmentationModel(),
+        TaskType.semantic_segmentation,
+        class_values=[0, 1],
+        mean=[0.1, 0.2, 0.3],
+        std=[0.5, 0.5, 0.5],
+        device="cpu",
+        preprocessing=preprocessing,
+    )
+    image = np.full((3, 5, 3), 100, dtype=np.uint8)
+
+    prepared = session.prepare_image(image)
+
+    processed = apply_preprocessing(image, preprocessing).astype(np.float32) / 255.0
+    expected = (processed.transpose(2, 0, 1)[None] - np.array([0.1, 0.2, 0.3])[None, :, None, None]) / 0.5
+    assert np.allclose(prepared.numpy(), expected, atol=1e-6)
 
 
 def test_checkpoint_metadata_selects_vit_instead_of_defaulting_to_deeplab(monkeypatch) -> None:

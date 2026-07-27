@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from rootstats.ml.container.meta import InputSetting
 from rootstats.utils.json import from_dict, from_file, from_str, to_dict, to_file, to_str
 
 
@@ -148,3 +149,10 @@ def test_from_dict_raises_for_invalid_primitive_value():
 
     with pytest.raises(TypeError):
         from_dict(User, src)
+
+
+def test_input_setting_without_preprocessing_uses_default():
+    decoded = from_dict(InputSetting, {"batch_size": 4})
+
+    assert decoded.batch_size == 4
+    assert decoded.preprocessing is None
