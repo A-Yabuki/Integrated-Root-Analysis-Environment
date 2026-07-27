@@ -1,7 +1,12 @@
 import cv2
 import numpy as np
 
-from rootstats.img.registration import TimeSeriesRegistrationSettings, export_registration_result, register_time_series
+from rootstats.img.registration import (
+    TimeSeriesRegistrationSettings,
+    export_registration_result,
+    group_time_series_paths,
+    register_time_series,
+)
 
 
 def _shift(image: np.ndarray, x: float, y: float = 0.0) -> np.ndarray:
@@ -77,3 +82,19 @@ def test_registration_export_writes_aligned_images_and_quality_files(tmp_path) -
     assert (exported.output_dir / "quality.csv").is_file()
     assert (exported.output_dir / "registration.json").is_file()
     assert len(tuple((exported.output_dir / "aligned_images").glob("*.png"))) == 2
+
+
+def test_group_time_series_paths_orders_each_group_by_timestamp() -> None:
+    grouped = group_time_series_paths(
+        (
+            "tube-b_20250102.png",
+            "tube-a_20250103.png",
+            "tube-a_20250101.png",
+        ),
+        group_pattern=r"(tube-[a-z])",
+        timestamp_pattern=r"(\d{8})",
+        timestamp_format="%Y%m%d",
+    )
+
+    assert tuple(grouped) == ("tube-a", "tube-b")
+    assert tuple(path.name for path in grouped["tube-a"]) == ("tube-a_20250101.png", "tube-a_20250103.png")

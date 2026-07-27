@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TypeVar
 
@@ -366,6 +368,71 @@ def export_registration_result(
         )
     written.append(json_path)
     return RegistrationExportResult(destination, tuple(written))
+
+
+def group_time_series_paths(
+    paths: Sequence[str | Path],
+    *,
+    group_pattern: str = "",
+    timestamp_pattern: str = "",
+    timestamp_format: str = "%Y%m%d",
+) -> dict[str, tuple[Path, ...]]:
+    """Group and chronologically order image paths for registration.
+
+    Parameters
+    ----------
+    paths:
+        Image paths participating in registration.
+    group_pattern:
+        Optional regular expression whose first capture group, or complete
+        match, identifies a series.
+    timestamp_pattern:
+        Optional regular expression whose first capture group, or complete
+        match, extracts a timestamp from each filename.
+    timestamp_format:
+        ``datetime.strptime`` format for extracted timestamps.
+
+    Returns
+    -------
+    dict[str, tuple[pathlib.Path, ...]]
+        Series in ascending name order, with each series ordered by timestamp
+        and then filename.
+
+    Raises
+    ------
+    re.error
+        If either regular expression is invalid.
+    ValueError
+        If an extracted timestamp does not match ``timestamp_format``.
+    """
+    group_regex = re.compile(group_pattern) if group_pattern else None
+    timestamp_regex = re.compile(timestamp_pattern) if timestamp_pattern else None
+    grouped: dict[str, list[tuple[datetime | None, Path]]] = {}
+    for value in paths:
+        path = Path(value)
+        group = "default"
+        if group_regex is not None and (match := group_regex.search(path.name)) is not None:
+            group = match.group(1) if match.lastindex else match.group(0)
+        captured_at = None
+        if timestamp_regex is not None and (match := timestamp_regex.search(path.name)) is not None:
+            timestamp_text = match.group(1) if match.lastindex else match.group(0)
+            captured_at = datetime.strptime(timestamp_text, timestamp_format)
+        grouped.setdefault(group, []).append((captured_at, path))
+    return {
+        group: tuple(
+            path
+            for _captured_at, path in sorted(
+                items,
+                key=lambda item: (
+                    item[0] is None,
+                    item[0] or datetime.max,
+                    item[1].name.casefold(),
+                    str(item[1]).casefold(),
+                ),
+            )
+        )
+        for group, items in sorted(grouped.items(), key=lambda item: item[0].casefold())
+    }
 
 
 def register_time_series(

@@ -58,6 +58,7 @@ from rootstats.img.registration import (
     TimeSeriesRegistrationResult,
     TimeSeriesRegistrationSettings,
     export_registration_result,
+    group_time_series_paths,
     register_image_paths,
 )
 from rootstats.ui.components.notif import QtUpdateNotifier
@@ -96,6 +97,7 @@ class MainWindow(QMainWindow):
         self._script_timeout_timer: QTimer | None = None
         self._script_timed_out = False
         self._crop_tool: Any | None = None
+        self._registration_tool: Any | None = None
         self._training_runner: Any | None = None
         self._training_poll_timer: QTimer | None = None
         self._training_settings = self._default_training_settings()
@@ -731,8 +733,11 @@ class MainWindow(QMainWindow):
 
         self._crop_action = QAction(self)
         self._crop_action.triggered.connect(self._show_crop_tool)
+        self._registration_tool_action = QAction(self)
+        self._registration_tool_action.triggered.connect(self._show_registration_tool)
         self._tools_menu = self.menuBar().addMenu("")
         self._tools_menu.addAction(self._crop_action)
+        self._tools_menu.addAction(self._registration_tool_action)
 
         self._scripts_menu = self.menuBar().addMenu("")
         self._scripts_menu.aboutToShow.connect(self._populate_scripts_menu)
@@ -750,6 +755,7 @@ class MainWindow(QMainWindow):
             self._infer_action,
             self._register_script_action,
             self._crop_action,
+            self._registration_tool_action,
         ):
             self.addAction(action)
 
@@ -867,6 +873,7 @@ class MainWindow(QMainWindow):
             self._infer_action: "run_inference",
             self._register_script_action: "register_script",
             self._crop_action: "crop",
+            self._registration_tool_action: "image_registration_tool",
         }
         for action, key in action_text.items():
             action.setText(tr(key))
@@ -1032,6 +1039,8 @@ class MainWindow(QMainWindow):
         self._retranslate_ui()
         if self._crop_tool is not None:
             self._crop_tool.retranslate_ui()
+        if self._registration_tool is not None:
+            self._registration_tool.retranslate_ui()
 
     def _try_load_default_project(self) -> None:
         """Initialize the project selector and a blank project form."""
@@ -1051,6 +1060,18 @@ class MainWindow(QMainWindow):
         self._crop_tool.show()
         self._crop_tool.raise_()
         self._crop_tool.activateWindow()
+
+    def _show_registration_tool(self) -> None:
+        """Show and focus the standalone time-series registration utility."""
+        if self._registration_tool is None:
+            from annotator.ui.registration_tool import RegistrationTool
+
+            self._registration_tool = RegistrationTool(self._logger, self)
+        if self._project is not None:
+            self._registration_tool.set_source_directory(self._project.image_dir)
+        self._registration_tool.show()
+        self._registration_tool.raise_()
+        self._registration_tool.activateWindow()
 
     def _refresh_project_selector(self, selected_name: str | None = None) -> None:
         """Reload saved profiles and optionally select one by name.
@@ -2700,29 +2721,15 @@ class MainWindow(QMainWindow):
         dict[str, list[tuple[int, Any]]]
             Ordered entries keyed by series identifier.
         """
-        from rootstats.analysis import parse_capture_time, parse_group
-
         settings = self._project_analysis_settings
-        grouped: dict[str, list[tuple[int, Any]]] = {}
-        for index, entry in entries:
-            group = parse_group(entry.image_path.name, settings.group_pattern)
-            grouped.setdefault(group, []).append((index, entry))
-        for group_entries in grouped.values():
-            group_entries.sort(
-                key=lambda item: (
-                    (
-                        captured := parse_capture_time(
-                            item[1].image_path.name,
-                            settings.timestamp_pattern,
-                            settings.timestamp_format,
-                        )
-                    )
-                    is None,
-                    captured or datetime.max,
-                    item[1].image_path.name.casefold(),
-                )
-            )
-        return dict(sorted(grouped.items()))
+        by_path = {entry.image_path: (index, entry) for index, entry in entries}
+        grouped_paths = group_time_series_paths(
+            tuple(by_path),
+            group_pattern=settings.group_pattern,
+            timestamp_pattern=settings.timestamp_pattern,
+            timestamp_format=settings.timestamp_format,
+        )
+        return {group: [by_path[path] for path in paths] for group, paths in grouped_paths.items()}
 
     def _registration_signature(
         self,
