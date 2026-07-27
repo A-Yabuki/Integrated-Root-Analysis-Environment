@@ -104,29 +104,50 @@ def reduce_contrast(img: npt.NDArray[np.uint8], min_table: int, max_table: int) 
     return low_cont_img
 
 
-def clahe(img: npt.NDArray[np.uint8], clip_limit: float = 2.0, tile_grid_size: tuple[int, int] = (8, 8)) -> npt.NDArray[np.uint8]:
-    """
-    Apply CLAHE (Contrast Limited Adaptive Histogram Equalization) to a given image.
+def clahe(
+    img: npt.NDArray[np.uint8],
+    clip_limit: float = 2.0,
+    tile_grid_size: tuple[int, int] = (8, 8),
+) -> npt.NDArray[np.uint8]:
+    """Apply CLAHE without independently distorting color channels.
+
+    Grayscale images are processed directly. BGR images are converted to Lab
+    and CLAHE is applied only to the luminance channel before conversion back
+    to BGR.
 
     Parameters
     ----------
-    img: 'np.ndarray[np.uint8] (H, W, 3)'
-    clip_limit: float
-        the contrast limit for localized changes in contrast.
-
-    tile_grid_size: tuple(int, int)
-        tile size of each splitted region.
+    img:
+        Two-dimensional grayscale or three-channel BGR image.
+    clip_limit:
+        Contrast-limiting threshold used by OpenCV CLAHE.
+    tile_grid_size:
+        Number of tiles in the horizontal and vertical directions.
 
     Returns
     -------
-    image: npt.NDArray[np.uint8]
-    """
-    img = np.asarray(img, dtype=np.uint8)
-    clahed = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=tile_grid_size)
-    for ch in range(3):
-        img[:, :, ch] = clahed.apply(img[:, :, ch])
+    numpy.ndarray
+        Contrast-enhanced image with the same shape and ``uint8`` dtype.
 
-    return img
+    Raises
+    ------
+    ValueError
+        If the image is neither grayscale nor three-channel BGR.
+    """
+    source = np.asarray(img, dtype=np.uint8)
+    if clip_limit <= 0:
+        raise ValueError("clip_limit must be positive.")
+    if len(tile_grid_size) != 2 or min(tile_grid_size) < 1:
+        raise ValueError("tile_grid_size values must be at least one.")
+    operator = cv2.createCLAHE(clipLimit=float(clip_limit), tileGridSize=tuple(int(value) for value in tile_grid_size))
+    if source.ndim == 2:
+        return operator.apply(source)
+    if source.ndim != 3 or source.shape[2] != 3:
+        raise ValueError("CLAHE requires a grayscale or three-channel BGR image.")
+    lab = cv2.cvtColor(source, cv2.COLOR_BGR2LAB)
+    luminance, channel_a, channel_b = cv2.split(lab)
+    adjusted = cv2.merge((operator.apply(luminance), channel_a, channel_b))
+    return cv2.cvtColor(adjusted, cv2.COLOR_LAB2BGR)
 
 
 def binarize(
