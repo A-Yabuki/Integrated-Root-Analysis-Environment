@@ -57,9 +57,9 @@ class InferenceSession:
     """Reusable inference session with training-compatible preprocessing.
 
     Input images are interpreted as HWC BGR arrays, just as images are loaded by
-    :class:`rootstats.ml.container.data.ImageMLData` during training.  They are
-    converted to CHW tensors, scaled to ``[0, 1]``, and normalized using the
-    checkpoint's stored statistics.
+    :class:`rootstats.ml.container.data.ImageMLData` during training. After
+    deterministic BGR preprocessing they are converted to RGB CHW tensors,
+    scaled to ``[0, 1]``, and normalized using checkpoint statistics.
 
     Parameters
     ----------
@@ -77,6 +77,9 @@ class InferenceSession:
         Torch device or ``"auto"`` to select CUDA when available.
     preprocessing:
         Deterministic image preprocessing restored from checkpoint metadata.
+    input_size:
+        Training input size as ``(width, height)``. Images are resized to this
+        size before normalization.
 
     Raises
     ------
@@ -95,6 +98,7 @@ class InferenceSession:
         std: Iterable[float] | float | None = None,
         device: str | torch.device = "auto",
         preprocessing: PreprocessingConfig | None = None,
+        input_size: tuple[int, int] | None = None,
     ) -> None:
         self.task = TaskType(task)
         self.device = _resolve_device(device)
@@ -102,6 +106,7 @@ class InferenceSession:
         self.class_values = tuple(int(value) for value in class_values) if class_values is not None else None
         self.mean, self.std = _normalization_arrays(mean, std)
         self.preprocessing = ImagePreprocessingPipeline(preprocessing)
+        self.input_size = tuple(int(value) for value in input_size) if input_size is not None else None
 
         if self.task == TaskType.semantic_segmentation and not self.class_values:
             raise ValueError("Segmentation inference requires output class values.")
@@ -169,6 +174,7 @@ class InferenceSession:
             std=meta.input.stats.std,
             device=device,
             preprocessing=getattr(meta.input, "preprocessing", None),
+            input_size=meta.input.input_data.size if meta.input.input_data is not None else None,
         )
 
     def predict(self, image: np.ndarray | torch.Tensor) -> InferenceResult:
@@ -247,6 +253,10 @@ class InferenceSession:
         """
         if isinstance(image, np.ndarray):
             image = self.preprocessing.apply(image)
+            if image.ndim == 3 and image.shape[2] == 3:
+                image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+            if self.input_size is not None and image.shape[1::-1] != self.input_size:
+                image = cv2.resize(image, self.input_size, interpolation=cv2.INTER_LINEAR)
         elif self.preprocessing.enabled:
             raise TypeError("Checkpoint preprocessing requires a NumPy BGR image.")
         tensor = _prepare_image_tensor(image)
@@ -282,7 +292,10 @@ def build_model_from_metadata(meta: TrainingMeta) -> nn.Module:
     if meta.input is None or not meta.input.classes:
         raise ValueError("Checkpoint does not define output classes.")
 
-    architecture: dict[str, Any] = meta.model.architecture
+    architecture: dict[str, Any] = dict(meta.model.architecture)
+    # Checkpoint parameters replace the complete state dict, so downloading
+    # constructor-only pretrained weights would be redundant.
+    architecture["pretrained_backbone"] = False
     image_size = architecture.get("image_size")
     if image_size is None and meta.input.input_data is not None:
         image_size = max(meta.input.input_data.size)

@@ -62,7 +62,7 @@ class TrainingRunner:
         """Internal thread target for running training."""
         patience = -1
         delta = 0.0
-        if self._early_stop_setting is not None:
+        if self._early_stop_setting is not None and self._early_stop_setting.enable:
             patience = self._early_stop_setting.patience
             delta = self._early_stop_setting.delta
 

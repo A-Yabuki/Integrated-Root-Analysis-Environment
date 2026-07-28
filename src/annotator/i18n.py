@@ -331,15 +331,29 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "mid_layers": "中間層数",
         "mid_stride": "中間層ストライド",
         "model_image_size": "入力画像サイズ",
+        "model_backbone": "バックボーン",
+        "pretrained_backbone": "事前学習済み重みを使用",
+        "context_module": "マルチスケール特徴抽出",
         "normalization": "正規化方式",
+        "normalization_group": "グループ正規化",
         "normalization_instance": "インスタンス正規化",
         "normalization_batch": "バッチ正規化",
         "activation": "活性化関数",
+        "tooltip_model_backbone": (
+            "DeepLabV3+の特徴抽出器です。Xceptionは従来構造、ResNetは事前学習済み重みを利用できます。"
+        ),
+        "tooltip_pretrained_backbone": (
+            "ResNetのImageNet事前学習済み重みから開始します。初回利用時には重みのダウンロードが必要です。"
+        ),
+        "tooltip_context_module": (
+            "ASPPはdilation率ごとに独立した畳み込みを使用します。KSASPPは1つのSeparable畳み込みを共有し、"
+            "パラメータ数を削減します。精度と根長誤差を比較して選択してください。"
+        ),
         "tooltip_mid_layers": "XceptionバックボーンのMiddle Flowブロック数です。増やすと表現力と計算量が増えます。推奨値は16です。",
         "tooltip_mid_stride": "DeepLabV3+内部の出力ストライドです。小さい値ほど細部を保持しますが、GPUメモリ使用量が増えます。推奨値は16です。",
         "tooltip_model_image_size": "ViTへ入力する正方形画像の一辺です。大きいほど細部を扱えますが、計算量とメモリ使用量が増えます。",
         "tooltip_normalization": (
-            "特徴量の正規化方式です。DeepLabV3+の推奨初期値はバッチ正規化です。小さいバッチで不安定な場合はインスタンス正規化を選択できます。"
+            "特徴量の正規化方式です。小さいバッチでも安定しやすいグループ正規化を推奨します。"
         ),
         "tooltip_activation": "各畳み込みブロックで使用する活性化関数です。通常はReLUを推奨します。",
         "tooltip_batch_size": "1回の更新で処理する画像数です。大きいほどGPUメモリを消費します。推奨初期値は4です。",
@@ -835,10 +849,24 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "mid_layers": "Middle layers",
         "mid_stride": "Middle-layer stride",
         "model_image_size": "Input image size",
+        "model_backbone": "Backbone",
+        "pretrained_backbone": "Use pretrained weights",
+        "context_module": "Multi-scale context module",
         "normalization": "Normalization",
+        "normalization_group": "Group normalization",
         "normalization_instance": "Instance normalization",
         "normalization_batch": "Batch normalization",
         "activation": "Activation function",
+        "tooltip_model_backbone": (
+            "Feature extractor used by DeepLabV3+. Xception preserves the existing architecture; ResNet can use pretrained weights."
+        ),
+        "tooltip_pretrained_backbone": (
+            "Initialize ResNet from ImageNet-pretrained weights. The weights may need to be downloaded on first use."
+        ),
+        "tooltip_context_module": (
+            "ASPP uses independent convolutions for each dilation rate. KSASPP shares one separable convolution "
+            "to reduce parameters. Compare accuracy and root-length error before selecting it."
+        ),
         "tooltip_mid_layers": "Number of Xception middle-flow blocks. Higher values increase capacity and computation. The recommended value is 16.",
         "tooltip_mid_stride": (
             "DeepLabV3+ output stride. A smaller value preserves more detail but uses more GPU memory. The recommended value is 16."
@@ -847,8 +875,7 @@ _MESSAGES: dict[Language, dict[str, str]] = {
             "Side length of the square image passed to ViT. Larger values preserve detail but increase computation and memory use."
         ),
         "tooltip_normalization": (
-            "Feature normalization method. Batch normalization is the recommended DeepLabV3+ default. "
-            "Instance normalization is available when small batches are unstable."
+            "Feature normalization method. Group normalization is recommended because it remains stable with small batches."
         ),
         "tooltip_activation": "Activation function used by convolution blocks. ReLU is recommended for most training runs.",
         "tooltip_batch_size": "Images processed per parameter update. Larger batches use more GPU memory. The recommended initial value is 4.",

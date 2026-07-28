@@ -12,6 +12,7 @@ class I18nCompletenessTests(unittest.TestCase):
         keys: set[str] = set()
         for source_path in (
             ui_dir / "main_window.py",
+            ui_dir / "model_settings.py",
             ui_dir / "preprocessing_settings.py",
             ui_dir / "registration_tool.py",
             ui_dir / "registration_preview.py",

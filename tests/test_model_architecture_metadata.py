@@ -8,10 +8,13 @@ def test_deeplab_architecture_metadata_contains_explicit_defaults() -> None:
     architecture = complete_model_architecture("deeplabv3+", {})
 
     assert architecture == {
+        "backbone_type": "xception",
+        "pretrained_backbone": False,
         "mid_layer_num": 16,
         "mid_layer_scale": 16,
-        "normalization": "batch",
+        "normalization": "group",
         "activation": "relu",
+        "context_module": "aspp",
     }
 
 
@@ -23,6 +26,15 @@ def test_deeplab_architecture_metadata_preserves_selected_functions() -> None:
 
     assert architecture["normalization"] == "batch"
     assert architecture["activation"] == "gelu"
+
+
+def test_deeplab_architecture_metadata_preserves_context_module() -> None:
+    architecture = complete_model_architecture(
+        "deeplabv3+",
+        {"context_module": "ksaspp"},
+    )
+
+    assert architecture["context_module"] == "ksaspp"
 
 
 def test_training_config_stores_preprocessing_in_input_metadata(tmp_path: Path) -> None:

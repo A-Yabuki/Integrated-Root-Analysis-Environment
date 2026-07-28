@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from rootstats.ml.container.meta import InputSetting
+from rootstats.ml.container.meta import InputOptions, InputSetting
 from rootstats.utils.json import from_dict, from_file, from_str, to_dict, to_file, to_str
 
 
@@ -156,3 +156,17 @@ def test_input_setting_without_preprocessing_uses_default():
 
     assert decoded.batch_size == 4
     assert decoded.preprocessing is None
+
+
+def test_input_options_apply_defaults_for_new_split_metadata():
+    decoded = from_dict(
+        InputOptions,
+        {
+            "num_loader_workers": 0,
+            "use_cache": False,
+            "cache_dir": None,
+        },
+    )
+
+    assert decoded.split_seed == 42
+    assert decoded.validation_ratio == 0.2

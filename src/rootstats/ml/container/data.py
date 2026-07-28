@@ -17,7 +17,8 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 import torch
-import torchvision.transforms as tf
+from torchvision import tv_tensors
+from torchvision.transforms import InterpolationMode
 from torchvision.transforms import v2 as v2
 
 from rootstats.img import cv2ext
@@ -29,6 +30,10 @@ from rootstats.utils.cache import DiskCacheManager
 
 # Global cache manager instance
 _cache_manager = DiskCacheManager(cleanup_on_exit=True)
+
+# PyTorch's default cross-entropy ignore value. Keeping it in the data module
+# gives label loading, loss construction, and metrics one shared contract.
+SEGMENTATION_IGNORE_INDEX = -100
 
 
 class ICompressible(ABC):
@@ -441,63 +446,73 @@ class SemanticSegmentationTransform(MLTransform):
         preprocessing: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
         self._preprocessing = ImagePreprocessingPipeline(preprocessing)
+        self._train = train
+        mean = torch.as_tensor(np.asarray(norm.mean), dtype=torch.float32)
+        std = torch.as_tensor(np.asarray(norm.std), dtype=torch.float32).clamp_min(1e-6)
+        if isinstance(input_size, int):
+            output_size = (input_size, input_size)
+        else:
+            if len(input_size) != 2:
+                raise ValueError("input_size must be an integer or a (width, height) pair.")
+            width, height = (int(value) for value in input_size)
+            output_size = (height, width)
 
-        mean = torch.from_numpy(np.array(norm.mean))  # norm.mean may be floating
-        std = torch.from_numpy(np.array(norm.std))  # norm.std may be also floating
-
-        if train:
-            self._common_transforms = v2.Compose(
+        self._resize = v2.Resize(output_size, interpolation=InterpolationMode.BILINEAR, antialias=True)
+        self._geometric_transforms = (
+            v2.Compose(
                 [
                     v2.RandomRotation(
                         degrees=(-5, 5),
-                        interpolation=tf.InterpolationMode.NEAREST,
+                        interpolation=InterpolationMode.BILINEAR,
                         expand=False,
+                        fill={tv_tensors.Mask: SEGMENTATION_IGNORE_INDEX, "others": 0},
                     ),
                     v2.RandomHorizontalFlip(p=0.5),
                     v2.RandomVerticalFlip(p=0.5),
                     v2.RandomResizedCrop(
-                        size=input_size,
-                        scale=(0.75, 1.25),
-                        interpolation=tf.InterpolationMode.NEAREST,
+                        size=output_size,
+                        scale=(0.75, 1.0),
+                        ratio=(0.9, 1.1),
+                        interpolation=InterpolationMode.BILINEAR,
                         antialias=True,
+                    ),
+                    v2.RandomApply(
+                        [
+                            v2.ElasticTransform(
+                                alpha=20.0,
+                                sigma=5.0,
+                                interpolation=InterpolationMode.BILINEAR,
+                                fill={tv_tensors.Mask: SEGMENTATION_IGNORE_INDEX, "others": 0},
+                            )
+                        ],
+                        p=0.2,
                     ),
                 ]
             )
-
-            # v2.ToTensor will be deprecated,
-            # so should use ToImage and ToDtype.
-            self._image_transforms = v2.Compose(
+            if train
+            else None
+        )
+        self._photometric_transforms = (
+            v2.Compose(
                 [
-                    v2.ToImage(),
-                    v2.RandomEqualize(p=0.2),
-                    v2.ColorJitter(brightness=0.5, contrast=0.1, saturation=0.1, hue=0.1),
-                    v2.ElasticTransform(),
-                    v2.GaussianBlur(kernel_size=3, sigma=(0.1, 3)),
+                    v2.RandomEqualize(p=0.1),
+                    v2.ColorJitter(brightness=0.2, contrast=0.1, saturation=0.1, hue=0.05),
+                    v2.RandomApply([v2.GaussianBlur(kernel_size=3, sigma=(0.1, 1.5))], p=0.2),
                     v2.RandomAdjustSharpness(sharpness_factor=2.0, p=0.1),
-                    v2.ToDtype(torch.float32, scale=True),
-                    v2.Normalize(mean, std, inplace=False),
                 ]
             )
-
-        else:
-            self._common_transforms = lambda *args : args
-            self._image_transforms = v2.Compose(
-                [
-                    v2.ToImage(),
-                    v2.ToDtype(torch.float32, scale=True),
-                    v2.Normalize(mean, std, inplace=False),
-                ]
-            )
-
-        self._label_transforms = v2.Compose(
+            if train
+            else None
+        )
+        self._to_normalized_tensor = v2.Compose(
             [
-                v2.ToImage(),
-                v2.ToDtype(torch.long, scale=False),  # must not scale class values.
+                v2.ToDtype(torch.float32, scale=True),
+                v2.Normalize(mean, std, inplace=False),
             ]
         )
 
     @override
-    def transform(self, *args, **kwargs) -> tuple[torch.Tensor, torch.Tensor]:
+    def transform(self, *args, **kwargs) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """
         Apply image transformations.
 
@@ -513,21 +528,16 @@ class SemanticSegmentationTransform(MLTransform):
 
         Returns
         -------
-        tuple[torch.Tensor, torch.Tensor]
-            The transformed image data and labels.
+        torch.Tensor or tuple[torch.Tensor, torch.Tensor]
+            The transformed image, plus a label tensor for supervised input.
         """
 
         image = None
         label = None
-        apply_transform_to_label = False
 
         if len(args) == 1:
             if isinstance(args[0], SupervisedMLData):
                 image, label = args[0].data
-                
-                if isinstance(label, np.ndarray) and image.ndim in (2, 3):
-                    apply_transform_to_label = True
-                
             elif isinstance(args[0], ImageMLData):
                 image = args[0].data
             elif isinstance(args[0], np.ndarray) and args[0].ndim == 3:
@@ -548,29 +558,35 @@ class SemanticSegmentationTransform(MLTransform):
                 )
 
             label = args[1]
-            if isinstance(args[1], np.ndarray) and image.ndim in (2, 3):
-                apply_transform_to_label = False
+        else:
+            raise ValueError("SemanticSegmentationTransform accepts one supervised item or an image/label pair.")
 
         image = self._preprocessing.apply(image)
-        image = self._image_transforms(image)
+        if image.ndim == 3 and image.shape[2] == 3:
+            image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        image = v2.ToImage()(image)
 
         if label is None:
-            image = self._common_transforms(image)
-            return image
+            image = self._resize(image)
+            if self._geometric_transforms is not None:
+                image = self._geometric_transforms(image)
+            if self._photometric_transforms is not None:
+                image = self._photometric_transforms(image)
+            return self._to_normalized_tensor(image)
 
-        if apply_transform_to_label:
-            expansion_needed = label.ndim == 2
-            if expansion_needed:
-                # add channel dimension for transforms
-                label = label[:, :, np.newaxis]
-
-            label = self._label_transforms(label)
-            image, label = self._common_transforms(image, label)
-
-            if expansion_needed:
-                label = torch.squeeze(label, dim=0)  # Remove channel dimension
-
-        return image, label
+        label_array = np.asarray(label)
+        if label_array.ndim == 3 and label_array.shape[-1] == 1:
+            label_array = label_array[:, :, 0]
+        if label_array.ndim != 2:
+            raise ValueError("Semantic-segmentation labels must be two-dimensional.")
+        mask = tv_tensors.Mask(torch.as_tensor(label_array, dtype=torch.long))
+        image, mask = self._resize(image, mask)
+        if self._geometric_transforms is not None:
+            image, mask = self._geometric_transforms(image, mask)
+        if self._photometric_transforms is not None:
+            image = self._photometric_transforms(image)
+        image = self._to_normalized_tensor(image)
+        return image, mask.as_subclass(torch.Tensor)
 
 
 class MLDataset(torch.utils.data.dataloader.Dataset):

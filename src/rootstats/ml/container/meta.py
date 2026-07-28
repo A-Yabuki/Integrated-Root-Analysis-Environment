@@ -91,11 +91,13 @@ class InputSetting:
 @validate_dataclass
 @dataclass
 class InputOptions:
-    """DataLoader and disk-cache options stored in :class:`InputSetting`."""
+    """Data loading, caching, and deterministic split options."""
 
     num_loader_workers: int
     use_cache: bool
     cache_dir: str | None
+    split_seed: int = 42
+    validation_ratio: float = 0.2
 
 
 @validate_dataclass
@@ -151,8 +153,9 @@ class ModelSetting:
     """
     Model selection and architecture hyperparameters.
 
-    ``architecture`` holds model-specific keys. DeepLab metadata includes
-    ``mid_layer_num``, ``mid_layer_scale``, ``normalization``, and ``activation``.
+    ``architecture`` holds model-specific keys. DeepLab metadata includes the
+    backbone, optional pretrained-weight flag, middle-flow settings,
+    normalization, activation, and multi-scale context module.
     """
 
     model: str

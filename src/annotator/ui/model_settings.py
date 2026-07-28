@@ -50,6 +50,19 @@ class ModelSettingsDialog(QDialog):
         architecture_box = QGroupBox(tr("model_details"))
         architecture_form = QFormLayout(architecture_box)
         architecture = settings.get("architecture", {})
+        self._backbone = QComboBox()
+        self._backbone.addItem("Xception", "xception")
+        self._backbone.addItem("ResNet-50", "resnet50")
+        self._backbone.addItem("ResNet-101", "resnet101")
+        self._backbone.setCurrentIndex(max(0, self._backbone.findData(architecture.get("backbone_type", "xception"))))
+        self._pretrained_backbone = QCheckBox()
+        self._pretrained_backbone.setChecked(bool(architecture.get("pretrained_backbone", False)))
+        self._context_module = QComboBox()
+        self._context_module.addItem("ASPP", "aspp")
+        self._context_module.addItem("KSASPP", "ksaspp")
+        self._context_module.setCurrentIndex(
+            max(0, self._context_module.findData(architecture.get("context_module", "aspp")))
+        )
         self._mid_layers = QSpinBox()
         self._mid_layers.setRange(1, 32)
         self._mid_layers.setValue(int(architecture.get("mid_layer_num", 16)))
@@ -62,9 +75,10 @@ class ModelSettingsDialog(QDialog):
         self._image_size.setSingleStep(16)
         self._image_size.setValue(int(architecture.get("image_size", 224)))
         self._normalization = QComboBox()
+        self._normalization.addItem(tr("normalization_group"), "group")
         self._normalization.addItem(tr("normalization_instance"), "instance")
         self._normalization.addItem(tr("normalization_batch"), "batch")
-        self._normalization.setCurrentIndex(max(0, self._normalization.findData(architecture.get("normalization", "batch"))))
+        self._normalization.setCurrentIndex(max(0, self._normalization.findData(architecture.get("normalization", "group"))))
         self._activation = QComboBox()
         for label, value in (
             ("ReLU", "relu"),
@@ -76,17 +90,25 @@ class ModelSettingsDialog(QDialog):
         ):
             self._activation.addItem(label, value)
         self._activation.setCurrentIndex(max(0, self._activation.findData(architecture.get("activation", "relu"))))
+        self._backbone_caption = QLabel(tr("model_backbone"))
+        self._pretrained_backbone_caption = QLabel(tr("pretrained_backbone"))
+        self._context_module_caption = QLabel(tr("context_module"))
         self._mid_layers_caption = QLabel(tr("mid_layers"))
         self._mid_stride_caption = QLabel(tr("mid_stride"))
         self._image_size_caption = QLabel(tr("model_image_size"))
         self._normalization_caption = QLabel(tr("normalization"))
         self._activation_caption = QLabel(tr("activation"))
+        architecture_form.addRow(self._backbone_caption, self._backbone)
+        architecture_form.addRow(self._pretrained_backbone_caption, self._pretrained_backbone)
+        architecture_form.addRow(self._context_module_caption, self._context_module)
         architecture_form.addRow(self._mid_layers_caption, self._mid_layers)
         architecture_form.addRow(self._mid_stride_caption, self._mid_stride)
         architecture_form.addRow(self._normalization_caption, self._normalization)
         architecture_form.addRow(self._activation_caption, self._activation)
         architecture_form.addRow(self._image_size_caption, self._image_size)
+        self._backbone.currentIndexChanged.connect(self._update_backbone_fields)
         self._update_visible_fields()
+        self._update_backbone_fields()
         layout.addWidget(architecture_box)
 
         runtime_box = QGroupBox(tr("runtime_settings"))
@@ -116,8 +138,8 @@ class ModelSettingsDialog(QDialog):
         self._optimizer.addItem("AdamW", "AdamW")
         self._optimizer.addItem("SGD", "SGD")
         self._optimizer.setCurrentIndex(max(0, self._optimizer.findData(settings.get("optimizer_method", "AdamW"))))
-        self._learning_rate = self._decimal_spin(1e-8, 10.0, float(optimizer_options.get("lr", 1e-3)))
-        self._weight_decay = self._decimal_spin(0.0, 10.0, float(optimizer_options.get("weight_decay", 0.05)))
+        self._learning_rate = self._decimal_spin(1e-8, 10.0, float(optimizer_options.get("lr", 3e-4)))
+        self._weight_decay = self._decimal_spin(0.0, 10.0, float(optimizer_options.get("weight_decay", 1e-4)))
         self._momentum = self._decimal_spin(0.0, 0.9999, float(optimizer_options.get("momentum", 0.9)))
         self._scheduler = QComboBox()
         self._scheduler.addItem(tr("scheduler_none"), None)
@@ -209,6 +231,12 @@ class ModelSettingsDialog(QDialog):
         """Show only architecture fields supported by the selected model."""
         deeplab = self._model_name == "deeplabv3+"
         for widget in (
+            self._backbone_caption,
+            self._backbone,
+            self._pretrained_backbone_caption,
+            self._pretrained_backbone,
+            self._context_module_caption,
+            self._context_module,
             self._mid_layers_caption,
             self._mid_layers,
             self._mid_stride_caption,
@@ -221,6 +249,14 @@ class ModelSettingsDialog(QDialog):
             widget.setVisible(deeplab)
         for widget in (self._image_size_caption, self._image_size):
             widget.setVisible(not deeplab)
+
+    def _update_backbone_fields(self) -> None:
+        """Update controls that only apply to a selected DeepLab backbone."""
+        deeplab = self._model_name == "deeplabv3+"
+        xception = self._backbone.currentData() == "xception"
+        self._pretrained_backbone.setEnabled(deeplab and not xception)
+        for widget in (self._mid_layers_caption, self._mid_layers, self._mid_stride_caption, self._mid_stride):
+            widget.setEnabled(xception)
 
     def _update_gpu_enabled(self) -> None:
         """Enable GPU selection only for CUDA execution."""
@@ -245,6 +281,9 @@ class ModelSettingsDialog(QDialog):
     def _apply_tooltips(self) -> None:
         """Attach localized guidance to every advanced setting control."""
         tooltips = (
+            ("tooltip_model_backbone", self._backbone_caption, self._backbone),
+            ("tooltip_pretrained_backbone", self._pretrained_backbone_caption, self._pretrained_backbone),
+            ("tooltip_context_module", self._context_module_caption, self._context_module),
             ("tooltip_mid_layers", self._mid_layers_caption, self._mid_layers),
             ("tooltip_mid_stride", self._mid_stride_caption, self._mid_stride),
             ("tooltip_model_image_size", self._image_size_caption, self._image_size),
@@ -284,6 +323,9 @@ class ModelSettingsDialog(QDialog):
         ]
         architecture = (
             {
+                "backbone_type": str(self._backbone.currentData()),
+                "pretrained_backbone": self._backbone.currentData() != "xception" and self._pretrained_backbone.isChecked(),
+                "context_module": str(self._context_module.currentData()),
                 "mid_layer_num": self._mid_layers.value(),
                 "mid_layer_scale": int(self._mid_stride.currentData()),
                 "normalization": str(self._normalization.currentData()),
@@ -365,6 +407,9 @@ class ModelStructureDialog(QDialog):
         overview.setWordWrap(True)
         layout.addWidget(overview)
         setting_labels = {
+            "backbone_type": tr("model_backbone"),
+            "pretrained_backbone": tr("pretrained_backbone"),
+            "context_module": tr("context_module"),
             "mid_layer_num": tr("mid_layers"),
             "mid_layer_scale": tr("mid_stride"),
             "normalization": tr("normalization"),
@@ -372,6 +417,12 @@ class ModelStructureDialog(QDialog):
             "image_size": tr("model_image_size"),
         }
         value_labels = {
+            "xception": "Xception",
+            "resnet50": "ResNet-50",
+            "resnet101": "ResNet-101",
+            "aspp": "ASPP",
+            "ksaspp": "KSASPP",
+            "group": tr("normalization_group"),
             "batch": tr("normalization_batch"),
             "instance": tr("normalization_instance"),
             "relu": "ReLU",

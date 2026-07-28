@@ -7,7 +7,7 @@ It also provides functions to read from and write to files.
 
 import json
 import os
-from dataclasses import Field, fields, is_dataclass
+from dataclasses import MISSING, Field, fields, is_dataclass
 from datetime import datetime
 from enum import Enum, IntEnum, StrEnum
 from types import NoneType, UnionType
@@ -181,6 +181,11 @@ def _decode_dataclass(cls: type, data: dict) -> DataclassInstance:
 
         if name in data:
             kwargs[name] = _decode_value(tp, data[name])
+
+        elif f.default is not MISSING or f.default_factory is not MISSING:
+            # Omit the keyword so the dataclass constructor applies its
+            # declared default. This also permits additive metadata fields.
+            continue
 
         elif not _is_optional(tp) or tp is NoneType:
             raise KeyError(f"Key: {name} is required, but not found. You must assign a value of type: {tp} to the key.")

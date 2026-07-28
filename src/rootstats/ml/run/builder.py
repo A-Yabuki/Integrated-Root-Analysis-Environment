@@ -26,9 +26,9 @@ from rootstats.img import cv2ext
 from rootstats.img.colour import binarize, color_to_bgr
 from rootstats.img.meta import ImageMeta
 from rootstats.img.preprocessing import ImagePreprocessingPipeline, PreprocessingConfig
-from rootstats.logic.stats import OnlineStats
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.data import (
+    SEGMENTATION_IGNORE_INDEX,
     ImageClassificationClass,
     ImageMLData,
     MLDataset,
@@ -88,14 +88,15 @@ def load_image(path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager
 def load_label(
     path: Path, classes: Iterable[ImageClassificationClass], use_disk_cache: bool, cache_manager: DiskCacheManager | None = None
 ) -> ImageMLData:
-    """Build a class-value label by rasterizing configured class colors.
+    """Build an internal-index label by rasterizing configured class colors.
 
     Parameters
     ----------
     path:
         Color label image path.
     classes:
-        Class definitions mapping label colors to integer values.
+        Class definitions mapping label colors to model classes. Non-ignored
+        classes are mapped to contiguous indices in iteration order.
     use_disk_cache:
         Whether mask storage may use the supplied disk cache.
     cache_manager:
@@ -104,16 +105,138 @@ def load_label(
     Returns
     -------
     ImageMLData
-        Two-dimensional class-value label container.
+        Two-dimensional internal-index label container. Ignored and unknown
+        colors are assigned :data:`SEGMENTATION_IGNORE_INDEX`.
     """
     raw_label = cv2ext.imread(str(path), cv2.IMREAD_COLOR_BGR)
-    label = np.zeros(raw_label.shape[:2])
+    label = np.full(raw_label.shape[:2], SEGMENTATION_IGNORE_INDEX, dtype=np.int64)
+    model_index = 0
     for cls in classes:
         color = color_to_bgr(cls.color)
         tmp = binarize(raw_label, color, color)
-        label[tmp != 0] = cls.value
+        if not cls.ignore:
+            label[tmp != 0] = model_index
+            model_index += 1
 
     return ImageMLData(label, use_disk_cache=use_disk_cache, cache_manager=cache_manager)
+
+
+def _partition_indices_by_group(
+    group_ids: Iterable[str],
+    partitioning: Iterable[float],
+    random_seed: int,
+    sample_class_counts: Iterable[Iterable[int]] | None = None,
+) -> list[list[int]]:
+    """Split sample indices without placing one group in multiple partitions.
+
+    Parameters
+    ----------
+    group_ids:
+        Group identifier for each sample. Samples with the same identifier
+        always remain together.
+    partitioning:
+        Relative target size for each partition.
+    random_seed:
+        Seed used to randomize equally sized groups deterministically.
+    sample_class_counts:
+        Optional per-sample class histograms. When provided, allocation also
+        approximates each partition's target class distribution.
+
+    Returns
+    -------
+    list[list[int]]
+        Source indices for each partition, sorted in source order.
+
+    Raises
+    ------
+    ValueError
+        If ratios are invalid or there are too few groups to populate every
+        requested partition.
+    """
+    groups = [str(group_id) for group_id in group_ids]
+    ratios = np.asarray(list(partitioning), dtype=np.float64)
+    if ratios.ndim != 1 or len(ratios) < 2 or np.any(ratios <= 0) or not np.all(np.isfinite(ratios)):
+        raise ValueError("Partitioning must contain at least two positive finite ratios.")
+    if not groups:
+        raise ValueError("At least one sample is required for partitioning.")
+
+    grouped_indices: dict[str, list[int]] = {}
+    for index, group_id in enumerate(groups):
+        grouped_indices.setdefault(group_id, []).append(index)
+    if len(grouped_indices) < len(ratios):
+        raise ValueError("There are too few independent groups to populate every data partition.")
+
+    class_counts = None
+    if sample_class_counts is not None:
+        class_counts = np.asarray(list(sample_class_counts), dtype=np.float64)
+        if class_counts.ndim != 2 or class_counts.shape[0] != len(groups) or np.any(class_counts < 0):
+            raise ValueError("Class counts must be a non-negative sample-by-class matrix.")
+
+    rng = np.random.default_rng(random_seed)
+    group_items = [
+        (
+            group_id,
+            indices,
+            np.sum(class_counts[indices], axis=0) if class_counts is not None else None,
+        )
+        for group_id, indices in grouped_indices.items()
+    ]
+    rng.shuffle(group_items)
+    if class_counts is None:
+        group_items.sort(key=lambda item: len(item[1]), reverse=True)
+    else:
+        group_presence = np.stack([item[2] > 0 for item in group_items])
+        presence_frequency = np.maximum(np.sum(group_presence, axis=0), 1)
+        group_items.sort(
+            key=lambda item: (
+                float(np.sum((item[2] > 0) / presence_frequency)),
+                len(item[1]),
+            ),
+            reverse=True,
+        )
+
+    normalized_ratios = ratios / ratios.sum()
+    targets = normalized_ratios * len(groups)
+    partition_indices: list[list[int]] = [[] for _ in ratios]
+    partition_counts = np.zeros(len(ratios), dtype=np.int64)
+    partition_class_counts = (
+        np.zeros((len(ratios), class_counts.shape[1]), dtype=np.float64) if class_counts is not None else None
+    )
+    target_class_counts = normalized_ratios[:, np.newaxis] * np.sum(class_counts, axis=0) if class_counts is not None else None
+
+    # Seed every partition with one independent group, assigning the largest
+    # groups to the largest target partitions. Remaining groups are allocated
+    # to the currently least-filled partition relative to its target.
+    partition_order = np.argsort(-targets)
+    for item_index, (_, indices, group_class_counts) in enumerate(group_items):
+        if item_index < len(partition_indices):
+            partition_index = int(partition_order[item_index])
+        else:
+            candidate_scores = []
+            for candidate in range(len(partition_indices)):
+                projected_counts = partition_counts.copy()
+                projected_counts[candidate] += len(indices)
+                size_error = np.mean(np.square((projected_counts - targets) / np.maximum(targets, 1.0)))
+                class_error = 0.0
+                if partition_class_counts is not None and target_class_counts is not None and group_class_counts is not None:
+                    projected_classes = partition_class_counts.copy()
+                    projected_classes[candidate] += group_class_counts
+                    class_error = float(
+                        np.mean(
+                            np.square(
+                                (projected_classes - target_class_counts)
+                                / np.maximum(target_class_counts, 1.0)
+                            )
+                        )
+                    )
+                candidate_scores.append(size_error + class_error)
+            partition_index = int(np.argmin(candidate_scores))
+        partition_indices[partition_index].extend(indices)
+        partition_counts[partition_index] += len(indices)
+        if partition_class_counts is not None and group_class_counts is not None:
+            partition_class_counts[partition_index] += group_class_counts
+
+    return [sorted(indices) for indices in partition_indices]
 
 
 @dataclass
@@ -125,13 +248,16 @@ class DatasetBundle:
     datasets:
         Training and validation data loaders in partition order.
     transform:
-        Transform shared by the generated datasets.
+        Training transform used by the first dataset.
+    validation_transform:
+        Deterministic transform used by validation datasets.
     setting:
         Complete input metadata derived from the source data.
     """
 
     datasets: list[torch.utils.data.DataLoader]
     transform: MLTransform
+    validation_transform: MLTransform
     setting: InputSetting
 
 
@@ -139,18 +265,22 @@ class InputDataManager:
     """
     Collects supervised image paths and builds train/validation DataLoaders.
 
-    Mean/std statistics are updated incrementally: only paths added since the
-    previous :meth:`load_data` call are scanned, but DataLoaders always cover
-    the full registered dataset.
+    Normalization statistics are calculated over training-partition pixels
+    after deterministic preprocessing.
     """
 
     def __init__(self):
-        """Initialize empty path lists, online statistics, and class registry."""
-        self._datasrc: list[tuple[Path, Path]] = list()
-        self._input_stats: OnlineStats = OnlineStats()
+        """Initialize empty path lists and class registries."""
+        self._datasrc: list[tuple[Path, Path, str]] = []
+        self._all_classes: list[ImageClassificationClass] = []
         self._classes: list[ImageClassificationClass] = list()
 
-    def add_data(self, image_paths: Iterable[Path], label_paths: Iterable[Path]) -> None:
+    def add_data(
+        self,
+        image_paths: Iterable[Path],
+        label_paths: Iterable[Path],
+        group_ids: Iterable[str] | None = None,
+    ) -> None:
         """
         Register paired image and label file paths.
 
@@ -158,13 +288,22 @@ class InputDataManager:
         ----------
         image_paths, label_paths:
             Parallel iterables of paths; each pair must refer to images of the same size.
+        group_ids:
+            Optional split groups parallel to ``image_paths``. Samples sharing
+            an identifier cannot be divided between training and validation.
         """
         ipaths = list(image_paths)
         lpaths = list(label_paths)
         if len(ipaths) != len(lpaths):
             raise ValueError("Data and label path counts differ; pass equal-length sequences to add_data.")
-
-        self._datasrc.extend(zip(ipaths, lpaths, strict=True))
+        if group_ids is None:
+            offset = len(self._datasrc)
+            groups = [f"sample:{offset + index}" for index in range(len(ipaths))]
+        else:
+            groups = [str(group) for group in group_ids]
+            if len(groups) != len(ipaths):
+                raise ValueError("Split-group and image path counts differ.")
+        self._datasrc.extend(zip(ipaths, lpaths, groups, strict=True))
 
     def add_classes(self, classes: Iterable[ImageClassificationClass]) -> None:
         """Register output classes used for labeling and loss weighting.
@@ -174,22 +313,25 @@ class InputDataManager:
         classes:
             Class definitions to append to the manager.
         """
-        self._classes.extend(classes)
+        registered = list(classes)
+        self._all_classes.extend(registered)
+        self._classes.extend(item for item in registered if not item.ignore)
 
     def create_bundle(
         self,
         cache_manager: DiskCacheManager | None = None,
-        partitioning: Iterable[float] = [0.95, 0.05],
+        partitioning: Iterable[float] = (0.8, 0.2),
         batch_size: int = 8,
         num_workers: int = 1,
         for_train: bool = True,
         preprocessing: PreprocessingConfig | None = None,
+        random_seed: int = 42,
     ) -> DatasetBundle:
         """
         Build :class:`~rootstats.ml.container.meta.InputSetting` and DataLoaders.
 
         Requires at least two image/label pairs and one registered class.
-        Data are split ~95% train / ~5% validation (at least one training sample).
+        Data are split 80% train / 20% validation by independent group.
 
         Parameters
         ----------
@@ -204,6 +346,8 @@ class InputDataManager:
         preprocessing:
             Ordered deterministic image operations applied before statistics,
             normalization, and any training-only augmentation.
+        random_seed:
+            Seed for deterministic group allocation.
 
         Returns
         -------
@@ -217,79 +361,100 @@ class InputDataManager:
         """
         if len(self._datasrc) < 2:
             raise ValueError("At least two image/label pairs are required for train/validation split.")
-        if not self._classes:
-            raise ValueError("No classes registered; call add_classes first.")
+        if len(self._classes) < 2:
+            raise ValueError("Semantic-segmentation training requires at least two non-ignored classes.")
 
         preprocessing_pipeline = ImagePreprocessingPipeline(preprocessing)
 
-        def _load_and_update_stats(
-            backet: list[SupervisedMLData], image_path: Path, label_path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None
-        ):
-            """Load one pair, update image statistics, and append it.
+        def _load_pair(
+            image_path: Path,
+            label_path: Path,
+            _group_id: str,
+        ) -> tuple[SupervisedMLData, np.ndarray, np.ndarray, int, np.ndarray]:
+            """Load one pair and calculate deterministic channel moments.
 
             Parameters
             ----------
-            backet:
-                Shared result list populated by parallel workers.
             image_path, label_path:
                 Paired source image and color-label paths.
-            use_disk_cache:
-                Whether loaded containers may use disk caching.
-            cache_manager:
-                Optional shared cache manager.
+            _group_id:
+                Split group associated with the pair. It is unused during
+                loading but retained in the source tuple.
+
+            Returns
+            -------
+            tuple
+                Supervised data, per-channel sum, squared sum, pixel count,
+                and model-class pixel counts.
             """
             image = load_image(image_path, use_disk_cache, cache_manager)
-            label = load_label(label_path, self._classes, use_disk_cache, cache_manager)
-            processed = preprocessing_pipeline.apply(image.data).astype(np.float32) / 255.0
-            self._input_stats.update(np.mean(processed, axis=(0, 1)))
-
-            data = SupervisedMLData(image, label)
-            backet.append(data)
-
-        use_disk_cache = cache_manager is not None
-
-        num_loaded = self._input_stats.count
-        new_data_paths = self._datasrc[num_loaded:]
-        loaded_data: list[SupervisedMLData] = []
-        if new_data_paths:
-            exec_parallel(
-                lambda x, y: _load_and_update_stats(loaded_data, x, y, use_disk_cache, cache_manager),
-                new_data_paths,
-                max_workers=4,
+            label = load_label(label_path, self._all_classes, use_disk_cache, cache_manager)
+            processed = preprocessing_pipeline.apply(image.data)
+            if processed.ndim == 3 and processed.shape[2] == 3:
+                processed = cv2.cvtColor(processed, cv2.COLOR_BGR2RGB)
+            processed = processed.astype(np.float64) / 255.0
+            if processed.ndim == 2:
+                processed = processed[:, :, np.newaxis]
+            channel_sum = np.sum(processed, axis=(0, 1), dtype=np.float64)
+            channel_square_sum = np.sum(np.square(processed), axis=(0, 1), dtype=np.float64)
+            valid_label = label.data[label.data != SEGMENTATION_IGNORE_INDEX]
+            class_counts = np.bincount(valid_label.astype(np.int64), minlength=len(self._classes))
+            return (
+                SupervisedMLData(image, label),
+                channel_sum,
+                channel_square_sum,
+                processed.shape[0] * processed.shape[1],
+                class_counts,
             )
 
-        image_meta = ImageMeta(self._datasrc[0][0])
-        label_meta = ImageMeta(self._datasrc[0][1])
-        transform = SemanticSegmentationTransform(
+        use_disk_cache = cache_manager is not None
+        loaded_results = exec_parallel(_load_pair, self._datasrc, max_workers=4)
+        loaded = [loaded_results[index] for index in range(len(self._datasrc))]
+        loaded_data = [item[0] for item in loaded]
+        partitions = _partition_indices_by_group(
+            [source[2] for source in self._datasrc],
+            partitioning,
+            random_seed,
+            [item[4] for item in loaded],
+        )
+        training_indices = partitions[0]
+        pixel_count = sum(loaded[index][3] for index in training_indices)
+        channel_sum = np.sum([loaded[index][1] for index in training_indices], axis=0)
+        channel_square_sum = np.sum([loaded[index][2] for index in training_indices], axis=0)
+        mean = channel_sum / pixel_count
+        variance = np.maximum(channel_square_sum / pixel_count - np.square(mean), 0.0)
+        std = np.maximum(np.sqrt(variance), 1e-6)
+
+        image_meta = ImageMeta(str(self._datasrc[0][0]))
+        label_meta = ImageMeta(str(self._datasrc[0][1]))
+        training_transform = SemanticSegmentationTransform(
             image_meta.size,
-            Normalization(self._input_stats.mean, self._input_stats.std),
+            Normalization(mean, std),
             for_train,
             preprocessing_pipeline.config,
         )
-
-        loader_kwargs = dict(
-            shuffle=for_train,
-            batch_size=batch_size,
-            num_workers=num_workers,
-            pin_memory=True,
+        validation_transform = SemanticSegmentationTransform(
+            image_meta.size,
+            Normalization(mean, std),
+            False,
+            preprocessing_pipeline.config,
         )
 
-        if num_workers > 0:
-            loader_kwargs["persistent_workers"] = True
-
         datasets = []
-        total = sum(partitioning)
-        ratios = [i / total for i in partitioning]
-        start = 0
-        for index, ratio in enumerate(ratios):
-            if index == len(ratios) - 1:
-                num_data = len(loaded_data) - start
-            else:
-                num_data = max(1, min(len(loaded_data) - start - 1, int(len(loaded_data) * ratio)))
-            subset = MLDataset(loaded_data[start : start + num_data], transform)
+        for partition_index, sample_indices in enumerate(partitions):
+            transform = training_transform if partition_index == 0 and for_train else validation_transform
+            subset = MLDataset([loaded_data[index] for index in sample_indices], transform)
+            loader_kwargs = {
+                "shuffle": bool(for_train and partition_index == 0),
+                "batch_size": batch_size,
+                "num_workers": num_workers,
+                "pin_memory": True,
+                "generator": torch.Generator().manual_seed(random_seed + partition_index),
+            }
+            if num_workers > 0:
+                loader_kwargs["persistent_workers"] = True
             loader = torch.utils.data.DataLoader(subset, **loader_kwargs)
             datasets.append(loader)
-            start += num_data
 
         input_setting = InputSetting(
             input_data=ImageInput(len(self._datasrc), image_meta.size, image_meta.channels, image_meta.color_space, image_meta.dpi),
@@ -297,13 +462,13 @@ class InputDataManager:
             batch_size=batch_size,
             classes=self._classes,
             stats=ImageStatistics(
-                list(float(x) for x in self._input_stats.mean),
-                list(float(x) for x in self._input_stats.std),
+                [float(value) for value in mean],
+                [float(value) for value in std],
             ),
             preprocessing=preprocessing_pipeline.config,
         )
 
-        return DatasetBundle(datasets, transform, input_setting)
+        return DatasetBundle(datasets, training_transform, validation_transform, input_setting)
 
 
 class TrainingConfig:
@@ -629,27 +794,45 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
     ValueError
         If data, model, optimizer, scheduler, loss, or GPU settings are invalid.
     """
-    cache_manager = DiskCacheManager(config.meta.input.options.cache_dir, True) if config.meta.input.options.use_cache else None
+    input_options = config.meta.input.options
+    if input_options is None:
+        raise ValueError("Training input options are missing.")
+    np.random.seed(input_options.split_seed)
+    torch.manual_seed(input_options.split_seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(input_options.split_seed)
+    cache_manager = DiskCacheManager(input_options.cache_dir, True) if input_options.use_cache else None
     bundle = input_.create_bundle(
         cache_manager=cache_manager,
-        partitioning=[0.95, 0.05],
+        partitioning=[1.0 - input_options.validation_ratio, input_options.validation_ratio],
         batch_size=config.meta.input.batch_size,
-        num_workers=config.meta.input.options.num_loader_workers,
+        num_workers=input_options.num_loader_workers,
         for_train=True,
         preprocessing=config.meta.input.preprocessing,
+        random_seed=input_options.split_seed,
     )
+    bundle.setting.options = input_options
     config.meta.input = bundle.setting
 
     device = resolve_compute_device(config.meta.device, config.gpu_ids)
     config.meta.device = str(device)
-    model = _create_model(config.meta.model, config.meta.input, str(device))
+    construction_setting = config.meta.model
+    if config.checkpoint_admin.start_point is not None and construction_setting.architecture.get("pretrained_backbone", False):
+        construction_architecture = dict(construction_setting.architecture)
+        construction_architecture["pretrained_backbone"] = False
+        construction_setting = ModelSetting(construction_setting.model, construction_architecture)
+    model = _create_model(construction_setting, config.meta.input, str(device))
     if len(config.gpu_ids) > 1 and device.type == "cuda":
         model = nn.DataParallel(model, device_ids=list(config.gpu_ids), output_device=device.index)
     optimizer = _create_optimizer(config.meta.parameters.optimizer, model)
     scheduler = _create_scheduler(config.meta.parameters.optimizer.scheduler, optimizer)
     lossfn = _create_lossfn(config.meta.parameters.lossfun, config.meta.device)
 
-    _load_model(config.checkpoint_admin, model)
+    preserve_constructor_weights = (
+        config.meta.model.architecture.get("backbone_type") != "xception"
+        and bool(config.meta.model.architecture.get("pretrained_backbone", False))
+    )
+    _load_model(config.checkpoint_admin, model, initialize=not preserve_constructor_weights)
 
     trainer = ImageClassificationTrainer()
     trainer.setup(model, lossfn, optimizer, scheduler, device=device)
@@ -694,10 +877,13 @@ def create_segmentation_model(
     if model_name == "deeplabv3+":
         return DeepLabV3Plus(
             num_class=num_classes,
+            backbone_type=str(architecture.get("backbone_type", "xception")),
             mid_layers=int(architecture.get("mid_layer_num", 16)),
             mid_stride=int(architecture.get("mid_layer_scale", 16)),
-            normalization=str(architecture.get("normalization", "batch")),
+            normalization=str(architecture.get("normalization", "group")),
             activation=str(architecture.get("activation", "relu")),
+            pretrained_backbone=bool(architecture.get("pretrained_backbone", False)),
+            context_module=str(architecture.get("context_module", "aspp")),
         )
     if model_name == "vit":
         return ViTSegmentation(num_classes=num_classes, image_size=int(architecture.get("image_size", image_size)))
@@ -723,8 +909,16 @@ def complete_model_architecture(model_name: str, architecture: dict[str, Any]) -
     if model_name == "deeplabv3+":
         completed.setdefault("mid_layer_num", 16)
         completed.setdefault("mid_layer_scale", 16)
-        completed.setdefault("normalization", "batch")
+        completed.setdefault("backbone_type", "xception")
+        completed.setdefault("pretrained_backbone", False)
+        if completed["backbone_type"] == "xception":
+            completed["pretrained_backbone"] = False
+        completed.setdefault("normalization", "group")
         completed.setdefault("activation", "relu")
+        completed.setdefault("context_module", "aspp")
+        completed["context_module"] = str(completed["context_module"]).lower()
+        if completed["context_module"] not in {"aspp", "ksaspp"}:
+            raise ValueError(f"Unsupported DeepLabV3+ context module: {completed['context_module']}")
     elif model_name == "vit":
         completed.setdefault("image_size", 224)
     return completed
@@ -891,11 +1085,11 @@ def _create_optimizer(config: OptimizerSetting, model: nn.Module) -> torch.optim
                     {"params": no_decay, "weight_decay": 0.0},
                     {
                         "params": decay,
-                        "weight_decay": config.options.get("weight_decay", 0.05),
+                        "weight_decay": config.options.get("weight_decay", 1e-4),
                     },
                 ],
-                lr=config.options.get("lr", 1e-3),
-                weight_decay=config.options.get("weight_decay", 0.05),
+                lr=config.options.get("lr", 3e-4),
+                weight_decay=config.options.get("weight_decay", 1e-4),
                 betas=(0.9, 0.999),
             )
 
@@ -983,7 +1177,10 @@ def _create_lossfn(config: LossSetting, device: str) -> nn.Module:
     loss_name = config.method
     match loss_name:
         case "CrossEntropy":
-            lossfn = nn.CrossEntropyLoss(weight=torch.tensor(config.weight, device=device, dtype=torch.float32))
+            lossfn = nn.CrossEntropyLoss(
+                weight=torch.tensor(config.weight, device=device, dtype=torch.float32),
+                ignore_index=SEGMENTATION_IGNORE_INDEX,
+            )
 
         case _:
             raise ValueError(f"Unsupported loss function: {loss_name}")
@@ -991,7 +1188,12 @@ def _create_lossfn(config: LossSetting, device: str) -> nn.Module:
     return lossfn
 
 
-def _load_model(checkpoint_admin: TrainingCheckpointAdmin, model: nn.Module) -> None:
+def _load_model(
+    checkpoint_admin: TrainingCheckpointAdmin,
+    model: nn.Module,
+    *,
+    initialize: bool = True,
+) -> None:
     """
     Load resume weights from ``checkpoint_admin.start_point`` or initialize the model.
 
@@ -1004,9 +1206,12 @@ def _load_model(checkpoint_admin: TrainingCheckpointAdmin, model: nn.Module) -> 
         Checkpoint state that optionally supplies resume parameters.
     model:
         Model to restore or initialize.
+    initialize:
+        Whether to apply RootStats initialization when no resume checkpoint is
+        present. Disable this to preserve pretrained constructor weights.
     """
     if checkpoint_admin.start_point:
         target = model.module if isinstance(model, nn.DataParallel) else model
         target.load_state_dict(checkpoint_admin.start_point.params, strict=True, assign=False)
-    else:
+    elif initialize:
         init_weight(model)

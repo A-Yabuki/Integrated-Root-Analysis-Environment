@@ -2037,6 +2037,7 @@ class MainWindow(QMainWindow):
             return
 
         try:
+            from rootstats.analysis import parse_group
             from rootstats.ml.container.data import ImageClassificationClass
             from rootstats.ml.container.meta import TaskKind, TrainingType
             from rootstats.ml.run.builder import InputDataManager, TrainingConfig, create_runner
@@ -2047,9 +2048,14 @@ class MainWindow(QMainWindow):
                 return
 
             data_manager = InputDataManager()
+            split_groups = [
+                parse_group(entry.image_path.name, self._project_analysis_settings.group_pattern)
+                for entry in labeled_entries
+            ]
             data_manager.add_data(
                 [entry.image_path for entry in labeled_entries],
                 [entry.label_path for entry in labeled_entries],
+                group_ids=split_groups if len(set(split_groups)) >= 2 else None,
             )
             classes = [
                 ImageClassificationClass(
@@ -2075,7 +2081,7 @@ class MainWindow(QMainWindow):
                 optimizer_method=self._training_settings["optimizer_method"],
                 optimizer_options=dict(self._training_settings["optimizer_options"]),
                 loss_method="CrossEntropy",
-                loss_options=[item.weight for item in classes],
+                loss_options=[item.weight for item in classes if not item.ignore],
                 scheduler_method=self._training_settings["scheduler_method"],
                 scheduler_options=dict(self._training_settings["scheduler_options"]),
                 enable_earlystop=self._training_settings["enable_earlystop"],
@@ -2150,15 +2156,23 @@ class MainWindow(QMainWindow):
         except Exception:
             gpu_ids = []
         return {
-            "architecture": {},
+            "architecture": {
+                "backbone_type": "xception",
+                "pretrained_backbone": False,
+                "mid_layer_num": 16,
+                "mid_layer_scale": 16,
+                "normalization": "group",
+                "activation": "relu",
+                "context_module": "aspp",
+            },
             "preprocessing": recommended_preprocessing_config(),
             "batch_size": 4,
             "device": "cuda" if gpu_ids else "cpu",
             "gpu_ids": gpu_ids[:1],
             "optimizer_method": "AdamW",
-            "optimizer_options": {"lr": 1e-3, "weight_decay": 0.05},
-            "scheduler_method": None,
-            "scheduler_options": {},
+            "optimizer_options": {"lr": 3e-4, "weight_decay": 1e-4},
+            "scheduler_method": "CosineAnnealingLR",
+            "scheduler_options": {"T_max": 50},
             "enable_earlystop": True,
             "earlystop_patience": 10,
         }

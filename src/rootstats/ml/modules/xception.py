@@ -9,10 +9,10 @@ a feature extractor in various computer vision tasks.
 import torch
 import torch.nn as nn
 
-from rootstats.ml.utils.functions import get_padding_size
 from rootstats.ml.modules.activations import get_act
 from rootstats.ml.modules.convolutions import SeparableConv2d
 from rootstats.ml.modules.normalizations import get_norm2d
+from rootstats.ml.utils.functions import get_padding_size
 
 
 class Xception(nn.Module):
@@ -143,6 +143,8 @@ class Xception(nn.Module):
             layer_stride *= conv2_stride
 
             self.conv1 = nn.Conv2d(in_channels, mid_channels, kernel_size=3, stride=conv1_stride, padding=1, bias=False)
+            self.norm1 = get_norm2d(normalization, mid_channels)
+            self.act1 = get_act(activation)
 
             self.conv2 = nn.Conv2d(
                 mid_channels,
@@ -152,6 +154,8 @@ class Xception(nn.Module):
                 padding=1,
                 bias=False,
             )
+            self.norm2 = get_norm2d(normalization, mid_channels * 2)
+            self.act2 = get_act(activation)
 
             self.block_a = Xception._SeparableBlock(
                 mid_channels * 2,
@@ -170,7 +174,7 @@ class Xception(nn.Module):
                 kernel_size=3,
                 stride=block_b_stride,
                 shortcut=True,
-                branch=True,
+                branch=False,
                 normalization=normalization,
                 activation=activation,
             )
@@ -186,12 +190,17 @@ class Xception(nn.Module):
                 activation=activation,
             )
 
-            self.conv_to_decoder = nn.Conv2d(mid_channels * 8, branch_size, kernel_size=1, stride=1, padding=0, bias=False)
+            self.conv_to_decoder = nn.Conv2d(mid_channels * 4, branch_size, kernel_size=1, stride=1, padding=0, bias=False)
+            self.decoder_norm = get_norm2d(normalization, branch_size)
+            self.decoder_act = get_act(activation)
 
         def forward(self, in_: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-            mid_, branch = self.block_b(self.block_a(self.conv2(self.conv1(in_))))
+            x = self.act1(self.norm1(self.conv1(in_)))
+            x = self.act2(self.norm2(self.conv2(x)))
+            branch = self.block_a(x)
+            mid_ = self.block_b(branch)
             out_ = self.block_c(mid_)
-            branch = self.conv_to_decoder(branch)
+            branch = self.decoder_act(self.decoder_norm(self.conv_to_decoder(branch)))
             return out_, branch
 
     class _MiddleFlow(nn.Module):
@@ -213,7 +222,7 @@ class Xception(nn.Module):
 
             self.choices = nn.ModuleDict({})
 
-            for i in range(1, layer):
+            for i in range(layer):
                 self.choices.update(
                     {
                         f"middle{i}": Xception._SeparableBlock(
@@ -232,7 +241,7 @@ class Xception(nn.Module):
 
         def forward(self, in_: torch.Tensor) -> torch.Tensor:
             out_ = in_
-            for i in range(1, self.layer):
+            for i in range(self.layer):
                 out_ = self.choices[f"middle{i}"](out_)
             return out_
 
@@ -269,9 +278,18 @@ class Xception(nn.Module):
             self.conv1 = SeparableConv2d(mid1_channels, mid2_channels, kernel_size=3, stride=1, padding=1, bias=False)
             self.conv2 = SeparableConv2d(mid2_channels, mid2_channels, kernel_size=3, stride=1, padding=1, bias=False)
             self.conv3 = SeparableConv2d(mid2_channels, out_channels, kernel_size=3, stride=stride, padding=1, bias=False)
+            self.norm1 = get_norm2d(normalization, mid2_channels)
+            self.norm2 = get_norm2d(normalization, mid2_channels)
+            self.norm3 = get_norm2d(normalization, out_channels)
+            self.act1 = get_act(activation)
+            self.act2 = get_act(activation)
+            self.act3 = get_act(activation)
 
         def forward(self, in_: torch.Tensor) -> torch.Tensor:
-            out_ = self.conv3(self.conv2(self.conv1(self.block1(in_))))
+            out_ = self.block1(in_)
+            out_ = self.act1(self.norm1(self.conv1(out_)))
+            out_ = self.act2(self.norm2(self.conv2(out_)))
+            out_ = self.act3(self.norm3(self.conv3(out_)))
             return out_
 
     class _SeparableBlock(nn.Module):
@@ -338,13 +356,14 @@ class Xception(nn.Module):
 
             if self.shortcut:
                 self.conv_shortcut = nn.Conv2d(in_channels, out_channels, kernel_size=1, stride=stride, padding=0, bias=False)
+                self.shortcut_norm = get_norm2d(normalization, out_channels)
 
         def forward(self, in_: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
             mid_1 = self.act1(self.bn1(self.conv1(in_)))
             mid_2 = self.act2(self.bn2(self.conv2(mid_1)))
             mid_3 = self.act3(self.bn3(self.conv3(mid_2)))
 
-            shortcut = self.conv_shortcut(in_) if self.shortcut else in_
+            shortcut = self.shortcut_norm(self.conv_shortcut(in_)) if self.shortcut else in_
 
             out_ = mid_3 + shortcut
             if self.branch:

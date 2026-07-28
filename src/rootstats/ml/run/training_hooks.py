@@ -12,7 +12,7 @@ from torch import nn
 from rootstats.logic.metrics import MultiClassConfusionMatrix
 from rootstats.utils.transfer import DataPublisher, Packet, PacketData, PacketHeader
 
-from ..container.data import MLClass
+from ..container.data import SEGMENTATION_IGNORE_INDEX, MLClass
 from ..container.meta import TrainingMeta
 from .checkpoint_admin import TrainingCheckpointAdmin
 from .trainer import (
@@ -105,9 +105,10 @@ class StandardTrainingTrainerHooks:
         t_result, v_result:
             Intermediate training and validation results for the epoch.
         """
-        matrix = MultiClassConfusionMatrix([i.value for i in self._classes])
-        for i, o in v_result.result:
-            matrix.add(i, o)
+        matrix = MultiClassConfusionMatrix(list(range(len(self._classes))))
+        for actual, prediction in v_result.result:
+            valid = actual != SEGMENTATION_IGNORE_INDEX
+            matrix.add(actual[valid], prediction[valid])
 
         micro_avg = matrix.get_micro_average_confusion_matrix()
         progress = {

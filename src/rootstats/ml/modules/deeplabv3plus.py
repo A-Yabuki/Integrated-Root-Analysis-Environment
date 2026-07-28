@@ -10,12 +10,16 @@ from enum import Enum
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torchvision.models as models
 
 from rootstats.ml.modules.activations import get_act
-from rootstats.ml.modules.convolutions import ConvTransposePixelShuffle2d, SeparableConv2d
+from rootstats.ml.modules.convolutions import SeparableConv2d
 from rootstats.ml.modules.normalizations import get_norm2d
-from rootstats.ml.modules.poolings import KernelSharingAtrousSpatialPyramidPooling2d
+from rootstats.ml.modules.poolings import (
+    AtrousSpatialPyramidPooling2d,
+    KernelSharingAtrousSpatialPyramidPooling2d,
+)
 from rootstats.ml.modules.xception import Xception
 from rootstats.ml.utils.functions import safe_cat
 
@@ -37,12 +41,8 @@ class DeepLabV3Plus(nn.Module):
     This implementation supports multiple backbone networks and includes
     the ASPP module and decoder components.
 
-    Below are modified from the original implementation.
-        * ASPP Layer
-            replaced to share their kernels to reduce calculation cost.
-
-        * Upsampling Layer
-            replaced to pixel shuffle to avoid well-known deconvolution problem.
+    The decoder uses bilinear interpolation followed by convolution, matching
+    the spatial behavior of the reference DeepLabV3+ design.
 
     Parameters
     ----------
@@ -60,6 +60,8 @@ class DeepLabV3Plus(nn.Module):
         Type of activation function to use
     pretrained_backbone : bool
         Whether to use pretrained backbone weights
+    context_module:
+        Multi-scale context implementation, ``"aspp"`` or ``"ksaspp"``.
     """
 
     def __init__(
@@ -68,9 +70,10 @@ class DeepLabV3Plus(nn.Module):
         backbone_type: BackboneType | str = BackboneType.XCEPTION,
         mid_layers: int = 16,
         mid_stride: int = 16,
-        normalization: str = "batch",
+        normalization: str = "group",
         activation: str = "relu",
         pretrained_backbone: bool = False,
+        context_module: str = "aspp",
     ) -> None:
         super().__init__()
 
@@ -88,26 +91,48 @@ class DeepLabV3Plus(nn.Module):
             )
             backbone_out_channels = 2048
             low_level_channels = 48
+            backbone_output_stride = mid_stride
         elif backbone_type == BackboneType.RESNET50:
-            self.backbone = self._create_resnet_backbone(models.resnet50(pretrained=pretrained_backbone))
+            weights = models.ResNet50_Weights.DEFAULT if pretrained_backbone else None
+            base_model = models.resnet50(weights=weights, replace_stride_with_dilation=[False, True, True])
+            self.backbone = self._create_resnet_backbone(base_model)
             backbone_out_channels = 2048
             low_level_channels = 256
+            backbone_output_stride = 8
         elif backbone_type == BackboneType.RESNET101:
-            self.backbone = self._create_resnet_backbone(models.resnet101(pretrained=pretrained_backbone))
+            weights = models.ResNet101_Weights.DEFAULT if pretrained_backbone else None
+            base_model = models.resnet101(weights=weights, replace_stride_with_dilation=[False, True, True])
+            self.backbone = self._create_resnet_backbone(base_model)
             backbone_out_channels = 2048
             low_level_channels = 256
+            backbone_output_stride = 8
         else:
             raise ValueError(f"Unsupported backbone type: {backbone_type}")
 
         # ASPP module
-        self.aspp = KernelSharingAtrousSpatialPyramidPooling2d(backbone_out_channels, 256, kernel_size=3, stride=1, dilations=(6, 12, 18))
+        rate_scale = 16 / backbone_output_stride
+        dilation_rates = tuple(max(1, round(rate * rate_scale)) for rate in (6, 12, 18))
+        context_modules = {
+            "aspp": AtrousSpatialPyramidPooling2d,
+            "ksaspp": KernelSharingAtrousSpatialPyramidPooling2d,
+        }
+        try:
+            context_module_type = context_modules[context_module.lower()]
+        except KeyError as exc:
+            raise ValueError(f"Unsupported DeepLabV3+ context module: {context_module}") from exc
+        self.aspp = context_module_type(
+            backbone_out_channels,
+            256,
+            kernel_size=3,
+            stride=1,
+            dilations=dilation_rates,
+            normalization=normalization,
+            activation=activation,
+        )
 
         # Decoder
-        self.decoder_conv1 = ConvTransposePixelShuffle2d(256, 256, kernel_size=1, stride=4, padding=0)
-
         self.additional_conv = self._AdditionalConvBlock(256 + low_level_channels, 256, normalization=normalization, activation=activation)
-
-        self.output_conv = ConvTransposePixelShuffle2d(256, num_class, kernel_size=1, stride=mid_stride // 4, padding=0)
+        self.output_conv = nn.Conv2d(256, num_class, kernel_size=1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -123,6 +148,8 @@ class DeepLabV3Plus(nn.Module):
         torch.Tensor
             Segmentation output of shape [B, num_class, H, W]
         """
+        input_size = x.shape[-2:]
+
         # Encoder
         features, low_level_features = self.backbone(x)
 
@@ -130,14 +157,13 @@ class DeepLabV3Plus(nn.Module):
         features = self.aspp(features)
 
         # Decoder
-        features = self.decoder_conv1(features)
-        # Under autocast, conv paths may be fp16 while InstanceNorm branches stay fp32; torch.cat requires one dtype.
+        features = F.interpolate(features, size=low_level_features.shape[-2:], mode="bilinear", align_corners=False)
         features = safe_cat((features, low_level_features), dim=1)
         features = self.additional_conv(features)
 
         # Output
         out = self.output_conv(features)
-        return out
+        return F.interpolate(out, size=input_size, mode="bilinear", align_corners=False)
 
     @staticmethod
     def _create_resnet_backbone(resnet: nn.Module) -> nn.Module:

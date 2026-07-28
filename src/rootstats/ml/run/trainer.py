@@ -139,7 +139,7 @@ class Trainer(ABC):
             """
             score: float = -val_loss
 
-            if (self.best_score is None) or (score > self.best_score - self.delta):
+            if (self.best_score is None) or (score > self.best_score + self.delta):
                 self.best_score_updated = True
                 self.best_score = score
                 if self.verbose:
@@ -165,6 +165,7 @@ class Trainer(ABC):
         self.debug: bool = False
         self.num_gpu: int = 0
         self.device = torch.device("cpu")
+        self._scaler: torch.amp.GradScaler | None = None
         self._handlers: dict[TrainingEventType, list[Callable]] = defaultdict(list)
 
     def add_event_handler(self, event_type: TrainingEventType, handler: Callable) -> None:
@@ -205,11 +206,10 @@ class Trainer(ABC):
         # Put the model in training mode before training begins.
         model.train(True)
 
-        # pytorch official documentation:
-        #   [https://pytorch.org/docs/stable/backends.html#torch.backends.cudnn.benchmark]
-        #     > A bool that, if True, causes cuDNN to benchmark
-        #     > multiple convolution algorithms and select the fastest.
-        torch.backends.cudnn.benchmark = True
+        # Keep repeated runs comparable. Benchmark selection can choose
+        # different convolution algorithms for changing image shapes.
+        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.deterministic = True
 
         if debug:
             # Context-manager that sets the anomaly detection for the autograd engine on or off.
@@ -221,6 +221,7 @@ class Trainer(ABC):
         self.scheduler = scheduler
         self.num_gpu = num_gpu
         self.debug = debug
+        self._scaler = torch.amp.GradScaler(enabled=self.device.type == "cuda")
 
     def train(
         self,
@@ -251,22 +252,24 @@ class Trainer(ABC):
         """
         self._emit(TrainingEventType.TRAIN_START, num_epochs, self.model)
 
-        adviser = Trainer.Adviser(patience, delta, self.debug) if patience >= 0 else None
+        stopping_enabled = patience >= 0
+        adviser = Trainer.Adviser(max(patience, 1), delta, self.debug)
+        completed_epoch = 0
         try:
             for epoch in range(1, num_epochs + 1):
+                completed_epoch = epoch
                 self._emit(TrainingEventType.EPOCH_START, epoch)
 
                 t_result = self._train(training_dataloader)
                 v_result = self._validate(validation_dataloader)
 
                 self._emit(TrainingEventType.EPOCH_END, epoch, self.model, t_result, v_result)
-                if adviser is not None:
-                    adviser(t_result.loss, v_result.loss, self.model)
+                adviser(t_result.loss, v_result.loss, self.model)
 
-                if adviser is not None and adviser.best_score_updated:
+                if adviser.best_score_updated:
                     self._emit(TrainingEventType.BEST_SCORE_MARK, epoch, self.model, t_result, v_result)
 
-                if adviser is not None and adviser.early_stopping:
+                if stopping_enabled and adviser.early_stopping:
                     break
 
                 if stop_token is not None and stop_token.should_abort():
@@ -276,7 +279,7 @@ class Trainer(ABC):
                 if self.scheduler is not None:
                     self.scheduler.step()
 
-            self._emit(TrainingEventType.TRAIN_END, num_epochs, self.model)
+            self._emit(TrainingEventType.TRAIN_END, completed_epoch, self.model)
         finally:
             # Clean up resources
             gc.collect()  # garbage collection
@@ -288,6 +291,7 @@ class Trainer(ABC):
         self.optimizer = None
         self.lossfn = None
         self.scheduler = None
+        self._scaler = None
         self.debug = False
 
     @abstractmethod
@@ -344,14 +348,20 @@ class ImageClassificationTrainer(Trainer):
         #   > by a scale factor and invokes a backward pass on the scaled loss(es).
         #   > Gradients flowing backward through the network are then scaled by the same factor.
         #   > In other words, gradient values have a larger magnitude, so they don't flush to zero.
-        use_amp = self.device.type == "cuda"
-        scaler = torch.amp.GradScaler(enabled=use_amp)
-        losses = np.zeros((len(dataloader),))
+        if self.model is None or self.lossfn is None or self.optimizer is None or self._scaler is None:
+            raise RuntimeError("Trainer.setup() must be called before training.")
+        if len(dataloader) == 0:
+            raise ValueError("Dataloader has no data.")
 
-        for idx, data in enumerate(dataloader, 0):
-            self.optimizer.zero_grad()
-            image = torch.autograd.Variable(data[0]).to(self.device, non_blocking=True)
-            label = torch.autograd.Variable(data[1]).to(self.device, non_blocking=True)
+        self.model.train()
+        use_amp = self.device.type == "cuda"
+        loss_sum = 0.0
+        sample_count = 0
+
+        for data in dataloader:
+            self.optimizer.zero_grad(set_to_none=True)
+            image = data[0].to(self.device, non_blocking=True)
+            label = data[1].to(self.device, non_blocking=True)
 
             # Instances of autocast serve as context managers or decorators
             # that allow regions of your script to run in mixed precision.
@@ -360,7 +370,7 @@ class ImageClassificationTrainer(Trainer):
                 loss = self.lossfn(output, label)
 
             # Calls backward() on scaled loss to create scaled gradients.
-            scaler.scale(loss).backward()
+            self._scaler.scale(loss).backward()
 
             # > step() carries out the following two operations:
             # > 1. Internally invokes unscale_(optimizer)
@@ -368,14 +378,16 @@ class ImageClassificationTrainer(Trainer):
             # >    As part of the unscale_(), gradients are checked for infs/NaNs.
             # > 2. If no inf/NaN gradients are found, invokes optimizer.step() using the unscaled gradients.
             #      Otherwise, optimizer.step() is skipped to avoid corrupting the params.
-            scaler.step(self.optimizer)
+            self._scaler.step(self.optimizer)
 
             # Updates the scale for next iteration.
-            scaler.update()
+            self._scaler.update()
 
-            losses[idx] = loss.data.cpu().numpy()
+            batch_size = int(image.shape[0])
+            loss_sum += float(loss.detach().item()) * batch_size
+            sample_count += batch_size
 
-        return IntermediateTrainingResult(np.mean(losses))
+        return IntermediateTrainingResult(np.float64(loss_sum / sample_count))
 
     @override
     def _validate(self, dataloader: DataLoader) -> IntermediateValidationResult:
@@ -403,12 +415,16 @@ class ImageClassificationTrainer(Trainer):
         if len(dataloader) == 0:
             raise ValueError("Dataloader has no data.")
 
-        losses = np.zeros((len(dataloader),))
+        if self.model is None or self.lossfn is None:
+            raise RuntimeError("Trainer.setup() must be called before validation.")
+        was_training = self.model.training
         self.model.eval()
 
         result = list()
+        loss_sum = 0.0
+        sample_count = 0
         with torch.no_grad():
-            for idx, data in enumerate(dataloader, 0):
+            for data in dataloader:
                 inputs, labels = data
                 inputs = inputs.to(self.device, non_blocking=True).requires_grad_(False)
                 labels = labels.to(self.device, non_blocking=True).requires_grad_(False)
@@ -416,12 +432,14 @@ class ImageClassificationTrainer(Trainer):
                 outputs = self.model(inputs).detach()
                 loss = self.lossfn(outputs, labels).detach()
 
-                loss_val = loss.data.cpu().numpy()
-                losses[idx] = loss_val
+                batch_size = int(inputs.shape[0])
+                loss_sum += float(loss.item()) * batch_size
+                sample_count += batch_size
 
-                prediction = outputs.argmax(1).squeeze().data.cpu().numpy()
-                actual = labels.squeeze().data.cpu().numpy()
-                result.append((actual, prediction))
+                prediction = outputs.argmax(1).cpu().numpy()
+                actual = labels.cpu().numpy()
+                result.extend(zip(actual, prediction, strict=True))
 
-        val_loss = np.mean(losses)
+        self.model.train(was_training)
+        val_loss = np.float64(loss_sum / sample_count)
         return IntermediateValidationResult(val_loss, result)
