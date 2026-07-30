@@ -24,7 +24,7 @@ from torchvision.transforms import v2 as v2
 from rootstats.img import cv2ext
 from rootstats.img.colour import ColorSpace
 from rootstats.img.meta import ImageMeta
-from rootstats.img.preprocessing import ImagePreprocessingPipeline
+from rootstats.ml.input import SegmentationInputPipeline
 from rootstats.utils import fileio
 from rootstats.utils.cache import DiskCacheManager
 
@@ -445,10 +445,13 @@ class SemanticSegmentationTransform(MLTransform):
         train: bool = True,
         preprocessing: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
-        self._preprocessing = ImagePreprocessingPipeline(preprocessing)
+        self._input_pipeline = SegmentationInputPipeline(
+            input_size,
+            norm.mean,
+            norm.std,
+            preprocessing,
+        )
         self._train = train
-        mean = torch.as_tensor(np.asarray(norm.mean), dtype=torch.float32)
-        std = torch.as_tensor(np.asarray(norm.std), dtype=torch.float32).clamp_min(1e-6)
         if isinstance(input_size, int):
             output_size = (input_size, input_size)
         else:
@@ -457,7 +460,6 @@ class SemanticSegmentationTransform(MLTransform):
             width, height = (int(value) for value in input_size)
             output_size = (height, width)
 
-        self._resize = v2.Resize(output_size, interpolation=InterpolationMode.BILINEAR, antialias=True)
         self._geometric_transforms = (
             v2.Compose(
                 [
@@ -503,12 +505,6 @@ class SemanticSegmentationTransform(MLTransform):
             )
             if train
             else None
-        )
-        self._to_normalized_tensor = v2.Compose(
-            [
-                v2.ToDtype(torch.float32, scale=True),
-                v2.Normalize(mean, std, inplace=False),
-            ]
         )
 
     @override
@@ -561,18 +557,16 @@ class SemanticSegmentationTransform(MLTransform):
         else:
             raise ValueError("SemanticSegmentationTransform accepts one supervised item or an image/label pair.")
 
-        image = self._preprocessing.apply(image)
-        if image.ndim == 3 and image.shape[2] == 3:
-            image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        image = v2.ToImage()(image)
+        image = self._input_pipeline.prepare(image)
 
         if label is None:
-            image = self._resize(image)
+            image = self._input_pipeline.resize(image)
+            assert isinstance(image, tv_tensors.Image)
             if self._geometric_transforms is not None:
                 image = self._geometric_transforms(image)
             if self._photometric_transforms is not None:
                 image = self._photometric_transforms(image)
-            return self._to_normalized_tensor(image)
+            return self._input_pipeline.normalize(image)
 
         label_array = np.asarray(label)
         if label_array.ndim == 3 and label_array.shape[-1] == 1:
@@ -580,12 +574,14 @@ class SemanticSegmentationTransform(MLTransform):
         if label_array.ndim != 2:
             raise ValueError("Semantic-segmentation labels must be two-dimensional.")
         mask = tv_tensors.Mask(torch.as_tensor(label_array, dtype=torch.long))
-        image, mask = self._resize(image, mask)
+        resized = self._input_pipeline.resize(image, mask)
+        assert isinstance(resized, tuple)
+        image, mask = resized
         if self._geometric_transforms is not None:
             image, mask = self._geometric_transforms(image, mask)
         if self._photometric_transforms is not None:
             image = self._photometric_transforms(image)
-        image = self._to_normalized_tensor(image)
+        image = self._input_pipeline.normalize(image)
         return image, mask.as_subclass(torch.Tensor)
 
 

@@ -10,6 +10,7 @@ import numpy as np
 
 from annotator.classes import ClassDefinition
 from annotator.i18n import tr
+from rootstats.img.preprocessing import PreprocessingConfig
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.run.inference import InferenceSession, TaskType
 
@@ -26,11 +27,20 @@ class LoadedModelInfo:
         Architecture identifier read from checkpoint metadata.
     class_values:
         Mask values emitted by the model in output-channel order.
+    input_size:
+        Model input size as width and height.
+    preprocessing_config:
+        Deterministic preprocessing restored from checkpoint metadata.
+    preprocessing_metadata_present:
+        Whether the checkpoint explicitly recorded preprocessing metadata.
     """
 
     path: Path
     model_name: str
     class_values: tuple[int, ...]
+    input_size: tuple[int, int] | None
+    preprocessing_config: PreprocessingConfig
+    preprocessing_metadata_present: bool
 
 
 class SegmentationInferenceAssistant:
@@ -96,6 +106,9 @@ class SegmentationInferenceAssistant:
                 path=path,
                 model_name=checkpoint.meta.model.model,
                 class_values=session.class_values or (),
+                input_size=session.input_size,
+                preprocessing_config=session.preprocessing_config,
+                preprocessing_metadata_present=session.preprocessing_metadata_present,
             ),
         )
         assistant.validate_project_classes(project_classes)

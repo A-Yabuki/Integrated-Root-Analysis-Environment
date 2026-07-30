@@ -373,6 +373,7 @@ class MainWindow(QMainWindow):
         form = QFormLayout(self._inference_box)
         self._inference_model_caption = QLabel()
         self._inference_model_label = QLabel()
+        self._inference_model_label.setWordWrap(True)
         form.addRow(self._inference_model_caption, self._inference_model_label)
         self._inference_load_button = QPushButton()
         self._inference_load_button.clicked.connect(self._load_model_dialog)
@@ -1669,7 +1670,21 @@ class MainWindow(QMainWindow):
             self._reset_analysis_result()
             self._refresh_inference_workspace()
             self.statusBar().showMessage(tr("model_loaded", name=Path(model_path).name), 5000)
-            self._logger.info(f"Loaded inference model: {model_path}")
+            self._logger.info(
+                "Loaded inference model: "
+                f"path={model_path}, input_size={assistant.info.input_size}, "
+                f"preprocessing={assistant.info.preprocessing_config}, "
+                f"preprocessing_metadata_present={assistant.info.preprocessing_metadata_present}"
+            )
+            if not assistant.info.preprocessing_metadata_present:
+                self._logger.warning(
+                    f"Checkpoint does not record preprocessing metadata; inference will use no preprocessing: {model_path}"
+                )
+                QMessageBox.warning(
+                    self,
+                    tr("preprocessing_metadata_warning_title"),
+                    tr("preprocessing_metadata_missing"),
+                )
         except Exception as exc:
             self._logger.error("Model loading failed", exc)
             QMessageBox.critical(self, tr("model_error"), str(exc))
@@ -1709,7 +1724,7 @@ class MainWindow(QMainWindow):
         try:
             self._validate_model_classes(self._inference_assistant)
             entry = self._project.entries[self._current_index]
-            prediction = self._inference_assistant.predict_mask(self._project.load_image(entry))
+            prediction = self._prediction_for_entry(self._current_index, entry)
             self._canvas.replace_mask(prediction)
             self.statusBar().showMessage(tr("inference_complete"), 5000)
             self._logger.info(f"Applied inference to current image: {entry.image_path}")
@@ -1896,7 +1911,26 @@ class MainWindow(QMainWindow):
         if self._inference_assistant is None:
             self._inference_model_label.setText(tr("no_model_loaded"))
             return
-        self._inference_model_label.setText(f"{self._inference_assistant.info.path.name} ({self._inference_assistant.info.model_name})")
+        info = self._inference_assistant.info
+        enabled_steps = [
+            tr(f"preprocessing_{step['name']}")
+            for step in info.preprocessing_config
+            if step.get("enabled", True)
+        ]
+        pipeline = " → ".join(enabled_steps) if enabled_steps else tr("preprocessing_none")
+        size_summary = (
+            tr("model_input_size_summary", width=info.input_size[0], height=info.input_size[1])
+            if info.input_size is not None
+            else tr("model_input_size_unavailable")
+        )
+        lines = [
+            f"{info.path.name} ({info.model_name})",
+            size_summary,
+            tr("model_preprocessing_summary", pipeline=pipeline),
+        ]
+        if not info.preprocessing_metadata_present:
+            lines.append(tr("preprocessing_metadata_missing"))
+        self._inference_model_label.setText("\n".join(lines))
 
     def _edit_training_model_settings(self) -> None:
         """Open advanced settings for the selected training model."""
@@ -2606,8 +2640,7 @@ class MainWindow(QMainWindow):
             self._validate_model_classes(self._inference_assistant)
             self._inference_previews.clear()
             for index, entry in entries:
-                image = self._project.load_image(entry)
-                self._inference_previews[index] = self._inference_assistant.predict_mask(image)
+                self._inference_previews[index] = self._prediction_for_entry(index, entry)
             if self._current_index in self._inference_previews:
                 self._canvas.replace_mask(self._inference_previews[self._current_index])
             self.statusBar().showMessage(tr("preview_ready", count=len(self._inference_previews)), 5000)

@@ -16,10 +16,12 @@ import cv2
 import numpy as np
 import torch
 from torch import nn
+from torch.nn import functional as nnf
 
-from rootstats.img.preprocessing import ImagePreprocessingPipeline, PreprocessingConfig
+from rootstats.img.preprocessing import PreprocessingConfig
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.meta import TrainingMeta
+from rootstats.ml.input import SegmentationInputPipeline
 from rootstats.ml.run.builder import create_segmentation_model
 
 
@@ -80,6 +82,8 @@ class InferenceSession:
     input_size:
         Training input size as ``(width, height)``. Images are resized to this
         size before normalization.
+    preprocessing_metadata_present:
+        Whether the checkpoint explicitly recorded a preprocessing field.
 
     Raises
     ------
@@ -99,17 +103,37 @@ class InferenceSession:
         device: str | torch.device = "auto",
         preprocessing: PreprocessingConfig | None = None,
         input_size: tuple[int, int] | None = None,
+        preprocessing_metadata_present: bool = True,
     ) -> None:
         self.task = TaskType(task)
         self.device = _resolve_device(device)
         self.model = model.to(self.device).eval()
         self.class_values = tuple(int(value) for value in class_values) if class_values is not None else None
-        self.mean, self.std = _normalization_arrays(mean, std)
-        self.preprocessing = ImagePreprocessingPipeline(preprocessing)
-        self.input_size = tuple(int(value) for value in input_size) if input_size is not None else None
+        self.input_pipeline = SegmentationInputPipeline(
+            input_size,
+            0.0 if mean is None else mean,
+            1.0 if std is None else std,
+            preprocessing,
+        )
+        self.mean = self.input_pipeline.mean
+        self.std = self.input_pipeline.std
+        self.preprocessing = self.input_pipeline.preprocessing
+        self.input_size = self.input_pipeline.input_size
+        self.preprocessing_metadata_present = bool(preprocessing_metadata_present)
 
         if self.task == TaskType.semantic_segmentation and not self.class_values:
             raise ValueError("Segmentation inference requires output class values.")
+
+    @property
+    def preprocessing_config(self) -> PreprocessingConfig:
+        """Return the deterministic preprocessing restored for inference.
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            Validated operations in execution order.
+        """
+        return self.input_pipeline.preprocessing_config
 
     @classmethod
     def from_checkpoint(cls, path: str | Path, device: str | torch.device = "auto") -> InferenceSession:
@@ -166,6 +190,7 @@ class InferenceSession:
 
         model = build_model_from_metadata(meta)
         model.load_state_dict(checkpoint.params, strict=True)
+        preprocessing = getattr(meta.input, "preprocessing", None)
         return cls(
             model,
             task,
@@ -173,8 +198,9 @@ class InferenceSession:
             mean=meta.input.stats.mean,
             std=meta.input.stats.std,
             device=device,
-            preprocessing=getattr(meta.input, "preprocessing", None),
+            preprocessing=preprocessing,
             input_size=meta.input.input_data.size if meta.input.input_data is not None else None,
+            preprocessing_metadata_present=preprocessing is not None,
         )
 
     def predict(self, image: np.ndarray | torch.Tensor) -> InferenceResult:
@@ -252,20 +278,19 @@ class InferenceSession:
             checkpoint normalization values.
         """
         if isinstance(image, np.ndarray):
-            image = self.preprocessing.apply(image)
-            if image.ndim == 3 and image.shape[2] == 3:
-                image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-            if self.input_size is not None and image.shape[1::-1] != self.input_size:
-                image = cv2.resize(image, self.input_size, interpolation=cv2.INTER_LINEAR)
-        elif self.preprocessing.enabled:
+            return self.input_pipeline.transform(image).unsqueeze(0)
+        if self.input_pipeline.preprocessing_enabled:
             raise TypeError("Checkpoint preprocessing requires a NumPy BGR image.")
         tensor = _prepare_image_tensor(image)
-        channel_count = tensor.shape[1]
-        if self.mean.size not in (1, channel_count) or self.std.size not in (1, channel_count):
-            raise ValueError(f"Normalization has {self.mean.size} channels, but image has {channel_count} channels.")
-        mean = torch.as_tensor(self.mean, dtype=tensor.dtype).view(1, -1, 1, 1)
-        std = torch.as_tensor(self.std, dtype=tensor.dtype).view(1, -1, 1, 1)
-        return (tensor - mean) / std
+        if self.input_size is not None and tuple(tensor.shape[-2:]) != self.input_size[::-1]:
+            tensor = nnf.interpolate(
+                tensor,
+                size=self.input_size[::-1],
+                mode="bilinear",
+                align_corners=False,
+                antialias=True,
+            )
+        return self.input_pipeline.normalize(tensor)
 
 
 def build_model_from_metadata(meta: TrainingMeta) -> nn.Module:

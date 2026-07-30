@@ -55,7 +55,7 @@ def test_training_config_stores_preprocessing_in_input_metadata(tmp_path: Path) 
         optimizer_method="AdamW",
         optimizer_options={"lr": 1e-3},
         loss_method="CrossEntropy",
-        loss_options=[1.0, 1.0],
+        loss_options=[1, 1],
         preprocessing=preprocessing,
     )
 

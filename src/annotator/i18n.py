@@ -272,6 +272,14 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "preprocessing_preview_unavailable": "プレビューに使用できるプロジェクト画像がありません。",
         "preprocessing_none": "なし",
         "preprocessing_updated": "画像前処理設定を更新しました。",
+        "model_input_size_summary": "入力寸法: {width} × {height}",
+        "model_input_size_unavailable": "入力寸法: 未記録",
+        "model_preprocessing_summary": "推論前処理: {pipeline}",
+        "preprocessing_metadata_warning_title": "前処理情報の警告",
+        "preprocessing_metadata_missing": (
+            "このCheckpointには前処理メタ情報がありません。"
+            "訓練時の設定を推測せず、前処理なしで推論します。"
+        ),
         "preprocessing_clahe": "CLAHE (Lab Lチャンネル)",
         "preprocessing_gamma": "ガンマ補正",
         "preprocessing_brightness_contrast": "明るさ・コントラスト",
@@ -788,6 +796,14 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "preprocessing_preview_unavailable": "No project image is available for preview.",
         "preprocessing_none": "None",
         "preprocessing_updated": "Image preprocessing settings updated.",
+        "model_input_size_summary": "Input size: {width} × {height}",
+        "model_input_size_unavailable": "Input size: not recorded",
+        "model_preprocessing_summary": "Inference preprocessing: {pipeline}",
+        "preprocessing_metadata_warning_title": "Preprocessing metadata warning",
+        "preprocessing_metadata_missing": (
+            "This checkpoint does not contain preprocessing metadata. "
+            "Inference will use no preprocessing instead of guessing the training settings."
+        ),
         "preprocessing_clahe": "CLAHE (Lab L channel)",
         "preprocessing_gamma": "Gamma correction",
         "preprocessing_brightness_contrast": "Brightness and contrast",
