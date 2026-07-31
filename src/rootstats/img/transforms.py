@@ -421,16 +421,35 @@ class PyramidEccRegistration:
         error_detail = ""
 
         for level in range(self.max_level, -1, -1):
+            initial_warp = warp_mat.copy()
             try:
                 cur_ref = fixed_pyr[level]
                 cur_target = moving_pyr[level]
                 criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 100, 1e-4)
                 cc, warp_mat = cv2.findTransformECC(cur_ref, cur_target, warp_mat, cv2.MOTION_AFFINE, criteria)
-                if level == 0:
-                    ecc_score = float(cc)
-            except cv2.error as exc:
-                error_detail = f"Image registration error (level {level}): {exc}"
-                break
+            except cv2.error as affine_exc:
+                # OpenCV may mutate the supplied matrix before reporting a
+                # convergence failure. Restore the last valid estimate and
+                # retry the level with a more stable translation-only model.
+                warp_mat = initial_warp.copy()
+                try:
+                    cc, warp_mat = cv2.findTransformECC(
+                        cur_ref,
+                        cur_target,
+                        warp_mat,
+                        cv2.MOTION_TRANSLATION,
+                        criteria,
+                    )
+                except cv2.error as translation_exc:
+                    warp_mat = initial_warp.copy()
+                    if level == 0:
+                        error_detail = (
+                            f"Image registration error (level {level}); "
+                            f"affine: {affine_exc}; translation fallback: {translation_exc}"
+                        )
+                        break
+            if level == 0:
+                ecc_score = float(cc)
             if level > 0:
                 warp_mat[:, 2] *= 2.0
 

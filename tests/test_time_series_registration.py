@@ -33,7 +33,8 @@ def test_sequential_registration_composes_adjacent_transforms() -> None:
     assert abs(result.frames[2].translation_x - 4) < 0.75
     assert abs(result.frames[2].cumulative_matrix[0, 2] - 8) < 1.0
     aligned = result.warp_image(images[2], 2)
-    assert np.mean(np.abs(aligned[:, 12:-4].astype(float) - first[:, 12:-4].astype(float))) < 3
+    valid_difference = np.abs(aligned.astype(float) - first.astype(float))[result.common_valid_mask]
+    assert np.mean(valid_difference) < 3
     assert 0.85 < result.common_area_ratio < 1.0
 
 
