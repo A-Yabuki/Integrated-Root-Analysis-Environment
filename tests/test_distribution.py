@@ -28,10 +28,14 @@ def test_source_distribution_contains_runtime_and_manual(tmp_path: Path) -> None
     package_dir, archive_path = results[0]
     assert archive_path.is_file()
     assert (package_dir / "src" / "annotator" / "__main__.py").is_file()
+    assert (package_dir / "src" / "irae_cli" / "__main__.py").is_file()
     assert (package_dir / "src" / "rootstats" / "ml" / "input.py").is_file()
     assert (package_dir / "docs" / "user-manual.md").is_file()
+    assert (package_dir / "docs" / "cli-manual.ja.md").is_file()
+    assert (package_dir / "docs" / "cli-manual.en.md").is_file()
     assert (package_dir / "install.bat").is_file()
     assert (package_dir / "IRAE.bat").is_file()
+    assert (package_dir / "IRAE-CLI.bat").is_file()
     assert not tuple(package_dir.rglob("__pycache__"))
     assert not tuple(package_dir.rglob("projects.json"))
     assert not tuple(package_dir.rglob("annotation_scripts.json"))
@@ -61,6 +65,17 @@ def test_pyinstaller_spec_builds_one_file_executable() -> None:
     source = spec_path.read_text(encoding="utf-8")
 
     assert 'name="IRAE"' in source
+    assert "analysis.binaries" in source
+    assert "analysis.datas" in source
+    assert "COLLECT(" not in source
+
+
+def test_cli_pyinstaller_spec_builds_console_one_file_executable() -> None:
+    spec_path = Path(__file__).parents[1] / "packaging" / "irae-cli.spec"
+    source = spec_path.read_text(encoding="utf-8")
+
+    assert 'name="irae-cli"' in source
+    assert "console=True" in source
     assert "analysis.binaries" in source
     assert "analysis.datas" in source
     assert "COLLECT(" not in source

@@ -16,6 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "dist"
 PACKAGE_ITEMS = (
     Path("src/annotator"),
+    Path("src/irae_cli"),
     Path("src/rootstats"),
     Path("config/classes.example.json"),
     Path("docs"),
@@ -29,6 +30,7 @@ PACKAGE_ITEMS = (
     Path("uv.lock"),
     Path("install.bat"),
     Path("IRAE.bat"),
+    Path("IRAE-CLI.bat"),
     Path("run.bat"),
 )
 EXECUTABLE_PACKAGE_ITEMS = (
@@ -74,7 +76,7 @@ def _git_revision() -> str:
             capture_output=True,
             text=True,
         )
-    except (OSError, subprocess.CalledProcessError):
+    except OSError, subprocess.CalledProcessError:
         return "unknown"
     return result.stdout.strip() or "unknown"
 
@@ -96,7 +98,7 @@ def _git_dirty() -> bool | None:
             capture_output=True,
             text=True,
         )
-    except (OSError, subprocess.CalledProcessError):
+    except OSError, subprocess.CalledProcessError:
         return None
     return bool(result.stdout.strip())
 
@@ -116,11 +118,7 @@ def _ignore_copy_item(_directory: str, names: list[str]) -> set[str]:
     set[str]
         Names to exclude.
     """
-    return {
-        name
-        for name in names
-        if name in IGNORED_NAMES or Path(name).suffix.lower() in IGNORED_SUFFIXES
-    }
+    return {name for name in names if name in IGNORED_NAMES or Path(name).suffix.lower() in IGNORED_SUFFIXES}
 
 
 def _copy_package_items(target_dir: Path) -> None:
@@ -301,7 +299,7 @@ def build_source_distribution(output_dir: Path = DEFAULT_OUTPUT_DIR) -> tuple[Pa
 
 
 def build_executable_distribution(output_dir: Path = DEFAULT_OUTPUT_DIR) -> tuple[Path, Path]:
-    """Build and package the PyInstaller one-file executable.
+    """Build and package the GUI and CLI one-file executables.
 
     Parameters
     ----------
@@ -316,7 +314,7 @@ def build_executable_distribution(output_dir: Path = DEFAULT_OUTPUT_DIR) -> tupl
     Raises
     ------
     RuntimeError
-        If PyInstaller is unavailable or does not produce ``IRAE.exe``.
+        If PyInstaller is unavailable or does not produce both executables.
     """
     try:
         import PyInstaller.__main__
@@ -336,20 +334,23 @@ def build_executable_distribution(output_dir: Path = DEFAULT_OUTPUT_DIR) -> tupl
     pyinstaller_dist.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    PyInstaller.__main__.run(
-        [
-            str(PROJECT_ROOT / "packaging" / "irae.spec"),
-            "--noconfirm",
-            "--clean",
-            "--distpath",
-            str(pyinstaller_dist),
-            "--workpath",
-            str(work_dir),
-        ]
-    )
+    for spec_name in ("irae.spec", "irae-cli.spec"):
+        PyInstaller.__main__.run(
+            [
+                str(PROJECT_ROOT / "packaging" / spec_name),
+                "--noconfirm",
+                "--clean",
+                "--distpath",
+                str(pyinstaller_dist),
+                "--workpath",
+                str(work_dir / Path(spec_name).stem),
+            ]
+        )
     executable = pyinstaller_dist / "IRAE.exe"
-    if not executable.is_file():
-        raise RuntimeError(f"PyInstaller did not create the expected executable: {executable}")
+    cli_executable = pyinstaller_dist / "irae-cli.exe"
+    missing = [str(path) for path in (executable, cli_executable) if not path.is_file()]
+    if missing:
+        raise RuntimeError(f"PyInstaller did not create the expected executables: {missing}")
     self_check_path = build_root / "runtime-check.json"
     if self_check_path.exists():
         self_check_path.unlink()
@@ -360,17 +361,29 @@ def build_executable_distribution(output_dir: Path = DEFAULT_OUTPUT_DIR) -> tupl
         timeout=300,
     )
     if not self_check_path.is_file():
-        raise RuntimeError(
-            "The frozen executable did not write its runtime self-check result "
-            f"(exit code {self_check_process.returncode})."
-        )
+        raise RuntimeError(f"The frozen executable did not write its runtime self-check result (exit code {self_check_process.returncode}).")
     self_check = json.loads(self_check_path.read_text(encoding="utf-8"))
     if self_check_process.returncode != 0 or self_check.get("status") != "ok" or not self_check.get("frozen"):
         raise RuntimeError(f"The frozen executable failed its runtime self-check: {self_check}")
+    cli_check_process = subprocess.run(
+        [str(cli_executable), "infer", "--no-events"],
+        cwd=PROJECT_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    try:
+        cli_check = json.loads(cli_check_process.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"The frozen CLI did not return JSON: {cli_check_process.stdout!r}") from exc
+    if cli_check_process.returncode != 2 or cli_check.get("status") != "error":
+        raise RuntimeError(f"The frozen CLI failed its protocol check: {cli_check}")
 
     version = _project_version()
     package_dir = _prepare_package_dir(output_dir, f"IRAE-{version}-windows-x64")
     shutil.copy2(executable, package_dir / executable.name)
+    shutil.copy2(cli_executable, package_dir / cli_executable.name)
     shutil.copy2(self_check_path, package_dir / "RUNTIME_CHECK.json")
     _copy_selected_items(package_dir, EXECUTABLE_PACKAGE_ITEMS)
     (package_dir / "config").mkdir()
