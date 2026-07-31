@@ -1,7 +1,7 @@
 [project]
-name = "devlib"
+name = "irae"
 version = "0.1.0"
-description = "Add your description here"
+description = "Integrated Root Analysis Environment for semantic-segmentation annotation, training, inference, and analysis"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -9,7 +9,6 @@ dependencies = [
     "cvxopt>=1.3.3",
     "cvxpy>=1.8.2",
     "exifread>=3.5.1",
-    "hypothesis>=6.151.9",
     "matplotlib>=3.10.8",
     "numpy>=2.4.3",
     "onnxscript>=0.7.1",
@@ -17,7 +16,6 @@ dependencies = [
     "pandas>=3.0.1",
     "psutil>=7.2.2",
     "pyside6>=6.11.0",
-    "pytest>=9.0.2",
     "scikit-image>=0.26.0",
     "tensorboard>=2.21.0",
     "torch==2.13.0",
@@ -58,5 +56,7 @@ ignore-var-parameters = true
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.151.9",
+    "pytest>=9.0.2",
     "ruff>=0.15.14",
 ]
