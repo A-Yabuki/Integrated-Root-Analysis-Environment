@@ -13,4 +13,4 @@ Each execution receives one command-line argument: the path to `request.json`. T
 | `output_result_path` | Optional JSON result path. Write `{"message": "..."}` to display a status message. |
 | `classes` | Project class definitions. |
 
-When an output mask is supplied, the tool verifies its shape and rejects class values not configured in the project. Scripts run in a separate process and are stopped after 60 seconds. See `config/annotation_script_example.py` for a minimal implementation.
+When an output mask is supplied, the tool verifies its shape and rejects class values not configured in the project. Scripts run in a separate process and are stopped after 60 seconds. See `examples/annotation_script_example.py` for a minimal implementation.
