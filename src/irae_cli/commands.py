@@ -57,6 +57,7 @@ def run_command(command: str, parameters: dict[str, Any], events: EventWriter) -
         Structured command result.
     """
     handlers: dict[str, Callable[[dict[str, Any], EventWriter], CommandOutcome]] = {
+        "train": run_train,
         "infer": run_infer,
         "evaluate": run_evaluate,
         "analyze": run_analyze,
@@ -67,6 +68,333 @@ def run_command(command: str, parameters: dict[str, Any], events: EventWriter) -
     except KeyError as exc:
         raise CliError(ExitCode.USAGE, "unknown_command", f"Unsupported command: {command}") from exc
     return handler(parameters, events)
+
+
+class _TrainingProgressSubscriber:
+    """Forward RootStats training packets to the CLI JSONL event stream."""
+
+    def __init__(self, events: EventWriter) -> None:
+        self.events = events
+        self.records: list[dict[str, Any]] = []
+
+    def update(self, packet) -> None:
+        """Forward one ``TrainingProgress`` packet.
+
+        Parameters
+        ----------
+        packet:
+            RootStats publisher packet.
+        """
+        if packet.header.name != "TrainingProgress" or not isinstance(packet.data.data, dict):
+            return
+        record = dict(packet.data.data)
+        self.records.append(record)
+        self.events.emit("training_progress", command="train", **record)
+
+
+def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome:
+    """Train or resume a semantic-segmentation model synchronously.
+
+    Parameters
+    ----------
+    parameters:
+        Project, output, model, optimizer, data, runtime, preprocessing, and
+        optional resume/export settings.
+    events:
+        JSONL progress event writer.
+
+    Returns
+    -------
+    CommandOutcome
+        Training metadata, checkpoints, progress CSV, and optional structure
+        export files.
+    """
+    import torch
+    from torch import nn
+
+    from rootstats.analysis import parse_group
+    from rootstats.img.preprocessing import ImagePreprocessingPipeline
+    from rootstats.ml.container.data import ImageClassificationClass
+    from rootstats.ml.container.meta import TaskKind, TrainingType
+    from rootstats.ml.run.builder import (
+        InputDataManager,
+        TrainingConfig,
+        available_gpu_devices,
+        create_runner,
+        export_model_structure,
+        recommended_semantic_segmentation_training_settings,
+    )
+    from rootstats.ml.run.progress import CsvTrainingProgressWriter
+
+    loaded = _loaded_project(parameters)
+    project = loaded.annotation_project()
+    entries = [entry for entry in select_entries(project, parameters.get("images")) if entry.is_labeled]
+    if len(entries) < 2:
+        raise CliError(ExitCode.INPUT, "training_data_insufficient", "Training requires at least two selected images with labels.")
+
+    epochs = int(require(parameters, "epochs"))
+    if epochs < 1:
+        raise CliError(ExitCode.USAGE, "invalid_epochs", "epochs must be at least one.")
+    output_dir = Path(require(parameters, "output_dir")).resolve()
+    overwrite = bool(parameters.get("overwrite", False))
+    if output_dir.exists() and any(output_dir.iterdir()) and not overwrite:
+        raise CliError(ExitCode.INPUT, "output_not_empty", f"Training output directory is not empty: {output_dir}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    progress_csv = Path(parameters.get("progress_csv", output_dir / "training_progress.csv")).resolve()
+    if progress_csv.exists() and not overwrite:
+        raise CliError(ExitCode.INPUT, "output_exists", f"Training progress CSV already exists: {progress_csv}")
+    if progress_csv.exists() and overwrite:
+        progress_csv.unlink()
+    progress_subscriber = _TrainingProgressSubscriber(events)
+    subscribers = [progress_subscriber, CsvTrainingProgressWriter(progress_csv)]
+
+    data_options = _object_parameter(parameters, "data")
+    runtime_options = _object_parameter(parameters, "runtime")
+    model_options = _object_parameter(parameters, "model")
+    optimizer_options = _object_parameter(parameters, "optimizer")
+    scheduler_supplied = "scheduler" in parameters or "scheduler_method" in parameters
+    scheduler_options = _nullable_object_parameter(parameters, "scheduler")
+    loss_options = _object_parameter(parameters, "loss")
+    early_options = _object_parameter(parameters, "early_stopping")
+
+    requested_model_name = str(parameters.get("model_name", model_options.get("name", "deeplabv3+")))
+    defaults = recommended_semantic_segmentation_training_settings(requested_model_name)
+    model_name = str(parameters.get("model_name", model_options.get("name", defaults["model_name"])))
+    architecture = dict(model_options.get("architecture", parameters.get("architecture", defaults["architecture"])))
+    preprocessing = parameters.get("preprocessing", defaults["preprocessing"])
+    preprocessing = ImagePreprocessingPipeline(preprocessing).config
+    batch_size = int(parameters.get("batch_size", data_options.get("batch_size", defaults["batch_size"])))
+    num_workers = int(parameters.get("num_workers", data_options.get("num_workers", defaults["num_workers"])))
+    validation_ratio = float(data_options.get("validation_ratio", defaults["validation_ratio"]))
+    split_seed = int(data_options.get("split_seed", defaults["split_seed"]))
+    use_cache = bool(data_options.get("use_cache", False))
+    cache_dir = Path(data_options.get("cache_dir", output_dir / "cache")).resolve()
+    group_pattern = str(data_options.get("group_pattern", loaded.profile.analysis.group_pattern))
+    if batch_size < 1 or num_workers < 0 or not 0.0 < validation_ratio < 1.0:
+        raise CliError(
+            ExitCode.USAGE,
+            "invalid_data_settings",
+            "batch_size must be positive, num_workers non-negative, and validation_ratio between zero and one.",
+        )
+
+    available_gpus = [index for index, _name in available_gpu_devices()]
+    device = str(parameters.get("device", runtime_options.get("device", "auto"))).lower()
+    gpu_ids_supplied = "gpu_ids" in parameters or "gpu_ids" in runtime_options
+    gpu_ids = [int(value) for value in parameters.get("gpu_ids", runtime_options.get("gpu_ids", defaults["gpu_ids"]))]
+    if device == "auto":
+        device = "cuda" if available_gpus else "cpu"
+    if device.startswith("cuda:"):
+        try:
+            device_id = int(device.split(":", 1)[1])
+        except ValueError as exc:
+            raise CliError(ExitCode.USAGE, "invalid_device", f"Unsupported training device: {device}") from exc
+        if gpu_ids_supplied and (not gpu_ids or gpu_ids[0] != device_id):
+            raise CliError(ExitCode.USAGE, "device_gpu_mismatch", "The CUDA device ID must match the first gpu_ids value.")
+        if not gpu_ids_supplied:
+            gpu_ids = [device_id]
+        device = "cuda"
+    if device == "cpu":
+        gpu_ids = []
+    elif not device.startswith("cuda"):
+        raise CliError(ExitCode.USAGE, "invalid_device", f"Unsupported training device: {device}")
+    elif not gpu_ids and available_gpus:
+        gpu_ids = [available_gpus[0]]
+
+    optimizer_method = str(parameters.get("optimizer_method", optimizer_options.get("method", defaults["optimizer_method"])))
+    optimizer_kwargs = dict(optimizer_options.get("options", defaults["optimizer_options"]))
+    scheduler_method = parameters.get(
+        "scheduler_method",
+        defaults["scheduler_method"] if not scheduler_supplied else None if scheduler_options is None else scheduler_options.get("method"),
+    )
+    scheduler_kwargs = (
+        dict(defaults["scheduler_options"])
+        if not scheduler_supplied
+        else {}
+        if scheduler_options is None
+        else dict(scheduler_options.get("options", {}))
+    )
+    loss_method = str(loss_options.get("method", "CrossEntropy"))
+    class_weights = [item.weight for item in loaded.profile.classes if not item.ignore]
+    loss_weights = list(loss_options.get("weights", class_weights))
+    early_enabled = bool(early_options.get("enabled", defaults["enable_earlystop"]))
+    early_patience = int(early_options.get("patience", defaults["earlystop_patience"]))
+    early_delta = float(early_options.get("delta", defaults["earlystop_delta"]))
+    if early_patience < 1 or early_delta < 0:
+        raise CliError(ExitCode.USAGE, "invalid_early_stopping", "Early-stopping patience must be positive and delta non-negative.")
+
+    resume_checkpoint = parameters.get("resume_checkpoint")
+    try:
+        if resume_checkpoint:
+            device_supplied = "device" in parameters or "device" in runtime_options
+            config = TrainingConfig.load(
+                output_dir,
+                Path(resume_checkpoint).resolve(),
+                report_subscribers=subscribers,
+                device=device if device_supplied else None,
+                gpu_ids=gpu_ids if gpu_ids_supplied else None,
+            )
+            _validate_resume_project(config, loaded)
+            model_name_supplied = "model_name" in parameters or "name" in model_options
+            architecture_supplied = "architecture" in parameters or "architecture" in model_options
+            if (model_name_supplied and config.meta.model.model != model_name) or (
+                architecture_supplied and config.meta.model.architecture != architecture
+            ):
+                raise CliError(
+                    ExitCode.COMPATIBILITY,
+                    "resume_model_mismatch",
+                    "Model architecture cannot be changed when resuming a checkpoint.",
+                )
+            optimizer_supplied = bool(optimizer_options) or "optimizer_method" in parameters
+            if optimizer_supplied or scheduler_supplied:
+                current_optimizer = config.meta.parameters.optimizer
+                current_scheduler = current_optimizer.scheduler
+                resumed_optimizer_method = (
+                    str(parameters.get("optimizer_method", optimizer_options.get("method", current_optimizer.method)))
+                    if optimizer_supplied
+                    else current_optimizer.method
+                )
+                resumed_optimizer_options = (
+                    dict(optimizer_options.get("options", current_optimizer.options))
+                    if optimizer_supplied
+                    else dict(current_optimizer.options)
+                )
+                if scheduler_supplied:
+                    resumed_scheduler_method = scheduler_method
+                    resumed_scheduler_options = scheduler_kwargs
+                else:
+                    resumed_scheduler_method = current_scheduler.method if current_scheduler is not None else None
+                    resumed_scheduler_options = dict(current_scheduler.options) if current_scheduler is not None else {}
+                config.set_optimizer_setting(
+                    resumed_optimizer_method,
+                    resumed_optimizer_options,
+                    resumed_scheduler_method,
+                    resumed_scheduler_options,
+                )
+            if loss_options:
+                config.set_loss_setting(loss_method, loss_weights)
+            if early_options:
+                config.set_early_stop_setting(early_enabled, early_patience, early_delta)
+            if config.meta.input.options is None:
+                raise CliError(ExitCode.COMPATIBILITY, "resume_input_missing", "Resume checkpoint has no input options.")
+            if "batch_size" in parameters or "batch_size" in data_options:
+                config.meta.input.batch_size = batch_size
+            if "preprocessing" in parameters:
+                config.meta.input.preprocessing = preprocessing
+            if "num_workers" in parameters or "num_workers" in data_options:
+                config.meta.input.options.num_loader_workers = num_workers
+            if "use_cache" in data_options:
+                config.meta.input.options.use_cache = use_cache
+            if "cache_dir" in data_options:
+                config.meta.input.options.cache_dir = str(cache_dir)
+            if "validation_ratio" in data_options:
+                config.meta.input.options.validation_ratio = validation_ratio
+            if "split_seed" in data_options:
+                config.meta.input.options.split_seed = split_seed
+            device = config.meta.device
+            gpu_ids = list(config.gpu_ids)
+        else:
+            config = TrainingConfig.create_new(
+                TrainingType.classification,
+                TaskKind.semantic_segmentation,
+                output_dir,
+                model_name=model_name,
+                model_architecture=architecture,
+                optimizer_method=optimizer_method,
+                optimizer_options=optimizer_kwargs,
+                loss_method=loss_method,
+                loss_options=loss_weights,
+                scheduler_method=scheduler_method,
+                scheduler_options=scheduler_kwargs,
+                enable_earlystop=early_enabled,
+                earlystop_patience=early_patience,
+                earlystop_delta=early_delta,
+                use_cache=use_cache,
+                cache_dir=cache_dir,
+                device=device,
+                batch_size=batch_size,
+                num_workers=num_workers,
+                report_subscribers=subscribers,
+                gpu_ids=gpu_ids,
+                preprocessing=preprocessing,
+            )
+            config.meta.input.options.validation_ratio = validation_ratio
+            config.meta.input.options.split_seed = split_seed
+    except FileNotFoundError as exc:
+        raise CliError(ExitCode.INPUT, "resume_checkpoint_not_found", f"Resume checkpoint does not exist: {resume_checkpoint}") from exc
+    except CliError:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise CliError(ExitCode.COMPATIBILITY if resume_checkpoint else ExitCode.USAGE, "invalid_training_config", str(exc)) from exc
+
+    data_manager = InputDataManager()
+    groups = [parse_group(entry.image_path.name, group_pattern) for entry in entries]
+    data_manager.add_data(
+        [entry.image_path for entry in entries],
+        [entry.label_path for entry in entries],
+        group_ids=groups if len(set(groups)) >= 2 else None,
+    )
+    classes = [
+        ImageClassificationClass(item.id, item.name, item.value, item.weight, item.ignore, item.color)
+        for item in loaded.profile.classes
+    ]
+    data_manager.add_classes(classes)
+
+    events.emit(
+        "training_preparing",
+        command="train",
+        image_count=len(entries),
+        epochs=epochs,
+        device=device,
+        gpu_ids=gpu_ids,
+        resume=bool(resume_checkpoint),
+    )
+    try:
+        bundle = create_runner(data_manager, config)
+    except (RuntimeError, TypeError, ValueError) as exc:
+        code = ExitCode.COMPATIBILITY if resume_checkpoint else ExitCode.EXECUTION
+        raise CliError(code, "training_setup_failed", str(exc)) from exc
+
+    structure_files: list[Path] = []
+    structure_options = _nullable_object_parameter(parameters, "structure_export")
+    if structure_options is not None:
+        structure_dir = Path(require(structure_options, "output_dir")).resolve()
+        if structure_dir.exists() and any(structure_dir.iterdir()) and not overwrite:
+            raise CliError(ExitCode.INPUT, "output_not_empty", f"Model structure output directory is not empty: {structure_dir}")
+        input_size = config.meta.input.input_data.size
+        sample = torch.zeros((1, config.meta.input.input_data.num_channel, input_size[1], input_size[0]), dtype=torch.float32)
+        export_model_structure(
+            bundle.runner.trainer.model.module if isinstance(bundle.runner.trainer.model, nn.DataParallel) else bundle.runner.trainer.model,
+            sample,
+            structure_dir,
+            write_onnx=bool(structure_options.get("onnx", False)),
+            write_tfevent=bool(structure_options.get("tfevent", False)),
+        )
+        structure_files = sorted(path for path in structure_dir.rglob("*") if path.is_file())
+        events.emit("model_structure_exported", command="train", output_dir=structure_dir, files=structure_files)
+
+    events.emit("training_started", command="train", epochs=epochs)
+    try:
+        bundle.runner.run_blocking(epochs)
+    except Exception as exc:
+        raise CliError(ExitCode.EXECUTION, "training_failed", str(exc), details={"type": type(exc).__name__}) from exc
+    checkpoints = sorted(output_dir.glob("checkpoint_*.zip"))
+    if not checkpoints or config.meta.result is None:
+        raise CliError(ExitCode.EXECUTION, "checkpoint_not_created", "Training completed without creating a checkpoint.")
+    events.emit("training_completed", command="train", completed_epochs=len(progress_subscriber.records), checkpoint=config.meta.result.save_as)
+    return CommandOutcome(
+        {
+            "output_dir": output_dir,
+            "progress_csv": progress_csv,
+            "requested_epochs": epochs,
+            "completed_epochs": len(progress_subscriber.records),
+            "resumed": bool(resume_checkpoint),
+            "checkpoints": checkpoints,
+            "best_checkpoint": Path(config.meta.result.save_as),
+            "training": config.meta,
+            "structure_files": structure_files,
+        }
+    )
 
 
 def run_infer(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome:
@@ -433,6 +761,39 @@ def run_register(parameters: dict[str, Any], events: EventWriter) -> CommandOutc
 def _loaded_project(parameters: dict[str, Any]) -> LoadedProject:
     """Load the project selected by common command parameters."""
     return load_project(require(parameters, "project"), parameters.get("project_name"))
+
+
+def _object_parameter(parameters: dict[str, Any], name: str) -> dict[str, Any]:
+    """Return an optional request object or reject an invalid value."""
+    value = parameters.get(name, {})
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise CliError(ExitCode.USAGE, "invalid_parameter", f"{name} must be a JSON object.", details={"parameter": name})
+    return dict(value)
+
+
+def _nullable_object_parameter(parameters: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """Return an optional nullable request object."""
+    if name not in parameters or parameters[name] is None:
+        return None
+    return _object_parameter(parameters, name)
+
+
+def _validate_resume_project(config, loaded: LoadedProject) -> None:
+    """Verify that resume checkpoint classes match the selected project."""
+    checkpoint_classes = config.meta.input.classes if config.meta.input is not None else None
+    if checkpoint_classes is None:
+        raise CliError(ExitCode.COMPATIBILITY, "resume_classes_missing", "Resume checkpoint has no class metadata.")
+    checkpoint_values = [int(item.value) for item in checkpoint_classes]
+    project_values = [int(item.value) for item in loaded.profile.classes if not item.ignore]
+    if checkpoint_values != project_values:
+        raise CliError(
+            ExitCode.COMPATIBILITY,
+            "resume_class_mismatch",
+            "Resume checkpoint classes do not match the selected project.",
+            details={"checkpoint_values": checkpoint_values, "project_values": project_values},
+        )
 
 
 def _load_assistant(parameters: dict[str, Any], loaded: LoadedProject, events: EventWriter):

@@ -2,7 +2,7 @@
 
 ## 1. 概要
 
-IRAE CLIは、IRAEの推論、モデル評価、統計解析、画像位置合わせを他のシステムから実行するための非対話インターフェースです。入力待ちや確認ダイアログは発生しません。必要な値はコマンドライン引数またはJSONリクエストで明示します。
+IRAE CLIは、IRAEのモデル訓練、推論、モデル評価、統計解析、画像位置合わせを他のシステムから実行するための非対話インターフェースです。入力待ちや確認ダイアログは発生しません。必要な値はコマンドライン引数またはJSONリクエストで明示します。
 
 運用コマンドの標準出力には、最終結果のJSONオブジェクトを1個だけ出力します。進捗は標準エラー出力へJSON Lines（1行1 JSON）形式で出力するため、結果とログを個別に扱えます。
 
@@ -93,7 +93,113 @@ uv run python -m irae_cli infer --request infer.json
 
 プロジェクトJSON内の相対的な画像・ラベルパスは、そのJSONファイルの場所を基準に解決されます。クラス値、クラス色、無視クラス、解析既定値はプロジェクトから読み取ります。
 
-## 5. 推論: `infer`
+## 5. モデル訓練: `train`
+
+`train`は、プロジェクト内のラベル済み画像を用いてsemantic segmentationモデルを新規訓練または継続訓練します。実行中の指標はJSONLイベントとCSVの両方へ出力されます。
+
+### 5.1 新規訓練
+
+```json
+{
+  "command": "train",
+  "parameters": {
+    "project": "C:/work/config/projects.json",
+    "project_name": "root-series-A",
+    "output_dir": "C:/work/models/run-001",
+    "epochs": 50,
+    "model": {
+      "name": "deeplabv3+",
+      "architecture": {
+        "backbone_type": "xception",
+        "mid_layer_num": 16,
+        "mid_layer_scale": 16,
+        "normalization": "group",
+        "activation": "relu",
+        "context_module": "aspp"
+      }
+    },
+    "preprocessing": [
+      {
+        "name": "clahe",
+        "enabled": true,
+        "options": {"clip_limit": 2.0, "tile_grid_size": 8}
+      }
+    ],
+    "data": {
+      "batch_size": 4,
+      "num_workers": 0,
+      "validation_ratio": 0.2,
+      "split_seed": 42,
+      "group_pattern": "^(tube_[0-9]+)",
+      "use_cache": false
+    },
+    "runtime": {
+      "device": "auto",
+      "gpu_ids": [0]
+    },
+    "optimizer": {
+      "method": "AdamW",
+      "options": {"lr": 0.0003, "weight_decay": 0.0001}
+    },
+    "scheduler": {
+      "method": "CosineAnnealingLR",
+      "options": {"T_max": 50}
+    },
+    "loss": {
+      "method": "CrossEntropy"
+    },
+    "early_stopping": {
+      "enabled": true,
+      "patience": 10,
+      "delta": 0.0
+    }
+  }
+}
+```
+
+未指定項目にはGUIと共通の推奨値が使用されます。既定モデルはDeepLabV3+、前処理はLab色空間のLチャンネルへのCLAHE、OptimizerはAdamW、SchedulerはCosineAnnealingLRです。`scheduler`へ`null`を指定するとSchedulerを無効化できます。
+
+`runtime.device`には`auto`、`cpu`、`cuda`、`cuda:<ID>`を指定できます。`gpu_ids`へ複数IDを指定するとDataParallelによる複数GPU訓練を行います。CPU選択時は`gpu_ids`を使用しません。
+
+`data.group_pattern`を指定すると、同じグループの画像が訓練データと検証データへ分割されないようにします。独立グループが2個未満の場合は画像単位で決定的に分割します。
+
+出力先には、検証損失が改善した時点の`checkpoint_<epoch>.zip`と`training_progress.csv`が保存されます。既定では空でない出力ディレクトリを拒否します。意図的に既存ファイルを置換する場合だけ`overwrite: true`を指定してください。
+
+### 5.2 継続訓練
+
+```json
+{
+  "command": "train",
+  "parameters": {
+    "project": "C:/work/config/projects.json",
+    "project_name": "root-series-A",
+    "output_dir": "C:/work/models/resumed-001",
+    "epochs": 20,
+    "resume_checkpoint": "C:/work/models/run-001/checkpoint_35.zip",
+    "runtime": {"device": "cuda", "gpu_ids": [0, 1]}
+  }
+}
+```
+
+継続訓練ではモデル構造、クラス、入力条件、前処理、Optimizer等をCheckpointから復元します。JSONで明示した実行条件、データローダ設定、前処理、Optimizer／Scheduler、Loss、Early Stoppingだけを上書きします。モデル名・構造やクラス値がCheckpointと異なる場合は終了コード4で拒否します。
+
+### 5.3 モデル構造の任意出力
+
+訓練リクエストへ次を追加すると、訓練開始前にモデル構造を出力します。
+
+```json
+"structure_export": {
+  "output_dir": "C:/work/models/run-001/structure",
+  "onnx": true,
+  "tfevent": true
+}
+```
+
+ONNXとTensorBoard eventの片方または両方を指定できます。通常の訓練には不要です。
+
+主なコマンドライン引数は`--project`、`--project-name`、`--output-dir`、`--epochs`、`--resume-checkpoint`、`--model-name`、`--device`、`--gpu-ids`、`--batch-size`、`--num-workers`、`--optimizer-method`、`--scheduler-method`、`--progress-csv`です。高度な設定にはJSONリクエストを使用してください。
+
+## 6. 推論: `infer`
 
 Checkpointを一度読み込み、選択画像を推論し、ラベルフォルダとは独立した出力先へPNGを保存します。
 
@@ -119,7 +225,7 @@ Checkpointを一度読み込み、選択画像を推論し、ラベルフォル�
 
 出力画像は`output_dir/color`および`output_dir/class_id`へ保存されます。前処理、入力寸法、クラス値はCheckpointメタ情報から復元されます。前処理メタ情報がない場合は推測せず前処理なしで実行し、`warnings`とJSONLイベントへ警告を出します。
 
-## 6. モデル評価: `evaluate`
+## 7. モデル評価: `evaluate`
 
 手動ラベルが存在する画像だけを対象に、Accuracy、mean IoU、mean F1、クラス別Precision／Recall／F1／IoU、混同行列を計算します。
 
@@ -139,7 +245,7 @@ Checkpointを一度読み込み、選択画像を推論し、ラベルフォル�
 
 `prediction_output_dir`を指定した場合、評価に使用した推論結果をそのまま保存します。画像保存のための再推論は行いません。`csv`はクラス別指標を保存するオプションです。
 
-## 7. 統計・専門解析: `analyze`
+## 8. 統計・専門解析: `analyze`
 
 推論と解析を一度に行う方法と、既に出力したclass-IDマスクを解析する方法があります。`checkpoint`と`mask_dir`は、どちらか一方だけを指定します。
 
@@ -187,7 +293,7 @@ Checkpointを一度読み込み、選択画像を推論し、ラベルフォル�
 
 `generic`は画像別・クラス別の画素数と面積比を出力します。`fine_root`は根長、投影面積、面積比、根長密度、連結成分数、移動平均トレンドを出力します。`valid_mask`には位置合わせで作成した共通有効領域PNGを指定できます。
 
-## 8. 画像位置合わせ: `register`
+## 9. 画像位置合わせ: `register`
 
 時系列画像をグループ化・時刻順に並べ、各画像を位置合わせします。既定の`sequential`は直前の採用画像との類似性を優先し、変換を先頭座標系へ累積します。
 
@@ -216,7 +322,7 @@ Checkpointを一度読み込み、選択画像を推論し、ラベルフォル�
 
 グループごとの出力には、位置合わせ画像、フレーム別有効領域、共通有効領域、`quality.csv`、`registration.json`が含まれます。品質基準を満たさないフレームは`failure_policy: "exclude"`で除外され、`"stop"`ではグループ処理が失敗します。
 
-## 9. 上位システムからの呼び出し
+## 10. 上位システムからの呼び出し
 
 PowerShell例:
 
@@ -233,7 +339,6 @@ if ($process.ExitCode -notin @(0, 6)) {
 
 処理結果の判定には表示メッセージではなく、終了コード、`status`、`error.code`を使用してください。出力の上書きは既定で禁止されます。再実行時に既存ファイルを置換する場合だけ`overwrite: true`を明示してください。
 
-## 10. バージョン互換性
+## 11. バージョン互換性
 
 現行プロトコルは`schema_version: "1.0"`です。上位システムは未知のJSONフィールドを無視し、利用する必須フィールドだけを検証してください。破壊的変更が必要になった場合はプロトコルのメジャーバージョンを更新します。
-

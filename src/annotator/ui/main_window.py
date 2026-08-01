@@ -2181,35 +2181,43 @@ class MainWindow(QMainWindow):
             Values accepted by ``TrainingConfig`` and the advanced-settings
             dialog.
         """
-        from rootstats.img.preprocessing import recommended_preprocessing_config
-
         try:
-            from rootstats.ml.run.builder import available_gpu_devices
+            from rootstats.ml.run.builder import recommended_semantic_segmentation_training_settings
 
-            gpu_ids = [index for index, _name in available_gpu_devices()]
+            return recommended_semantic_segmentation_training_settings()
         except Exception:
-            gpu_ids = []
-        return {
-            "architecture": {
-                "backbone_type": "xception",
-                "pretrained_backbone": False,
-                "mid_layer_num": 16,
-                "mid_layer_scale": 16,
-                "normalization": "group",
-                "activation": "relu",
-                "context_module": "aspp",
-            },
-            "preprocessing": recommended_preprocessing_config(),
-            "batch_size": 4,
-            "device": "cuda" if gpu_ids else "cpu",
-            "gpu_ids": gpu_ids[:1],
-            "optimizer_method": "AdamW",
-            "optimizer_options": {"lr": 3e-4, "weight_decay": 1e-4},
-            "scheduler_method": "CosineAnnealingLR",
-            "scheduler_options": {"T_max": 50},
-            "enable_earlystop": True,
-            "earlystop_patience": 10,
-        }
+            return {
+                "model_name": "deeplabv3+",
+                "architecture": {
+                    "backbone_type": "xception",
+                    "pretrained_backbone": False,
+                    "mid_layer_num": 16,
+                    "mid_layer_scale": 16,
+                    "normalization": "group",
+                    "activation": "relu",
+                    "context_module": "aspp",
+                },
+                "preprocessing": [
+                    {
+                        "name": "clahe",
+                        "enabled": True,
+                        "options": {"clip_limit": 2.0, "tile_grid_size": 8},
+                    }
+                ],
+                "batch_size": 4,
+                "num_workers": 0,
+                "validation_ratio": 0.2,
+                "split_seed": 42,
+                "device": "cpu",
+                "gpu_ids": [],
+                "optimizer_method": "AdamW",
+                "optimizer_options": {"lr": 3e-4, "weight_decay": 1e-4},
+                "scheduler_method": "CosineAnnealingLR",
+                "scheduler_options": {"T_max": 50},
+                "enable_earlystop": True,
+                "earlystop_patience": 10,
+                "earlystop_delta": 0.0,
+            }
 
     def _run_model_evaluation(self) -> None:
         """Compare model predictions with every manually labeled image."""

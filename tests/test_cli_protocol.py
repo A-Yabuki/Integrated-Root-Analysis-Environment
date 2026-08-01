@@ -87,6 +87,45 @@ def test_cli_partial_outcome_uses_stable_exit_code(monkeypatch) -> None:
     assert json.loads(stdout.getvalue())["status"] == "partial"
 
 
+def test_train_parser_accepts_non_interactive_runtime_options(monkeypatch) -> None:
+    captured = {}
+
+    def fake_run(command, parameters, _events):
+        captured["command"] = command
+        captured["parameters"] = parameters
+        return CommandOutcome({})
+
+    monkeypatch.setattr("irae_cli.cli.run_command", fake_run)
+
+    exit_code = run(
+        [
+            "train",
+            "--project",
+            "project.json",
+            "--output-dir",
+            "training",
+            "--epochs",
+            "20",
+            "--device",
+            "cuda",
+            "--gpu-ids",
+            "0",
+            "1",
+            "--batch-size",
+            "8",
+            "--no-events",
+        ],
+        stdout=io.StringIO(),
+        stderr=io.StringIO(),
+    )
+
+    assert exit_code == ExitCode.SUCCESS
+    assert captured["command"] == "train"
+    assert captured["parameters"]["epochs"] == 20
+    assert captured["parameters"]["gpu_ids"] == [0, 1]
+    assert captured["parameters"]["batch_size"] == 8
+
+
 def test_request_command_mismatch_is_rejected() -> None:
     payload = load_request("-", stdin=io.StringIO('{"command":"evaluate","parameters":{}}'))
 

@@ -95,6 +95,29 @@ class TrainingRunner:
         thread.start()
         return thread
 
+    def run_blocking(self, epoch: int) -> None:
+        """Run training synchronously in the calling thread.
+
+        This entry point is intended for command-line tools and service
+        processes that must propagate training exceptions to their caller.
+        GUI applications can continue to use :meth:`run`.
+
+        Parameters
+        ----------
+        epoch:
+            Number of epochs to train.
+
+        Raises
+        ------
+        RuntimeError
+            If asynchronous training is already active.
+        Exception
+            Any exception raised by the configured training loop.
+        """
+        if self._training_thread is not None and self._training_thread.is_alive():
+            raise RuntimeError("Training is already running")
+        self._train_loop(epoch)
+
     def pause(self) -> None:
         """Request that the active training loop suspend at the next safe checkpoint."""
         if self._stop_token is not None:

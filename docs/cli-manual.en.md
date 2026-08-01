@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-IRAE CLI is a non-interactive interface for invoking IRAE inference, model evaluation, statistical analysis, and image registration from other systems. It never asks for input or opens confirmation dialogs. Every required value must be supplied through command-line arguments or a JSON request.
+IRAE CLI is a non-interactive interface for invoking IRAE model training, inference, model evaluation, statistical analysis, and image registration from other systems. It never asks for input or opens confirmation dialogs. Every required value must be supplied through command-line arguments or a JSON request.
 
 For operational commands, stdout contains exactly one final JSON object. Progress is written to stderr as JSON Lines, allowing callers to capture results and events independently.
 
@@ -93,7 +93,113 @@ The `infer`, `evaluate`, and `analyze` commands require `project`. It may point 
 
 Relative image and label directories are resolved against the project JSON location. Class values, colors, ignored classes, and analysis defaults come from the selected project.
 
-## 5. Inference: `infer`
+## 5. Model Training: `train`
+
+`train` starts a new semantic-segmentation training run or resumes one from a checkpoint using labeled project images. Metrics are emitted both as JSONL events and CSV records.
+
+### 5.1 New training run
+
+```json
+{
+  "command": "train",
+  "parameters": {
+    "project": "C:/work/config/projects.json",
+    "project_name": "root-series-A",
+    "output_dir": "C:/work/models/run-001",
+    "epochs": 50,
+    "model": {
+      "name": "deeplabv3+",
+      "architecture": {
+        "backbone_type": "xception",
+        "mid_layer_num": 16,
+        "mid_layer_scale": 16,
+        "normalization": "group",
+        "activation": "relu",
+        "context_module": "aspp"
+      }
+    },
+    "preprocessing": [
+      {
+        "name": "clahe",
+        "enabled": true,
+        "options": {"clip_limit": 2.0, "tile_grid_size": 8}
+      }
+    ],
+    "data": {
+      "batch_size": 4,
+      "num_workers": 0,
+      "validation_ratio": 0.2,
+      "split_seed": 42,
+      "group_pattern": "^(tube_[0-9]+)",
+      "use_cache": false
+    },
+    "runtime": {
+      "device": "auto",
+      "gpu_ids": [0]
+    },
+    "optimizer": {
+      "method": "AdamW",
+      "options": {"lr": 0.0003, "weight_decay": 0.0001}
+    },
+    "scheduler": {
+      "method": "CosineAnnealingLR",
+      "options": {"T_max": 50}
+    },
+    "loss": {
+      "method": "CrossEntropy"
+    },
+    "early_stopping": {
+      "enabled": true,
+      "patience": 10,
+      "delta": 0.0
+    }
+  }
+}
+```
+
+Omitted fields use the same recommended defaults as the GUI. The defaults are DeepLabV3+, CLAHE on the Lab luminance channel, AdamW, and CosineAnnealingLR. Set `scheduler` to `null` to disable scheduling.
+
+`runtime.device` accepts `auto`, `cpu`, `cuda`, or `cuda:<ID>`. Multiple values in `gpu_ids` enable DataParallel multi-GPU training. GPU IDs are ignored in CPU mode.
+
+`data.group_pattern` prevents images from the same group from being divided between training and validation. If fewer than two independent groups are found, IRAE uses a deterministic image-level split.
+
+The output directory receives `checkpoint_<epoch>.zip` whenever validation loss improves and `training_progress.csv`. A non-empty output directory is rejected by default. Set `overwrite: true` only when replacing existing files is intentional.
+
+### 5.2 Resuming training
+
+```json
+{
+  "command": "train",
+  "parameters": {
+    "project": "C:/work/config/projects.json",
+    "project_name": "root-series-A",
+    "output_dir": "C:/work/models/resumed-001",
+    "epochs": 20,
+    "resume_checkpoint": "C:/work/models/run-001/checkpoint_35.zip",
+    "runtime": {"device": "cuda", "gpu_ids": [0, 1]}
+  }
+}
+```
+
+Resume mode restores the model architecture, classes, input conditions, preprocessing, optimizer, and other metadata. Only runtime, data-loader, preprocessing, optimizer/scheduler, loss, and early-stopping fields explicitly supplied in the new request are overridden. A model architecture or class-value mismatch is rejected with exit code 4.
+
+### 5.3 Optional model-structure export
+
+Add the following object to export the model structure before training starts:
+
+```json
+"structure_export": {
+  "output_dir": "C:/work/models/run-001/structure",
+  "onnx": true,
+  "tfevent": true
+}
+```
+
+Either or both ONNX and TensorBoard event output may be selected. Structure export is optional and not required for normal training.
+
+The principal command-line flags are `--project`, `--project-name`, `--output-dir`, `--epochs`, `--resume-checkpoint`, `--model-name`, `--device`, `--gpu-ids`, `--batch-size`, `--num-workers`, `--optimizer-method`, `--scheduler-method`, and `--progress-csv`. Use a JSON request for advanced settings.
+
+## 6. Inference: `infer`
 
 This command loads a checkpoint once, predicts the selected images, and writes PNG files to a directory independent of the annotation label directory.
 
@@ -119,7 +225,7 @@ Main parameters:
 
 Images are written below `output_dir/color` and `output_dir/class_id`. Preprocessing, input size, and class values are restored from checkpoint metadata. If preprocessing metadata is absent, IRAE does not guess it; inference runs without deterministic preprocessing and reports a warning in both the result and event stream.
 
-## 6. Model Evaluation: `evaluate`
+## 7. Model Evaluation: `evaluate`
 
 Evaluation uses only selected images with manual labels. It calculates accuracy, mean IoU, mean F1, per-class precision/recall/F1/IoU, and a confusion matrix.
 
@@ -139,7 +245,7 @@ Evaluation uses only selected images with manual labels. It calculates accuracy,
 
 When `prediction_output_dir` is supplied, the predictions used for metrics are exported directly. The model is not run a second time. `csv` optionally writes the per-class metrics.
 
-## 7. Statistical and Domain Analysis: `analyze`
+## 8. Statistical and Domain Analysis: `analyze`
 
 Analysis can either run a checkpoint or consume existing class-ID masks. Specify exactly one of `checkpoint` and `mask_dir`.
 
@@ -183,7 +289,7 @@ Fine-root analysis:
 
 The `generic` profile returns per-image/per-class pixel counts and area ratios. `fine_root` returns root length, projected area, area ratio, root length density, connected-component count, and moving-average trends. `valid_mask` may point to the common valid-region PNG produced by registration.
 
-## 8. Image Registration: `register`
+## 9. Image Registration: `register`
 
 This command groups and chronologically orders time-series images, then registers every group. The default `sequential` strategy prioritizes similarity by matching each frame to the last accepted frame while composing transforms into the first-frame coordinate system.
 
@@ -212,7 +318,7 @@ This command groups and chronologically orders time-series images, then register
 
 Each group output contains aligned images, per-frame valid masks, the common valid-region mask, `quality.csv`, and `registration.json`. Frames below quality thresholds are omitted with `failure_policy: "exclude"`; `"stop"` fails that group immediately.
 
-## 9. Calling from a Parent System
+## 10. Calling from a Parent System
 
 PowerShell example:
 
@@ -229,7 +335,6 @@ if ($process.ExitCode -notin @(0, 6)) {
 
 Branch on the exit code, `status`, and `error.code`, not on display text. Existing outputs are protected by default. Set `overwrite: true` only when the parent system intentionally replaces files during a retry.
 
-## 10. Protocol Compatibility
+## 11. Protocol Compatibility
 
 The current protocol is `schema_version: "1.0"`. Clients should ignore unknown JSON fields and validate only the fields they require. A breaking contract change will increment the protocol major version.
-

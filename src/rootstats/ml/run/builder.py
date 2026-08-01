@@ -25,7 +25,11 @@ from torch import nn, optim
 from rootstats.img import cv2ext
 from rootstats.img.colour import binarize, color_to_bgr
 from rootstats.img.meta import ImageMeta
-from rootstats.img.preprocessing import ImagePreprocessingPipeline, PreprocessingConfig
+from rootstats.img.preprocessing import (
+    ImagePreprocessingPipeline,
+    PreprocessingConfig,
+    recommended_preprocessing_config,
+)
 from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.data import (
     SEGMENTATION_IGNORE_INDEX,
@@ -649,6 +653,12 @@ class TrainingConfig:
 
         resume_device = ckpt.meta.device if device is None else device
         ckpt.meta.device = resume_device
+        resume_gpu_ids = gpu_ids
+        if resume_gpu_ids is None and str(resume_device).lower().startswith("cuda:"):
+            try:
+                resume_gpu_ids = [int(str(resume_device).split(":", 1)[1])]
+            except ValueError:
+                resume_gpu_ids = None
         admin = TrainingCheckpointAdmin(
             out_dir,
             device=resume_device,
@@ -660,7 +670,7 @@ class TrainingConfig:
             ckpt.meta,
             admin,
             report_subscribers=report_subscribers,
-            gpu_ids=gpu_ids,
+            gpu_ids=resume_gpu_ids,
         )
         return instance
 
@@ -972,6 +982,41 @@ def available_gpu_devices() -> list[tuple[int, str]]:
     if not torch.cuda.is_available():
         return []
     return [(index, torch.cuda.get_device_name(index)) for index in range(torch.cuda.device_count())]
+
+
+def recommended_semantic_segmentation_training_settings(model_name: str = "deeplabv3+") -> dict[str, Any]:
+    """Return UI-independent recommended settings for a new training run.
+
+    Parameters
+    ----------
+    model_name:
+        Supported segmentation architecture identifier.
+
+    Returns
+    -------
+    dict[str, Any]
+        Architecture, preprocessing, runtime, optimizer, scheduler, and
+        early-stopping settings accepted by :class:`TrainingConfig`.
+    """
+    gpu_ids = [index for index, _name in available_gpu_devices()]
+    return {
+        "model_name": model_name,
+        "architecture": complete_model_architecture(model_name, {}),
+        "preprocessing": recommended_preprocessing_config(),
+        "batch_size": 4,
+        "num_workers": 0,
+        "validation_ratio": 0.2,
+        "split_seed": 42,
+        "device": "cuda" if gpu_ids else "cpu",
+        "gpu_ids": gpu_ids[:1],
+        "optimizer_method": "AdamW",
+        "optimizer_options": {"lr": 3e-4, "weight_decay": 1e-4},
+        "scheduler_method": "CosineAnnealingLR",
+        "scheduler_options": {"T_max": 50},
+        "enable_earlystop": True,
+        "earlystop_patience": 10,
+        "earlystop_delta": 0.0,
+    }
 
 
 def resolve_compute_device(device: str, gpu_ids: Iterable[int] | None = None) -> torch.device:

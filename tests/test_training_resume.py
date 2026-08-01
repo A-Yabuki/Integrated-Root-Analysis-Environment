@@ -61,6 +61,15 @@ def test_training_config_load_registers_resume_checkpoint(tmp_path) -> None:
     assert config.gpu_ids == (0, 2)
 
 
+def test_training_config_load_restores_cuda_device_id_when_gpu_ids_are_omitted(tmp_path) -> None:
+    checkpoint = CheckPoint(_training_meta(), {"weight": torch.tensor([1.0])})
+
+    config = TrainingConfig.load(tmp_path, checkpoint, device="cuda:2")
+
+    assert config.meta.device == "cuda:2"
+    assert config.gpu_ids == (2,)
+
+
 def test_resume_rejects_checkpoint_without_completed_epoch(tmp_path) -> None:
     checkpoint = CheckPoint(_training_meta(result=False), {})
 
