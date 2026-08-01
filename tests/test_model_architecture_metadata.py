@@ -37,6 +37,17 @@ def test_deeplab_architecture_metadata_preserves_context_module() -> None:
     assert architecture["context_module"] == "ksaspp"
 
 
+def test_unet_architecture_metadata_contains_standard_defaults() -> None:
+    architecture = complete_model_architecture("unet", {})
+
+    assert architecture == {
+        "base_channels": 64,
+        "depth": 4,
+        "normalization": "none",
+        "activation": "relu",
+    }
+
+
 def test_training_config_stores_preprocessing_in_input_metadata(tmp_path: Path) -> None:
     preprocessing = [
         {

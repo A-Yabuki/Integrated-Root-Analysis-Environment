@@ -339,10 +339,13 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "mid_layers": "中間層数",
         "mid_stride": "中間層ストライド",
         "model_image_size": "入力画像サイズ",
+        "unet_base_channels": "U-Net 基底チャンネル数",
+        "unet_depth": "U-Net 深さ",
         "model_backbone": "バックボーン",
         "pretrained_backbone": "事前学習済み重みを使用",
         "context_module": "マルチスケール特徴抽出",
         "normalization": "正規化方式",
+        "normalization_none": "正規化なし",
         "normalization_group": "グループ正規化",
         "normalization_instance": "インスタンス正規化",
         "normalization_batch": "バッチ正規化",
@@ -360,6 +363,12 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "tooltip_mid_layers": "XceptionバックボーンのMiddle Flowブロック数です。増やすと表現力と計算量が増えます。推奨値は16です。",
         "tooltip_mid_stride": "DeepLabV3+内部の出力ストライドです。小さい値ほど細部を保持しますが、GPUメモリ使用量が増えます。推奨値は16です。",
         "tooltip_model_image_size": "ViTへ入力する正方形画像の一辺です。大きいほど細部を扱えますが、計算量とメモリ使用量が増えます。",
+        "tooltip_unet_base_channels": (
+            "U-Netの最初の層で使用する特徴チャンネル数です。大きいほど表現力とGPUメモリ使用量が増えます。標準値は64です。"
+        ),
+        "tooltip_unet_depth": (
+            "U-NetでMaxPoolによる縮小を行う段数です。標準値は4です。深くすると受容野と計算量が増えます。"
+        ),
         "tooltip_normalization": (
             "特徴量の正規化方式です。小さいバッチでも安定しやすいグループ正規化を推奨します。"
         ),
@@ -865,10 +874,13 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "mid_layers": "Middle layers",
         "mid_stride": "Middle-layer stride",
         "model_image_size": "Input image size",
+        "unet_base_channels": "U-Net base channels",
+        "unet_depth": "U-Net depth",
         "model_backbone": "Backbone",
         "pretrained_backbone": "Use pretrained weights",
         "context_module": "Multi-scale context module",
         "normalization": "Normalization",
+        "normalization_none": "No normalization",
         "normalization_group": "Group normalization",
         "normalization_instance": "Instance normalization",
         "normalization_batch": "Batch normalization",
@@ -889,6 +901,12 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         ),
         "tooltip_model_image_size": (
             "Side length of the square image passed to ViT. Larger values preserve detail but increase computation and memory use."
+        ),
+        "tooltip_unet_base_channels": (
+            "Feature channels in the first U-Net level. Larger values increase capacity and GPU memory use. The standard value is 64."
+        ),
+        "tooltip_unet_depth": (
+            "Number of U-Net downsampling levels. The standard value is 4; deeper models increase receptive field and computation."
         ),
         "tooltip_normalization": (
             "Feature normalization method. Group normalization is recommended because it remains stable with small batches."

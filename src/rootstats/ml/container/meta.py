@@ -155,7 +155,9 @@ class ModelSetting:
 
     ``architecture`` holds model-specific keys. DeepLab metadata includes the
     backbone, optional pretrained-weight flag, middle-flow settings,
-    normalization, activation, and multi-scale context module.
+    normalization, activation, and multi-scale context module. U-Net metadata
+    includes the base channel count, encoder depth, normalization, and
+    activation. ViT metadata includes transformer and input-shape settings.
     """
 
     model: str

@@ -74,11 +74,23 @@ class ModelSettingsDialog(QDialog):
         self._image_size.setRange(32, 4096)
         self._image_size.setSingleStep(16)
         self._image_size.setValue(int(architecture.get("image_size", 224)))
+        self._base_channels = QSpinBox()
+        self._base_channels.setRange(1, 512)
+        self._base_channels.setSingleStep(8)
+        self._base_channels.setValue(int(architecture.get("base_channels", 64)))
+        self._unet_depth = QSpinBox()
+        self._unet_depth.setRange(2, 5)
+        self._unet_depth.setValue(int(architecture.get("depth", 4)))
         self._normalization = QComboBox()
+        if self._model_name == "unet":
+            self._normalization.addItem(tr("normalization_none"), "none")
         self._normalization.addItem(tr("normalization_group"), "group")
         self._normalization.addItem(tr("normalization_instance"), "instance")
         self._normalization.addItem(tr("normalization_batch"), "batch")
-        self._normalization.setCurrentIndex(max(0, self._normalization.findData(architecture.get("normalization", "group"))))
+        default_normalization = "none" if self._model_name == "unet" else "group"
+        self._normalization.setCurrentIndex(
+            max(0, self._normalization.findData(architecture.get("normalization", default_normalization)))
+        )
         self._activation = QComboBox()
         for label, value in (
             ("ReLU", "relu"),
@@ -96,6 +108,8 @@ class ModelSettingsDialog(QDialog):
         self._mid_layers_caption = QLabel(tr("mid_layers"))
         self._mid_stride_caption = QLabel(tr("mid_stride"))
         self._image_size_caption = QLabel(tr("model_image_size"))
+        self._base_channels_caption = QLabel(tr("unet_base_channels"))
+        self._unet_depth_caption = QLabel(tr("unet_depth"))
         self._normalization_caption = QLabel(tr("normalization"))
         self._activation_caption = QLabel(tr("activation"))
         architecture_form.addRow(self._backbone_caption, self._backbone)
@@ -106,6 +120,8 @@ class ModelSettingsDialog(QDialog):
         architecture_form.addRow(self._normalization_caption, self._normalization)
         architecture_form.addRow(self._activation_caption, self._activation)
         architecture_form.addRow(self._image_size_caption, self._image_size)
+        architecture_form.addRow(self._base_channels_caption, self._base_channels)
+        architecture_form.addRow(self._unet_depth_caption, self._unet_depth)
         self._backbone.currentIndexChanged.connect(self._update_backbone_fields)
         self._update_visible_fields()
         self._update_backbone_fields()
@@ -230,6 +246,7 @@ class ModelSettingsDialog(QDialog):
     def _update_visible_fields(self) -> None:
         """Show only architecture fields supported by the selected model."""
         deeplab = self._model_name == "deeplabv3+"
+        unet = self._model_name == "unet"
         for widget in (
             self._backbone_caption,
             self._backbone,
@@ -241,14 +258,24 @@ class ModelSettingsDialog(QDialog):
             self._mid_layers,
             self._mid_stride_caption,
             self._mid_stride,
+        ):
+            widget.setVisible(deeplab)
+        for widget in (
             self._normalization_caption,
             self._normalization,
             self._activation_caption,
             self._activation,
         ):
-            widget.setVisible(deeplab)
+            widget.setVisible(deeplab or unet)
         for widget in (self._image_size_caption, self._image_size):
-            widget.setVisible(not deeplab)
+            widget.setVisible(self._model_name == "vit")
+        for widget in (
+            self._base_channels_caption,
+            self._base_channels,
+            self._unet_depth_caption,
+            self._unet_depth,
+        ):
+            widget.setVisible(unet)
 
     def _update_backbone_fields(self) -> None:
         """Update controls that only apply to a selected DeepLab backbone."""
@@ -287,6 +314,8 @@ class ModelSettingsDialog(QDialog):
             ("tooltip_mid_layers", self._mid_layers_caption, self._mid_layers),
             ("tooltip_mid_stride", self._mid_stride_caption, self._mid_stride),
             ("tooltip_model_image_size", self._image_size_caption, self._image_size),
+            ("tooltip_unet_base_channels", self._base_channels_caption, self._base_channels),
+            ("tooltip_unet_depth", self._unet_depth_caption, self._unet_depth),
             ("tooltip_normalization", self._normalization_caption, self._normalization),
             ("tooltip_activation", self._activation_caption, self._activation),
             ("tooltip_batch_size", self._batch_size),
@@ -321,8 +350,8 @@ class ModelSettingsDialog(QDialog):
             for row in range(self._gpu_list.count())
             if self._gpu_list.item(row).checkState() == Qt.CheckState.Checked
         ]
-        architecture = (
-            {
+        if self._model_name == "deeplabv3+":
+            architecture = {
                 "backbone_type": str(self._backbone.currentData()),
                 "pretrained_backbone": self._backbone.currentData() != "xception" and self._pretrained_backbone.isChecked(),
                 "context_module": str(self._context_module.currentData()),
@@ -331,9 +360,15 @@ class ModelSettingsDialog(QDialog):
                 "normalization": str(self._normalization.currentData()),
                 "activation": str(self._activation.currentData()),
             }
-            if self._model_name == "deeplabv3+"
-            else {"image_size": self._image_size.value()}
-        )
+        elif self._model_name == "unet":
+            architecture = {
+                "base_channels": self._base_channels.value(),
+                "depth": self._unet_depth.value(),
+                "normalization": str(self._normalization.currentData()),
+                "activation": str(self._activation.currentData()),
+            }
+        else:
+            architecture = {"image_size": self._image_size.value()}
         optimizer = str(self._optimizer.currentData())
         optimizer_options: dict[str, float] = {"lr": self._learning_rate.value(), "weight_decay": self._weight_decay.value()}
         if optimizer == "SGD":
@@ -415,6 +450,8 @@ class ModelStructureDialog(QDialog):
             "normalization": tr("normalization"),
             "activation": tr("activation"),
             "image_size": tr("model_image_size"),
+            "base_channels": tr("unet_base_channels"),
+            "depth": tr("unet_depth"),
         }
         value_labels = {
             "xception": "Xception",
@@ -425,6 +462,7 @@ class ModelStructureDialog(QDialog):
             "group": tr("normalization_group"),
             "batch": tr("normalization_batch"),
             "instance": tr("normalization_instance"),
+            "none": tr("normalization_none"),
             "relu": "ReLU",
             "leaky_relu": "Leaky ReLU",
             "gelu": "GELU",

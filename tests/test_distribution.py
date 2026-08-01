@@ -30,7 +30,10 @@ def test_source_distribution_contains_runtime_and_manual(tmp_path: Path) -> None
     assert (package_dir / "src" / "annotator" / "__main__.py").is_file()
     assert (package_dir / "src" / "irae_cli" / "__main__.py").is_file()
     assert (package_dir / "src" / "rootstats" / "ml" / "input.py").is_file()
+    assert (package_dir / "README.md").is_file()
+    assert (package_dir / "README.ja.md").is_file()
     assert (package_dir / "docs" / "user-manual.md").is_file()
+    assert (package_dir / "docs" / "user-manual.ja.md").is_file()
     assert (package_dir / "docs" / "cli-manual.ja.md").is_file()
     assert (package_dir / "docs" / "cli-manual.en.md").is_file()
     assert (package_dir / "install.bat").is_file()
@@ -44,7 +47,13 @@ def test_source_distribution_contains_runtime_and_manual(tmp_path: Path) -> None
     manifest = json.loads((package_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     assert build_info["distribution"] == "windows-source"
     assert build_info["git_dirty"] in {True, False, None}
-    assert any(record["path"] == "docs/user-manual.md" for record in manifest)
+    manifest_paths = {record["path"] for record in manifest}
+    assert {
+        "README.md",
+        "README.ja.md",
+        "docs/user-manual.md",
+        "docs/user-manual.ja.md",
+    } <= manifest_paths
     for record in manifest:
         distributed_file = package_dir / record["path"]
         content = distributed_file.read_bytes()
@@ -81,9 +90,19 @@ def test_cli_pyinstaller_spec_builds_console_one_file_executable() -> None:
     assert "COLLECT(" not in source
 
 
+def test_cli_entrypoint_uses_frozen_compatible_absolute_import() -> None:
+    """PyInstaller executes ``__main__.py`` without package context."""
+    entrypoint = Path(__file__).parents[1] / "src" / "irae_cli" / "__main__.py"
+    source = entrypoint.read_text(encoding="utf-8")
+
+    assert "from irae_cli.cli import main" in source
+    assert "from .cli import main" not in source
+
+
 def test_runtime_self_check_imports_required_modules() -> None:
     result = collect_runtime_check()
 
     assert result["status"] == "ok"
     assert "torch" in result["modules"]
     assert "rootstats.ml.run.inference" in result["modules"]
+    assert "rootstats.ml.modules.unet" in result["modules"]

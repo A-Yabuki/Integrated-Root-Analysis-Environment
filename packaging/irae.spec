@@ -34,6 +34,7 @@ hiddenimports = [
     "psutil",
     "PySide6",
     "rootstats.ml.modules.deeplabv3plus",
+    "rootstats.ml.modules.unet",
     "rootstats.ml.modules.vit",
     "rootstats.ml.modules.xception",
     "skimage",

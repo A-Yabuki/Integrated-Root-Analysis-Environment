@@ -33,6 +33,7 @@ REQUIRED_MODULES = (
     "annotator.ui.registration_tool",
     "rootstats.analysis",
     "rootstats.ml.modules.deeplabv3plus",
+    "rootstats.ml.modules.unet",
     "rootstats.ml.modules.vit",
     "rootstats.ml.run.inference",
 )

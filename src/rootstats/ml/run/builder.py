@@ -57,6 +57,7 @@ from rootstats.ml.container.meta import (
     TrainingType,
 )
 from rootstats.ml.modules.deeplabv3plus import DeepLabV3Plus
+from rootstats.ml.modules.unet import UNet
 from rootstats.ml.modules.vit import ViTSegmentation
 from rootstats.ml.run.checkpoint_admin import TrainingCheckpointAdmin
 from rootstats.ml.run.runner import TrainingRunner, TrainingRunnerConfig
@@ -865,7 +866,7 @@ def create_segmentation_model(
     Parameters
     ----------
     model_name:
-        Model factory identifier, currently ``"deeplabv3+"`` or ``"vit"``.
+        Model factory identifier: ``"deeplabv3+"``, ``"unet"``, or ``"vit"``.
     num_classes:
         Number of model output channels.
     architecture:
@@ -894,6 +895,14 @@ def create_segmentation_model(
             activation=str(architecture.get("activation", "relu")),
             pretrained_backbone=bool(architecture.get("pretrained_backbone", False)),
             context_module=str(architecture.get("context_module", "aspp")),
+        )
+    if model_name == "unet":
+        return UNet(
+            num_classes=num_classes,
+            base_channels=int(architecture["base_channels"]),
+            depth=int(architecture["depth"]),
+            normalization=str(architecture["normalization"]),
+            activation=str(architecture["activation"]),
         )
     if model_name == "vit":
         return ViTSegmentation(num_classes=num_classes, image_size=int(architecture.get("image_size", image_size)))
@@ -931,6 +940,23 @@ def complete_model_architecture(model_name: str, architecture: dict[str, Any]) -
             raise ValueError(f"Unsupported DeepLabV3+ context module: {completed['context_module']}")
     elif model_name == "vit":
         completed.setdefault("image_size", 224)
+    elif model_name == "unet":
+        completed.setdefault("base_channels", 64)
+        completed.setdefault("depth", 4)
+        completed.setdefault("normalization", "none")
+        completed.setdefault("activation", "relu")
+        completed["base_channels"] = int(completed["base_channels"])
+        completed["depth"] = int(completed["depth"])
+        completed["normalization"] = str(completed["normalization"]).lower()
+        completed["activation"] = str(completed["activation"]).lower()
+        if not 1 <= completed["base_channels"] <= 512:
+            raise ValueError("U-Net base_channels must be between one and 512.")
+        if not 2 <= completed["depth"] <= 5:
+            raise ValueError("U-Net depth must be between two and five.")
+        if completed["normalization"] not in {"none", "batch", "group", "instance"}:
+            raise ValueError(f"Unsupported U-Net normalization: {completed['normalization']}")
+        if completed["activation"] not in {"relu", "leaky_relu", "gelu", "prelu", "tanh", "tanhexp"}:
+            raise ValueError(f"Unsupported U-Net activation: {completed['activation']}")
     return completed
 
 
@@ -1057,7 +1083,7 @@ def _create_model(config: ModelSetting, input_: InputSetting, device: str) -> nn
     """
     Instantiate a segmentation model from :class:`~rootstats.ml.container.meta.ModelSetting`.
 
-    Supported ``config.model`` values: ``"deeplabv3+"``, ``"vit"``.
+    Supported ``config.model`` values: ``"deeplabv3+"``, ``"unet"``, ``"vit"``.
 
     Parameters
     ----------

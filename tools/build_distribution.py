@@ -25,6 +25,7 @@ PACKAGE_ITEMS = (
     Path("tools"),
     Path(".python-version"),
     Path("README.md"),
+    Path("README.ja.md"),
     Path("LICENSE"),
     Path("pyproject.toml"),
     Path("uv.lock"),
@@ -37,6 +38,7 @@ EXECUTABLE_PACKAGE_ITEMS = (
     Path("docs"),
     Path("examples"),
     Path("README.md"),
+    Path("README.ja.md"),
     Path("LICENSE"),
 )
 IGNORED_NAMES = {
@@ -298,13 +300,21 @@ def build_source_distribution(output_dir: Path = DEFAULT_OUTPUT_DIR) -> tuple[Pa
     return package_dir, _archive_package(output_dir, package_dir)
 
 
-def build_executable_distribution(output_dir: Path = DEFAULT_OUTPUT_DIR) -> tuple[Path, Path]:
+def build_executable_distribution(
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    *,
+    reuse_executables: bool = False,
+) -> tuple[Path, Path]:
     """Build and package the GUI and CLI one-file executables.
 
     Parameters
     ----------
     output_dir:
         Parent directory for executable distribution outputs.
+    reuse_executables:
+        Validate and package executables already present in the PyInstaller
+        output directory instead of rebuilding them. This is useful after
+        rebuilding only one entry point.
 
     Returns
     -------
@@ -328,24 +338,25 @@ def build_executable_distribution(output_dir: Path = DEFAULT_OUTPUT_DIR) -> tupl
     build_root = PROJECT_ROOT / "build" / "pyinstaller"
     pyinstaller_dist = build_root / "dist"
     work_dir = build_root / "work"
-    for path in (pyinstaller_dist, work_dir):
-        if path.exists():
-            shutil.rmtree(path)
-    pyinstaller_dist.mkdir(parents=True, exist_ok=True)
-    work_dir.mkdir(parents=True, exist_ok=True)
+    if not reuse_executables:
+        for path in (pyinstaller_dist, work_dir):
+            if path.exists():
+                shutil.rmtree(path)
+        pyinstaller_dist.mkdir(parents=True, exist_ok=True)
+        work_dir.mkdir(parents=True, exist_ok=True)
 
-    for spec_name in ("irae.spec", "irae-cli.spec"):
-        PyInstaller.__main__.run(
-            [
-                str(PROJECT_ROOT / "packaging" / spec_name),
-                "--noconfirm",
-                "--clean",
-                "--distpath",
-                str(pyinstaller_dist),
-                "--workpath",
-                str(work_dir / Path(spec_name).stem),
-            ]
-        )
+        for spec_name in ("irae.spec", "irae-cli.spec"):
+            PyInstaller.__main__.run(
+                [
+                    str(PROJECT_ROOT / "packaging" / spec_name),
+                    "--noconfirm",
+                    "--clean",
+                    "--distpath",
+                    str(pyinstaller_dist),
+                    "--workpath",
+                    str(work_dir / Path(spec_name).stem),
+                ]
+            )
     executable = pyinstaller_dist / "IRAE.exe"
     cli_executable = pyinstaller_dist / "irae-cli.exe"
     missing = [str(path) for path in (executable, cli_executable) if not path.is_file()]
@@ -395,6 +406,7 @@ def build_distribution(
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     *,
     mode: str = "all",
+    reuse_executables: bool = False,
 ) -> list[tuple[Path, Path]]:
     """Build requested source and executable distribution variants.
 
@@ -404,6 +416,8 @@ def build_distribution(
         Parent directory for versioned outputs.
     mode:
         ``"source"``, ``"executable"``, or ``"all"``.
+    reuse_executables:
+        Package existing PyInstaller outputs instead of rebuilding them.
 
     Returns
     -------
@@ -416,7 +430,7 @@ def build_distribution(
     if mode in {"source", "all"}:
         results.append(build_source_distribution(output_dir))
     if mode in {"executable", "all"}:
-        results.append(build_executable_distribution(output_dir))
+        results.append(build_executable_distribution(output_dir, reuse_executables=reuse_executables))
     return results
 
 
@@ -435,8 +449,17 @@ def main() -> None:
         default="all",
         help="Distribution variant to build. The default builds both variants.",
     )
+    parser.add_argument(
+        "--reuse-executables",
+        action="store_true",
+        help="Validate and package existing PyInstaller GUI and CLI executables.",
+    )
     args = parser.parse_args()
-    for package_dir, archive_path in build_distribution(args.output_dir, mode=args.mode):
+    for package_dir, archive_path in build_distribution(
+        args.output_dir,
+        mode=args.mode,
+        reuse_executables=args.reuse_executables,
+    ):
         print(f"Package: {package_dir}")
         print(f"Archive: {archive_path}")
 

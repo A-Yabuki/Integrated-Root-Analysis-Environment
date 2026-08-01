@@ -303,7 +303,9 @@ class MainWindow(QMainWindow):
         form = QFormLayout(self._training_box)
         self._training_model_combo = QComboBox()
         self._training_model_combo.addItem("DeepLabV3+", "deeplabv3+")
+        self._training_model_combo.addItem("U-Net", "unet")
         self._training_model_combo.addItem("ViT", "vit")
+        self._training_model_combo.currentIndexChanged.connect(self._training_model_changed)
         self._training_epochs_spin = QSpinBox()
         self._training_epochs_spin.setRange(2, 10_000)
         self._training_epochs_spin.setValue(50)
@@ -1942,6 +1944,16 @@ class MainWindow(QMainWindow):
             self._training_settings = settings
             self._training_log.appendPlainText(tr("training_settings_updated", model=self._training_model_combo.currentText()))
             self._logger.info(f"Updated training settings: {self._training_settings}")
+
+    def _training_model_changed(self) -> None:
+        """Replace architecture options with defaults for the selected model."""
+        model_name = str(self._training_model_combo.currentData())
+        try:
+            from rootstats.ml.run.builder import complete_model_architecture
+
+            self._training_settings["architecture"] = complete_model_architecture(model_name, {})
+        except Exception as exc:
+            self._logger.error(f"Could not initialize {model_name} architecture settings", exc)
 
     def _edit_training_preprocessing(self) -> None:
         """Open the ordered deterministic preprocessing editor."""

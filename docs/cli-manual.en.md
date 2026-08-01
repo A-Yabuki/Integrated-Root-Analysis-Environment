@@ -159,6 +159,8 @@ Relative image and label directories are resolved against the project JSON locat
 
 Omitted fields use the same recommended defaults as the GUI. The defaults are DeepLabV3+, CLAHE on the Lab luminance channel, AdamW, and CosineAnnealingLR. Set `scheduler` to `null` to disable scheduling.
 
+`model.name` accepts `deeplabv3+`, `unet`, or `vit`. Standard U-Net architecture options are `base_channels` (default `64`), `depth` (default `4`), `normalization` (default `none`), and `activation` (default `relu`).
+
 `runtime.device` accepts `auto`, `cpu`, `cuda`, or `cuda:<ID>`. Multiple values in `gpu_ids` enable DataParallel multi-GPU training. GPU IDs are ignored in CPU mode.
 
 `data.group_pattern` prevents images from the same group from being divided between training and validation. If fewer than two independent groups are found, IRAE uses a deterministic image-level split.

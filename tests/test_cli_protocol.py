@@ -106,6 +106,8 @@ def test_train_parser_accepts_non_interactive_runtime_options(monkeypatch) -> No
             "training",
             "--epochs",
             "20",
+            "--model-name",
+            "unet",
             "--device",
             "cuda",
             "--gpu-ids",
@@ -122,6 +124,7 @@ def test_train_parser_accepts_non_interactive_runtime_options(monkeypatch) -> No
     assert exit_code == ExitCode.SUCCESS
     assert captured["command"] == "train"
     assert captured["parameters"]["epochs"] == 20
+    assert captured["parameters"]["model_name"] == "unet"
     assert captured["parameters"]["gpu_ids"] == [0, 1]
     assert captured["parameters"]["batch_size"] == 8
 

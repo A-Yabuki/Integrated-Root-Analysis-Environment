@@ -51,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--output-dir")
     train.add_argument("--epochs", type=int)
     train.add_argument("--resume-checkpoint")
-    train.add_argument("--model-name", choices=("deeplabv3+", "vit"))
+    train.add_argument("--model-name", choices=("deeplabv3+", "unet", "vit"))
     train.add_argument("--device")
     train.add_argument("--gpu-ids", nargs="+", type=int)
     train.add_argument("--batch-size", type=int)
