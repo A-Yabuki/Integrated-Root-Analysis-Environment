@@ -302,7 +302,7 @@ Open **Tools > Image registration** to create and export registered images indep
 
 ### 9.1 Crop
 
-Open **Tools > Crop** to crop images. Preserve source images and write cropped results into a separate folder.
+Open **Tools > Crop** to crop images. Preserve source images and write cropped results into a separate folder. Enable **Pad image edges** to add reflection padding at incomplete edges. Disable it to keep every output at the requested size by overlapping the final crop on each axis with the preceding crop. Without padding, the source image must be at least as large as the crop size.
 
 ### 9.2 Script plugins
 

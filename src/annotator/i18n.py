@@ -18,6 +18,10 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "crop_source": "入力フォルダ",
         "crop_destination": "出力フォルダ",
         "crop_size": "クロップサイズ",
+        "crop_padding": "パディングを使用",
+        "crop_padding_tooltip": (
+            "有効時は画像端を反射パディングします。無効時は出力サイズを維持するため、端部のクロップを重複させます。"
+        ),
         "run": "実行",
         "select_directory": "フォルダを選択",
         "crop_invalid_source": "有効な入力フォルダを指定してください。",
@@ -532,6 +536,10 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "crop_source": "Source folder",
         "crop_destination": "Destination folder",
         "crop_size": "Crop size",
+        "crop_padding": "Pad image edges",
+        "crop_padding_tooltip": (
+            "When enabled, image edges are reflection-padded. When disabled, trailing crops overlap to preserve the output size."
+        ),
         "run": "Run",
         "select_directory": "Select directory",
         "crop_invalid_source": "Select a valid source folder.",

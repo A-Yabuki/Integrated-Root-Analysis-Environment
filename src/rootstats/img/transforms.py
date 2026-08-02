@@ -70,75 +70,95 @@ def fit(src: npt.NDArray[np.uint8], base: npt.NDArray[np.uint8]) -> tuple[npt.ND
     return dst, (int(dy), int(dx))
 
 
-def crop(src: npt.NDArray[np.uint8], crop_height: int, crop_width: int) -> list[npt.NDArray[np.uint8]]:
-    """
-    Subdivide an image to a specified size
+def chunk(
+    src: npt.NDArray,
+    height: int,
+    width: int,
+    *,
+    padding: bool = True,
+) -> npt.NDArray:
+    """Split an image into fixed-size chunks.
+
+    With padding enabled, reflection padding is added symmetrically so that
+    every source pixel is covered by non-overlapping chunks. Without padding,
+    the final chunk on each axis is aligned to the image edge. This preserves
+    the requested chunk size by overlapping only the trailing region.
 
     Parameters
     ----------
-    src: npt.NDArray[np.uint8] 2D or 3D
-    crop_height: int
-        Height of each subdivided image.
-    crop_width: int
-        Width of each subdivided image.
+    src:
+        Input image with height and width as its first two dimensions.
+    height:
+        Height of each chunk in pixels.
+    width:
+        Width of each chunk in pixels.
+    padding:
+        Whether to reflect-pad dimensions that are not evenly divisible by
+        the chunk size. When ``False``, trailing chunks overlap earlier ones.
 
     Returns
     -------
-    dst: list(npt.NDArray[np.uint8])
+    numpy.ndarray
+        Chunk grid with shape ``[rows, columns, height, width, ...]``.
+
+    Raises
+    ------
+    ValueError
+        If dimensions are invalid, or a chunk is larger than the source while
+        padding is disabled.
     """
+    source = np.asarray(src)
+    if source.ndim < 2 or source.shape[0] < 1 or source.shape[1] < 1:
+        raise ValueError("src must have non-empty height and width dimensions")
+    if height < 1 or width < 1:
+        raise ValueError("Chunk height and width must be at least one.")
 
-    height, width = src.shape[:2]
-    crop_pos_vertical = range(crop_height, height, crop_height)
-    crop_pos_horizontal = range(crop_width, width, crop_width)
-    cropped_srcs = np.split(src, crop_pos_vertical, axis=0)
-    dst = itertools.chain.from_iterable([np.split(cropped_image, crop_pos_horizontal, axis=1) for cropped_image in cropped_srcs])
-    return dst
-
-
-def chunk(src: npt.NDArray[np.uint8], height: int, width: int) -> npt.NDArray[np.uint8]:
-    """
-    Split an image into chunks of specified size with padding if necessary.
-
-    Parameters
-    ----------
-    src: npt.NDArray[np.uint8]
-        Input image (grayscale or color)
-    height: int
-        Height of each chunk
-    width: int
-        Width of each chunk
-
-    Returns
-    -------
-    npt.NDArray[np.uint8]
-        For grayscale images: array with shape (num_chunks_y, num_chunks_x, height, width)
-        For color images: array with shape (num_chunks_y, num_chunks_x, height, width, 3)
-    """
-    # Get image dimensions
-    img_h, img_w = src.shape[:2]
-    channels = 0 if len(src.shape) == 2 else src.shape[2]
-
-    # Calculate padding needed to make image divisible by chunk size
-    pad_h = (height - (img_h % height)) % height
-    pad_w = (width - (img_w % width)) % width
-
-    # Add padding symmetrically
-    if pad_h > 0 or pad_w > 0:
-        top = pad_h // 2
-        bottom = pad_h - top
-        left = pad_w // 2
-        right = pad_w - left
-        src = cv2.copyMakeBorder(src, top, bottom, left, right, borderType=cv2.BORDER_REFLECT)
-
-    # Calculate number of chunks in each direction
-    num_chunks_y = src.shape[0] // height
-    num_chunks_x = src.shape[1] // width
-
-    # Reshape into chunks
-    if channels == 0:
-        return src.reshape(num_chunks_y, num_chunks_x, height, width)
+    image_height, image_width = source.shape[:2]
+    if padding:
+        pad_height = (height - (image_height % height)) % height
+        pad_width = (width - (image_width % width)) % width
+        if pad_height or pad_width:
+            top = pad_height // 2
+            bottom = pad_height - top
+            left = pad_width // 2
+            right = pad_width - left
+            source = cv2.copyMakeBorder(source, top, bottom, left, right, borderType=cv2.BORDER_REFLECT)
+        vertical_positions = range(0, source.shape[0], height)
+        horizontal_positions = range(0, source.shape[1], width)
     else:
-        return src.reshape(num_chunks_y, num_chunks_x, height, width, channels)
+        if image_height < height or image_width < width:
+            raise ValueError("Chunk size cannot exceed the source image size when padding is disabled.")
+        vertical_positions = _trailing_overlap_positions(image_height, height)
+        horizontal_positions = _trailing_overlap_positions(image_width, width)
+
+    rows = [
+        np.stack([source[y : y + height, x : x + width] for x in horizontal_positions], axis=0)
+        for y in vertical_positions
+    ]
+    return np.stack(rows, axis=0)
+
+
+def _trailing_overlap_positions(length: int, chunk_size: int) -> list[int]:
+    """Return fixed-size crop origins including an edge-aligned final origin.
+
+    Parameters
+    ----------
+    length:
+        Source length along one image axis.
+    chunk_size:
+        Requested crop length along that axis.
+
+    Returns
+    -------
+    list[int]
+        Increasing origins. The final origin is always
+        ``length - chunk_size`` and is added only when needed.
+    """
+    positions = list(range(0, length - chunk_size + 1, chunk_size))
+    trailing_position = length - chunk_size
+    if positions[-1] != trailing_position:
+        positions.append(trailing_position)
+    return positions
 
 
 def b_spline_transform(src: npt.NDArray[np.uint8], displacement_field: npt.NDArray[np.uint8], order: int = 3) -> npt.NDArray[np.uint8]:
