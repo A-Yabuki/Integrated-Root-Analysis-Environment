@@ -1,6 +1,6 @@
 import glob
 
-from .path import hasext, isfile
+from rootstats.utils.path import hasext, isfile
 
 
 def get_subdirectories(path: str, recursive: bool = False) -> list[str]:

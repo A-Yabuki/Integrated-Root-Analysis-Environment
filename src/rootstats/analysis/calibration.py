@@ -6,9 +6,8 @@ from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
+from rootstats.analysis.core import SpatialCalibration
 from rootstats.img.meta import ImageMeta, get_dpi
-
-from .core import SpatialCalibration
 
 
 @dataclass(frozen=True)

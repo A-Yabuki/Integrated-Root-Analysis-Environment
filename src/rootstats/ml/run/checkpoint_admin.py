@@ -192,7 +192,7 @@ class TrainingCheckpointAdmin:
         start_epoch, end_epoch = self.absolute_epoch_range(run_epoch_index)
         metrics: dict[str, float] = {}
         if v_result.evaluation is not None:
-            from .training_hooks import segmentation_progress_metrics
+            from rootstats.ml.run.training_hooks import segmentation_progress_metrics
 
             metrics = segmentation_progress_metrics(v_result.evaluation)
         return TrainingResult(

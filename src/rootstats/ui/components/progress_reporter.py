@@ -4,7 +4,7 @@ import typing
 
 import tqdm
 
-from .progress_bar_wrapper import ProgressBarWrapper
+from rootstats.ui.components.progress_bar_wrapper import ProgressBarWrapper
 
 
 class AbstractProgressReporter(abc.ABC, contextlib.ContextDecorator):

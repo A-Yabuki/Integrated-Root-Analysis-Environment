@@ -10,8 +10,8 @@ from typing import Callable, Literal
 
 import torch
 
-from ..container.meta import EarlyStopSetting
-from .trainer import IntermediateValidationResult, StopToken, Trainer
+from rootstats.ml.container.meta import EarlyStopSetting
+from rootstats.ml.run.trainer import IntermediateValidationResult, StopToken, Trainer
 
 
 @dataclass

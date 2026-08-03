@@ -22,11 +22,11 @@ import torch
 from torch import nn, optim
 from torch.utils.data import DataLoader
 
-from ..utils.functions import release_gpu_cache
-from ..utils.weights import init_weight
+from rootstats.ml.utils.functions import release_gpu_cache
+from rootstats.ml.utils.weights import init_weight
 
 if TYPE_CHECKING:
-    from .segmentation_analysis import SegmentationEvaluationResult
+    from rootstats.ml.run.segmentation_analysis import SegmentationEvaluationResult
 
 
 class TrainingEventType(IntEnum):

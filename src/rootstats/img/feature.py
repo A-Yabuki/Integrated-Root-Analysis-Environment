@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
-from . import cv2ext
+from rootstats.img import cv2ext
 
 
 def detect_edges(gray: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:

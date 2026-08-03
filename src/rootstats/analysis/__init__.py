@@ -1,8 +1,8 @@
 """UI-independent analysis profiles for segmentation masks."""
 
-from .calibration import ImageDpiCalibration, calibration_from_dpi, calibration_from_image_dpi
-from .core import AnalysisProvider, AnalysisRecord, AnalysisRegistry, SpatialCalibration
-from .fine_root import (
+from rootstats.analysis.calibration import ImageDpiCalibration, calibration_from_dpi, calibration_from_image_dpi
+from rootstats.analysis.core import AnalysisProvider, AnalysisRecord, AnalysisRegistry, SpatialCalibration
+from rootstats.analysis.fine_root import (
     FineRootAnalysisProvider,
     FineRootAnalysisResult,
     FineRootImageMetrics,
@@ -10,8 +10,8 @@ from .fine_root import (
     parse_capture_time,
     parse_group,
 )
-from .io import write_analysis_metadata
-from .segmentation import SegmentationAreaAnalysisProvider
+from rootstats.analysis.io import write_analysis_metadata
+from rootstats.analysis.segmentation import SegmentationAreaAnalysisProvider
 
 
 def create_default_registry() -> AnalysisRegistry:

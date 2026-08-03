@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsS
 
 from rootstats.ui.components.graphics import CustomGraphicsItemGroup
 from rootstats.ui.components.shortcut import ShortcutManager
-from .image_viewer import ImageViewer
+from rootstats.ui.widgets.image_viewer import ImageViewer
 
 
 class LabelingWidget(ImageViewer):

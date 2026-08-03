@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
-from . import morphology
+from rootstats.img import morphology
 
 
 def calc_area(src: npt.NDArray[np.uint8], color: npt.NDArray[np.uint8] | tuple[int, int, int]) -> float:

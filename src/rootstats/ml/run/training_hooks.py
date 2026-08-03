@@ -7,18 +7,17 @@ from typing import Literal
 
 from torch import nn
 
-from rootstats.utils.transfer import DataPublisher, Packet, PacketData, PacketHeader
-
-from ..container.data import MLClass
-from ..container.meta import (
+from rootstats.ml.container.data import MLClass
+from rootstats.ml.container.meta import (
     CheckpointSavePolicy,
     CheckpointSetting,
     TrainingMeta,
     TrainingMonitorMetric,
 )
-from .checkpoint_admin import TrainingCheckpointAdmin
-from .segmentation_analysis import SegmentationEvaluationResult, evaluate_indexed_segmentation_pairs
-from .trainer import IntermediateTrainingResult, IntermediateValidationResult, Trainer, TrainingEventType
+from rootstats.ml.run.checkpoint_admin import TrainingCheckpointAdmin
+from rootstats.ml.run.segmentation_analysis import SegmentationEvaluationResult, evaluate_indexed_segmentation_pairs
+from rootstats.ml.run.trainer import IntermediateTrainingResult, IntermediateValidationResult, Trainer, TrainingEventType
+from rootstats.utils.transfer import DataPublisher, Packet, PacketData, PacketHeader
 
 
 def training_monitor_mode(metric: TrainingMonitorMetric) -> Literal["min", "max"]:
