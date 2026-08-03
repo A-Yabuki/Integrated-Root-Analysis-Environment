@@ -42,6 +42,8 @@ from rootstats.ml.container.data import (
     SupervisedMLData,
 )
 from rootstats.ml.container.meta import (
+    CheckpointSavePolicy,
+    CheckpointSetting,
     EarlyStopSetting,
     ImageInput,
     ImageStatistics,
@@ -54,6 +56,7 @@ from rootstats.ml.container.meta import (
     SchedulerSetting,
     TaskKind,
     TrainingMeta,
+    TrainingMonitorMetric,
     TrainingType,
 )
 from rootstats.ml.modules.deeplabv3plus import DeepLabV3Plus
@@ -264,6 +267,7 @@ class DatasetBundle:
     transform: MLTransform
     validation_transform: MLTransform
     setting: InputSetting
+    partition_class_counts: tuple[np.ndarray, ...]
 
 
 class InputDataManager:
@@ -446,6 +450,7 @@ class InputDataManager:
         )
 
         datasets = []
+        partition_class_counts = []
         for partition_index, sample_indices in enumerate(partitions):
             transform = training_transform if partition_index == 0 and for_train else validation_transform
             subset = MLDataset([loaded_data[index] for index in sample_indices], transform)
@@ -460,6 +465,9 @@ class InputDataManager:
                 loader_kwargs["persistent_workers"] = True
             loader = torch.utils.data.DataLoader(subset, **loader_kwargs)
             datasets.append(loader)
+            partition_class_counts.append(
+                np.sum([loaded[index][4] for index in sample_indices], axis=0, dtype=np.int64)
+            )
 
         input_setting = InputSetting(
             input_data=ImageInput(len(self._datasrc), image_meta.size, image_meta.channels, image_meta.color_space, image_meta.dpi),
@@ -473,7 +481,13 @@ class InputDataManager:
             preprocessing=preprocessing_pipeline.config,
         )
 
-        return DatasetBundle(datasets, training_transform, validation_transform, input_setting)
+        return DatasetBundle(
+            datasets,
+            training_transform,
+            validation_transform,
+            input_setting,
+            tuple(partition_class_counts),
+        )
 
 
 class TrainingConfig:
@@ -528,6 +542,9 @@ class TrainingConfig:
         enable_earlystop: bool = False,
         earlystop_patience: int = 5,
         earlystop_delta: float = 0.0,
+        checkpoint_save_policy: CheckpointSavePolicy | str = CheckpointSavePolicy.best,
+        checkpoint_monitor: TrainingMonitorMetric | str = TrainingMonitorMetric.mean_iou,
+        checkpoint_class_value: int | None = None,
         use_cache: bool = False,
         cache_dir: Path = Path("./tmp"),
         device: str = "cpu",
@@ -560,6 +577,8 @@ class TrainingConfig:
             Optional learning-rate scheduler identifier and options.
         enable_earlystop, earlystop_patience, earlystop_delta:
             Early-stopping configuration.
+        checkpoint_save_policy, checkpoint_monitor, checkpoint_class_value:
+            Checkpoint persistence and model-selection configuration.
         use_cache, cache_dir:
             Whether and where to cache loaded data.
         device:
@@ -584,6 +603,11 @@ class TrainingConfig:
         optimizer_setting = OptimizerSetting(optimizer_method, optimizer_options, scheduler_setting)
         loss_setting = LossSetting(loss_method, loss_options)
         early_stop_setting = EarlyStopSetting(enable_earlystop, earlystop_patience, earlystop_delta)
+        checkpoint_setting = CheckpointSetting(
+            CheckpointSavePolicy(checkpoint_save_policy),
+            TrainingMonitorMetric(checkpoint_monitor),
+            checkpoint_class_value,
+        )
         checkpoint_admin = TrainingCheckpointAdmin(out_dir, device=device, training_type=training_type, training_genre=training_genre)
 
         return cls(
@@ -601,7 +625,12 @@ class TrainingConfig:
                     ),
                 ),
                 model=model_setting,
-                parameters=ParameterSetting(optimizer=optimizer_setting, lossfun=loss_setting, early_stop=early_stop_setting),
+                parameters=ParameterSetting(
+                    optimizer=optimizer_setting,
+                    lossfun=loss_setting,
+                    early_stop=early_stop_setting,
+                    checkpoint=checkpoint_setting,
+                ),
                 result=None,
                 last_update_time=datetime.now(),
             ),
@@ -745,6 +774,29 @@ class TrainingConfig:
             delta=delta,
         )
 
+    def set_checkpoint_setting(
+        self,
+        save_policy: CheckpointSavePolicy | str = CheckpointSavePolicy.best,
+        monitor: TrainingMonitorMetric | str = TrainingMonitorMetric.mean_iou,
+        class_value: int | None = None,
+    ) -> None:
+        """Replace checkpoint persistence and model-selection settings.
+
+        Parameters
+        ----------
+        save_policy:
+            Save every epoch or only newly best epochs.
+        monitor:
+            Validation value used for ranking and early stopping.
+        class_value:
+            Project class value required by class-specific monitors.
+        """
+        self.meta.parameters.checkpoint = CheckpointSetting(
+            CheckpointSavePolicy(save_policy),
+            TrainingMonitorMetric(monitor),
+            class_value,
+        )
+
     def set_subscribers(self, subscribers: Iterable[DataSubscriber] | None) -> None:
         """
         Replace progress report subscribers.
@@ -825,6 +877,23 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
     bundle.setting.options = input_options
     config.meta.input = bundle.setting
 
+    checkpoint_setting = config.meta.parameters.checkpoint
+    if checkpoint_setting.monitor in (TrainingMonitorMetric.class_iou, TrainingMonitorMetric.class_f1):
+        class_index = next(
+            (
+                index
+                for index, item in enumerate(config.meta.input.classes)
+                if item.value == checkpoint_setting.class_value
+            ),
+            None,
+        )
+        if class_index is None:
+            raise ValueError("The selected checkpoint-monitor class is not an active training class.")
+        if int(bundle.partition_class_counts[1][class_index]) <= 0:
+            raise ValueError(
+                f"Class {checkpoint_setting.class_value} is not present in the validation data."
+            )
+
     device = resolve_compute_device(config.meta.device, config.gpu_ids)
     config.meta.device = str(device)
     construction_setting = config.meta.model
@@ -849,7 +918,16 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
     trainer.setup(model, lossfn, optimizer, scheduler, device=device)
     hooks = StandardTrainingTrainerHooks(config.checkpoint_admin, config.publisher, config.meta.input.classes, training_meta=config.meta)
     hooks.attach(trainer)
-    runner_cnf = TrainingRunnerConfig(trainer, bundle.datasets[0], bundle.datasets[1], StopToken(), config.meta.parameters.early_stop)
+    runner_cnf = TrainingRunnerConfig(
+        trainer=trainer,
+        training_dataloader=bundle.datasets[0],
+        validation_dataloader=bundle.datasets[1],
+        stop_token=StopToken(),
+        early_stop_setting=config.meta.parameters.early_stop,
+        validation_evaluator=hooks.evaluate_validation,
+        monitor_mode=hooks.monitor_mode,
+        initial_best_score=hooks.initial_best_score,
+    )
 
     runner = TrainingRunner(runner_cnf)
     return TrainingRunBundle(runner, hooks)
@@ -1042,6 +1120,9 @@ def recommended_semantic_segmentation_training_settings(model_name: str = "deepl
         "enable_earlystop": True,
         "earlystop_patience": 10,
         "earlystop_delta": 0.0,
+        "checkpoint_save_policy": CheckpointSavePolicy.best.value,
+        "checkpoint_monitor": TrainingMonitorMetric.mean_iou.value,
+        "checkpoint_class_value": None,
     }
 
 

@@ -248,11 +248,15 @@ RootStats CheckpointのZIPを選択します。画面には次が表示されま
 
 DeepLabV3+ではBackbone、ASPP／KSASPP、正規化層、活性化関数などを設定できます。U-Netでは基底チャンネル数、深さ、正規化層、活性化関数を設定できます。既定のU-Netは、64基底チャンネル、4段のEncoder／Decoder、正規化なし、ReLUを使用する標準構造です。共通設定として、バッチサイズ、CPU／GPU、複数GPU、Optimizer、学習率、Weight decay、Scheduler、Early stoppingを設定できます。
 
+Checkpointは「毎epoch保存」または「監視指標が改善した場合のみ保存」を選択できます。監視指標にはMean IoU、Macro F1、Pixel Accuracy、Validation Loss、指定クラスのIoU／F1を使用できます。既定はMean IoUで、Early stoppingも同じ監視指標に従います。
+
 初めて使用する場合は推奨初期値を変更せず、バッチサイズと演算デバイスだけを確認してください。GPUメモリ不足時はバッチサイズを小さくします。
 
 ### 7.5 訓練結果
 
-訓練中は訓練損失・検証損失のグラフが更新されます。実行フォルダにはCheckpointと`training_progress.csv`が保存されます。
+「損失」グラフには訓練損失と検証損失が表示されます。「検証指標」ではPixel Accuracy、Mean IoU、Macro F1、または選択クラスのPrecision、Recall、F1、IoUを確認できます。画面はパーセント表示ですが、`training_progress.csv`とCheckpointメタ情報には0～1の比率で保存されます。
+
+グラフ上部には推奨Checkpoint、epoch、監視指標、スコアが表示されます。毎epoch保存する場合も、その中から最良のCheckpointを確認できます。`training_progress.csv`には集約・クラス別指標、選択スコア、保存先も記録されます。
 
 「モデル構造を表示」では一般向けの階層表示を確認できます。高度な外部利用が必要な場合のみ、ONNXまたはTensorBoardイベント形式で出力してください。
 

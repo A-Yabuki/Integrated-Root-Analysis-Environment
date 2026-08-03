@@ -345,8 +345,42 @@ class MainWindow(QMainWindow):
             self._training_progress_box,
             columns=("Epoch", "T_Loss", "V_Loss"),
         )
+        self._training_metrics_chart = OnlineLineChart(
+            tr("epochs"),
+            tr("percent"),
+            tr("validation_metrics"),
+            y_range=(0.0, 100.0),
+            value_scale=100.0,
+        )
+        self._training_metrics_graph = GraphViewer(
+            self._training_progress_notifier,
+            self._training_metrics_chart,
+            self._training_progress_box,
+            columns=("Epoch", "V_MeanIoU", "V_MacroF1", "V_Accuracy"),
+        )
+        self._training_metric_scope = QComboBox()
+        self._training_metric_scope.addItem(tr("aggregate_metrics"), "aggregate")
+        self._training_metric_scope.addItem(tr("class_metrics"), "class")
+        self._training_metric_class = QComboBox()
+        self._training_metric_scope.currentIndexChanged.connect(self._update_training_metric_graph)
+        self._training_metric_class.currentIndexChanged.connect(self._update_training_metric_graph)
+        self._training_recommended_checkpoint = QLabel(tr("recommended_checkpoint_none"))
+        self._training_progress_notifier.updated.connect(self._on_training_progress)
+        metrics_page = QWidget()
+        metrics_layout = QVBoxLayout(metrics_page)
+        metric_filters = QHBoxLayout()
+        metric_filters.addWidget(self._training_metric_scope)
+        metric_filters.addWidget(self._training_metric_class)
+        metric_filters.addStretch(1)
+        metrics_layout.addLayout(metric_filters)
+        metrics_layout.addWidget(self._training_metrics_graph)
+        self._training_progress_tabs = QTabWidget()
+        self._training_progress_tabs.addTab(self._training_graph, tr("loss"))
+        self._training_progress_tabs.addTab(metrics_page, tr("validation_metrics"))
+        self._update_training_metric_graph()
         progress_layout = QVBoxLayout(self._training_progress_box)
-        progress_layout.addWidget(self._training_graph)
+        progress_layout.addWidget(self._training_recommended_checkpoint)
+        progress_layout.addWidget(self._training_progress_tabs)
         layout.addWidget(self._training_box)
         layout.addWidget(self._training_details_button)
         layout.addWidget(self._training_start_button)
@@ -1381,6 +1415,7 @@ class MainWindow(QMainWindow):
         self._reset_analysis_result()
         self._invalidate_analysis_registration()
         self._populate_class_list()
+        self._refresh_training_metric_classes()
         self._canvas.set_background_value(self._project.background_value())
         self._populate_file_list()
         self._update_progress_label()
@@ -1937,13 +1972,76 @@ class MainWindow(QMainWindow):
     def _edit_training_model_settings(self) -> None:
         """Open advanced settings for the selected training model."""
         model_name = str(self._training_model_combo.currentData())
-        dialog = ModelSettingsDialog(model_name, self._training_settings, self)
+        classes = (
+            [(item.value, item.name) for item in self._project.classes if not item.ignore]
+            if self._project is not None
+            else []
+        )
+        dialog = ModelSettingsDialog(model_name, self._training_settings, self, classes=classes)
         if dialog.exec() == dialog.DialogCode.Accepted:
             settings = dialog.settings()
             settings["preprocessing"] = self._training_settings["preprocessing"]
             self._training_settings = settings
             self._training_log.appendPlainText(tr("training_settings_updated", model=self._training_model_combo.currentText()))
             self._logger.info(f"Updated training settings: {self._training_settings}")
+
+    def _refresh_training_metric_classes(self) -> None:
+        """Populate the progress class selector from the active project."""
+        selected = self._training_metric_class.currentData()
+        self._training_metric_class.blockSignals(True)
+        self._training_metric_class.clear()
+        if self._project is not None:
+            for item in self._project.classes:
+                if not item.ignore:
+                    self._training_metric_class.addItem(item.name, item.value)
+        if selected is not None:
+            self._training_metric_class.setCurrentIndex(
+                max(0, self._training_metric_class.findData(selected))
+            )
+        self._training_metric_class.blockSignals(False)
+        self._update_training_metric_graph()
+
+    def _update_training_metric_graph(self) -> None:
+        """Switch between aggregate and selected-class validation series."""
+        class_view = self._training_metric_scope.currentData() == "class"
+        self._training_metric_class.setVisible(class_view)
+        if class_view and self._training_metric_class.currentData() is not None:
+            class_value = int(self._training_metric_class.currentData())
+            prefix = f"V_Class_{class_value}"
+            columns = (
+                "Epoch",
+                f"{prefix}_IoU",
+                f"{prefix}_F1",
+                f"{prefix}_Precision",
+                f"{prefix}_Recall",
+            )
+        else:
+            columns = ("Epoch", "V_MeanIoU", "V_MacroF1", "V_Accuracy")
+        self._training_metrics_graph.set_columns(columns)
+
+    def _reset_training_progress(self) -> None:
+        """Clear charts and checkpoint recommendation before a new run."""
+        self._training_graph.clear()
+        self._training_metrics_graph.clear()
+        self._training_recommended_checkpoint.setText(tr("recommended_checkpoint_none"))
+
+    def _on_training_progress(self, packet: Any) -> None:
+        """Update the live recommended-checkpoint summary from a progress packet."""
+        data = packet.data.data
+        if not isinstance(data, dict) or not data.get("NewBest") or not data.get("CheckpointPath"):
+            return
+        monitor = str(data.get("SelectionMetric", ""))
+        score = float(data.get("SelectionScore", 0.0))
+        score_text = f"{score:.6f}" if monitor == "validation_loss" else f"{score * 100:.2f}%"
+        self._training_recommended_checkpoint.setText(
+            tr(
+                "recommended_checkpoint",
+                path=Path(str(data["CheckpointPath"])).name,
+                epoch=data.get("Epoch", "-"),
+                metric=tr(f"monitor_{monitor}"),
+                score=score_text,
+            )
+        )
 
     def _training_model_changed(self) -> None:
         """Replace architecture options with defaults for the selected model."""
@@ -2118,6 +2216,7 @@ class MainWindow(QMainWindow):
             output_dir = self._base_dir / "models" / datetime.now().strftime("%Y%m%d-%H%M%S")
             output_dir.mkdir(parents=True, exist_ok=True)
             self._training_progress_csv = output_dir / "training_progress.csv"
+            self._reset_training_progress()
             config = TrainingConfig.create_new(
                 TrainingType.classification,
                 TaskKind.semantic_segmentation,
@@ -2132,6 +2231,10 @@ class MainWindow(QMainWindow):
                 scheduler_options=dict(self._training_settings["scheduler_options"]),
                 enable_earlystop=self._training_settings["enable_earlystop"],
                 earlystop_patience=self._training_settings["earlystop_patience"],
+                earlystop_delta=self._training_settings["earlystop_delta"],
+                checkpoint_save_policy=self._training_settings["checkpoint_save_policy"],
+                checkpoint_monitor=self._training_settings["checkpoint_monitor"],
+                checkpoint_class_value=self._training_settings["checkpoint_class_value"],
                 device=self._training_settings["device"],
                 gpu_ids=self._training_settings["gpu_ids"],
                 batch_size=self._training_settings["batch_size"],
@@ -2229,6 +2332,9 @@ class MainWindow(QMainWindow):
                 "enable_earlystop": True,
                 "earlystop_patience": 10,
                 "earlystop_delta": 0.0,
+                "checkpoint_save_policy": "best",
+                "checkpoint_monitor": "mean_iou",
+                "checkpoint_class_value": None,
             }
 
     def _run_model_evaluation(self) -> None:

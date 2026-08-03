@@ -6,7 +6,7 @@ describe input data, model architecture, optimizer/loss settings, and run result
 All dataclasses are validated at runtime via :func:`~rootstats.utils.deco.validate_dataclass`.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum, auto
 from typing import Any
@@ -26,6 +26,24 @@ class TaskKind(StrEnum):
     """Task-specific kind within a :class:`TrainingType`."""
 
     semantic_segmentation = auto()
+
+
+class CheckpointSavePolicy(StrEnum):
+    """Policy controlling when training checkpoints are persisted."""
+
+    every_epoch = auto()
+    best = auto()
+
+
+class TrainingMonitorMetric(StrEnum):
+    """Validation value used for checkpoint selection and early stopping."""
+
+    validation_loss = auto()
+    mean_iou = auto()
+    macro_f1 = auto()
+    pixel_accuracy = auto()
+    class_iou = auto()
+    class_f1 = auto()
 
 
 @validate_dataclass
@@ -169,12 +187,33 @@ class ModelSetting:
 
 @validate_dataclass
 @dataclass
+class CheckpointSetting:
+    """Checkpoint persistence and model-selection configuration.
+
+    Parameters
+    ----------
+    save_policy:
+        Save every epoch or only when the monitored validation value improves.
+    monitor:
+        Validation value used to rank checkpoints and drive early stopping.
+    class_value:
+        Project class value required by class-specific monitor metrics.
+    """
+
+    save_policy: CheckpointSavePolicy = CheckpointSavePolicy.best
+    monitor: TrainingMonitorMetric = TrainingMonitorMetric.mean_iou
+    class_value: int | None = None
+
+
+@validate_dataclass
+@dataclass
 class ParameterSetting:
-    """Grouped optimizer, loss, and early-stop configuration."""
+    """Grouped optimizer, loss, early-stop, and checkpoint configuration."""
 
     optimizer: OptimizerSetting
     lossfun: LossSetting
     early_stop: EarlyStopSetting
+    checkpoint: CheckpointSetting = field(default_factory=CheckpointSetting)
 
 
 @validate_dataclass
@@ -233,3 +272,8 @@ class TrainingResult:
     end_epoch: int
     final_loss: float
     final_valloss: float
+    metrics: dict[str, float] = field(default_factory=dict)
+    selection_metric: str = ""
+    selection_score: float | None = None
+    selection_class_value: int | None = None
+    checkpoint_reason: str = ""

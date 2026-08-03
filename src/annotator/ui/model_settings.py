@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from PySide6.QtCore import Qt
@@ -38,9 +39,19 @@ class ModelSettingsDialog(QDialog):
         Current architecture, runtime, and optimization values.
     parent:
         Optional owning Qt widget.
+    classes:
+        Active ``(class_value, class_name)`` pairs available to class-specific
+        checkpoint monitors.
     """
 
-    def __init__(self, model_name: str, settings: dict[str, Any], parent=None) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        settings: dict[str, Any],
+        parent=None,
+        *,
+        classes: Sequence[tuple[int, str]] = (),
+    ) -> None:
         super().__init__(parent)
         self._model_name = model_name
         self.setModal(True)
@@ -174,6 +185,7 @@ class ModelSettingsDialog(QDialog):
         self._early_stop_patience = QSpinBox()
         self._early_stop_patience.setRange(1, 10_000)
         self._early_stop_patience.setValue(int(settings.get("earlystop_patience", 10)))
+        self._early_stop_delta = self._decimal_spin(0.0, 1.0, float(settings.get("earlystop_delta", 0.0)))
         self._optimizer.currentIndexChanged.connect(self._update_optimizer_fields)
         self._scheduler.currentIndexChanged.connect(self._update_scheduler_fields)
         optimization_form.addRow(tr("optimizer"), self._optimizer)
@@ -190,10 +202,50 @@ class ModelSettingsDialog(QDialog):
         optimization_form.addRow(self._scheduler_tmax_caption, self._scheduler_tmax)
         optimization_form.addRow(tr("early_stopping"), self._early_stop)
         optimization_form.addRow(tr("early_stop_patience"), self._early_stop_patience)
+        optimization_form.addRow(tr("early_stop_delta"), self._early_stop_delta)
         self._update_optimizer_fields()
         self._update_scheduler_fields()
         self._apply_tooltips()
         layout.addWidget(optimization_box)
+
+        checkpoint_box = QGroupBox(tr("checkpoint_settings"))
+        checkpoint_form = QFormLayout(checkpoint_box)
+        self._checkpoint_policy = QComboBox()
+        self._checkpoint_policy.addItem(tr("checkpoint_best_only"), "best")
+        self._checkpoint_policy.addItem(tr("checkpoint_every_epoch"), "every_epoch")
+        self._checkpoint_policy.setCurrentIndex(
+            max(0, self._checkpoint_policy.findData(settings.get("checkpoint_save_policy", "best")))
+        )
+        self._checkpoint_monitor = QComboBox()
+        for key, value in (
+            ("monitor_mean_iou", "mean_iou"),
+            ("monitor_macro_f1", "macro_f1"),
+            ("monitor_pixel_accuracy", "pixel_accuracy"),
+            ("monitor_validation_loss", "validation_loss"),
+            ("monitor_class_iou", "class_iou"),
+            ("monitor_class_f1", "class_f1"),
+        ):
+            self._checkpoint_monitor.addItem(tr(key), value)
+        self._checkpoint_monitor.setCurrentIndex(
+            max(0, self._checkpoint_monitor.findData(settings.get("checkpoint_monitor", "mean_iou")))
+        )
+        self._checkpoint_class = QComboBox()
+        selected_class = settings.get("checkpoint_class_value")
+        for class_value, class_name in classes:
+            self._checkpoint_class.addItem(class_name, int(class_value))
+        if selected_class is not None:
+            self._checkpoint_class.setCurrentIndex(max(0, self._checkpoint_class.findData(int(selected_class))))
+        self._checkpoint_class_caption = QLabel(tr("checkpoint_target_class"))
+        checkpoint_form.addRow(tr("checkpoint_save_policy"), self._checkpoint_policy)
+        checkpoint_form.addRow(tr("checkpoint_monitor"), self._checkpoint_monitor)
+        checkpoint_form.addRow(self._checkpoint_class_caption, self._checkpoint_class)
+        self._checkpoint_monitor.currentIndexChanged.connect(self._update_checkpoint_fields)
+        self._update_checkpoint_fields()
+        self._checkpoint_policy.setToolTip(tr("tooltip_checkpoint_save_policy"))
+        self._checkpoint_monitor.setToolTip(tr("tooltip_checkpoint_monitor"))
+        self._checkpoint_class.setToolTip(tr("tooltip_checkpoint_target_class"))
+        self._checkpoint_class_caption.setToolTip(tr("tooltip_checkpoint_target_class"))
+        layout.addWidget(checkpoint_box)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -305,6 +357,12 @@ class ModelSettingsDialog(QDialog):
         self._scheduler_tmax_caption.setVisible(cosine)
         self._scheduler_tmax.setVisible(cosine)
 
+    def _update_checkpoint_fields(self) -> None:
+        """Show the target-class selector only for class-specific monitors."""
+        class_specific = self._checkpoint_monitor.currentData() in ("class_iou", "class_f1")
+        self._checkpoint_class_caption.setVisible(class_specific)
+        self._checkpoint_class.setVisible(class_specific)
+
     def _apply_tooltips(self) -> None:
         """Attach localized guidance to every advanced setting control."""
         tooltips = (
@@ -331,6 +389,7 @@ class ModelSettingsDialog(QDialog):
             ("tooltip_scheduler_tmax", self._scheduler_tmax_caption, self._scheduler_tmax),
             ("tooltip_early_stopping", self._early_stop),
             ("tooltip_early_stop_patience", self._early_stop_patience),
+            ("tooltip_early_stop_delta", self._early_stop_delta),
         )
         for key, *widgets in tooltips:
             text = tr(key)
@@ -390,6 +449,15 @@ class ModelSettingsDialog(QDialog):
             "scheduler_options": scheduler_options,
             "enable_earlystop": self._early_stop.isChecked(),
             "earlystop_patience": self._early_stop_patience.value(),
+            "earlystop_delta": self._early_stop_delta.value(),
+            "checkpoint_save_policy": str(self._checkpoint_policy.currentData()),
+            "checkpoint_monitor": str(self._checkpoint_monitor.currentData()),
+            "checkpoint_class_value": (
+                int(self._checkpoint_class.currentData())
+                if self._checkpoint_monitor.currentData() in ("class_iou", "class_f1")
+                and self._checkpoint_class.currentData() is not None
+                else None
+            ),
         }
 
 

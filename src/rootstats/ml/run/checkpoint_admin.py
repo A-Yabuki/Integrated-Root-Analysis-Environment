@@ -166,6 +166,8 @@ class TrainingCheckpointAdmin:
         t_result: IntermediateTrainingResult,
         v_result: IntermediateValidationResult,
         save_path: Path,
+        checkpoint_reason: str = "",
+        selection_class_value: int | None = None,
     ) -> TrainingResult:
         """
         Build a :class:`~rootstats.ml.container.meta.TrainingResult` from epoch metrics.
@@ -178,18 +180,32 @@ class TrainingCheckpointAdmin:
             Latest training and validation intermediate results.
         save_path:
             Absolute or relative path of the checkpoint file being written.
+        checkpoint_reason:
+            Reason the checkpoint was selected for persistence.
+        selection_class_value:
+            Project class value for a class-specific monitor.
 
         Returns
         -------
         TrainingResult
         """
         start_epoch, end_epoch = self.absolute_epoch_range(run_epoch_index)
+        metrics: dict[str, float] = {}
+        if v_result.evaluation is not None:
+            from .training_hooks import segmentation_progress_metrics
+
+            metrics = segmentation_progress_metrics(v_result.evaluation)
         return TrainingResult(
             save_as=str(save_path.absolute()),
             start_epoch=start_epoch,
             end_epoch=end_epoch,
             final_loss=float(t_result.loss),
             final_valloss=float(v_result.loss),
+            metrics=metrics,
+            selection_metric=v_result.monitor_name or "",
+            selection_score=v_result.monitor_value,
+            selection_class_value=selection_class_value,
+            checkpoint_reason=checkpoint_reason,
         )
 
     def default_checkpoint_path(self, end_epoch: int) -> Path:
@@ -217,6 +233,7 @@ class TrainingCheckpointAdmin:
         v_result: IntermediateValidationResult,
         training_meta: TrainingMeta,
         save_path: Path | None = None,
+        checkpoint_reason: str = "",
     ) -> Path:
         """
         Update ``training_meta`` and persist model weights to a zip checkpoint.
@@ -236,6 +253,8 @@ class TrainingCheckpointAdmin:
         save_path:
             Optional destination path. When omitted,
             :meth:`default_checkpoint_path` is used.
+        checkpoint_reason:
+            Reason this epoch is being persisted.
 
         Returns
         -------
@@ -251,6 +270,8 @@ class TrainingCheckpointAdmin:
             t_result=t_result,
             v_result=v_result,
             save_path=path,
+            checkpoint_reason=checkpoint_reason,
+            selection_class_value=training_meta.parameters.checkpoint.class_value,
         )
 
         when = datetime.now()

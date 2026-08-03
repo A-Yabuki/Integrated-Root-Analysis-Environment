@@ -14,7 +14,7 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import dataclass
 from enum import IntEnum, auto
-from typing import Any, Callable, override
+from typing import TYPE_CHECKING, Any, Callable, Literal, override
 
 import numpy as np
 import numpy.typing as npt
@@ -24,6 +24,9 @@ from torch.utils.data import DataLoader
 
 from ..utils.functions import release_gpu_cache
 from ..utils.weights import init_weight
+
+if TYPE_CHECKING:
+    from .segmentation_analysis import SegmentationEvaluationResult
 
 
 class TrainingEventType(IntEnum):
@@ -48,10 +51,32 @@ class IntermediateTrainingResult:
 
 @dataclass
 class IntermediateValidationResult:
-    """Validation metrics produced after a single epoch."""
+    """Validation data and derived metrics produced after one epoch.
+
+    Parameters
+    ----------
+    loss:
+        Mean validation loss.
+    result:
+        Pairs of manual and predicted masks produced by validation.
+    evaluation:
+        Optional task-specific evaluation calculated from ``result``.
+    monitor_name, monitor_value:
+        Resolved checkpoint-selection metric and its value.
+    new_best:
+        Whether the value improved over the previous best by the configured
+        minimum delta.
+    checkpoint_path:
+        Checkpoint written for this epoch, if any.
+    """
 
     loss: np.floating
     result: list[tuple[npt.NDArray, npt.NDArray]]
+    evaluation: SegmentationEvaluationResult | None = None
+    monitor_name: str | None = None
+    monitor_value: float | None = None
+    new_best: bool = False
+    checkpoint_path: str | None = None
 
 
 class StopToken:
@@ -98,19 +123,38 @@ class Trainer(ABC):
     """
 
     class Adviser:
-        """Early-stopping advisor that tracks validation improvements."""
+        """Direction-aware advisor that tracks validation improvements."""
 
         def __init__(
             self,
             patience: int = 5,
             delta: float = 0.0,
+            mode: Literal["min", "max"] = "min",
+            initial_best_score: float | None = None,
             verbose: bool = False,
             trace_func: Callable[[str], None] = print,
         ):
-            """Initialize the early-stopping advisor with patience and tolerance settings."""
+            """Initialize improvement tracking and early-stopping state.
+
+            Parameters
+            ----------
+            patience:
+                Number of consecutive non-improving epochs before stopping.
+            delta:
+                Minimum absolute change required to count as improvement.
+            mode:
+                ``"min"`` when lower values are better, otherwise ``"max"``.
+            initial_best_score:
+                Optional score restored from a compatible resume checkpoint.
+            verbose, trace_func:
+                Diagnostic logging controls.
+            """
+            if mode not in ("min", "max"):
+                raise ValueError("mode must be 'min' or 'max'.")
             # Tactics
             self.patience: int = patience
             self.delta: float = delta
+            self.mode: Literal["min", "max"] = mode
 
             # Log Settings
             self.verbose: bool = verbose
@@ -118,34 +162,45 @@ class Trainer(ABC):
 
             # Current State
             self.best_score_updated: bool = False
-            self.best_score: float | None = None
+            self.best_score: float | None = initial_best_score
             self.counter: int = 0
             self.early_stopping: bool = False
-            self.val_loss_min: float = np.inf
-            self.best_model_state: dict | None = None
+            self.val_loss_min: float = initial_best_score if mode == "min" and initial_best_score is not None else np.inf
 
-        def __call__(self, train_loss: float, val_loss: float, model: torch.nn.Module) -> None:
-            """
-            Update early-stopping state after each validation epoch.
+        def __call__(
+            self,
+            score: float,
+            legacy_validation_loss: float | None = None,
+            legacy_model: torch.nn.Module | None = None,
+        ) -> None:
+            """Update improvement and early-stopping state for one epoch.
 
             Parameters
             ----------
-            train_loss: float
-                Current training loss.
-            val_loss : float
-                Current validation loss.
-            model : torch.nn.Module
-                Current model.
+            score:
+                Current value of the configured validation monitor.
+            legacy_validation_loss, legacy_model:
+                Compatibility arguments for the former
+                ``(training_loss, validation_loss, model)`` call form. When
+                supplied, ``legacy_validation_loss`` becomes the monitored
+                value and ``legacy_model`` is ignored.
             """
-            score: float = -val_loss
+            if legacy_validation_loss is not None:
+                score = float(legacy_validation_loss)
+            if not np.isfinite(score):
+                raise ValueError("The monitored validation score must be finite.")
+            improved = self.best_score is None
+            if self.best_score is not None:
+                improved = score < self.best_score - self.delta if self.mode == "min" else score > self.best_score + self.delta
 
-            if (self.best_score is None) or (score > self.best_score + self.delta):
+            if improved:
                 self.best_score_updated = True
                 self.best_score = score
                 if self.verbose:
-                    self.trace_func(f"Validation loss decreased ({self.val_loss_min:.6f} → {val_loss:.6f}).")
+                    self.trace_func(f"Validation monitor improved to {score:.6f}.")
 
-                self.val_loss_min = val_loss
+                if self.mode == "min":
+                    self.val_loss_min = score
                 self.counter = 0
 
             else:
@@ -231,6 +286,9 @@ class Trainer(ABC):
         stop_token: StopToken | None = None,
         patience: int = -1,
         delta: float = 0.0,
+        validation_evaluator: Callable[[IntermediateValidationResult], float] | None = None,
+        monitor_mode: Literal["min", "max"] = "min",
+        initial_best_score: float | None = None,
     ) -> None:
         """
         Run the training loop for the configured number of epochs.
@@ -249,11 +307,24 @@ class Trainer(ABC):
             Early stopping patience in epochs. If negative, early stopping is disabled.
         delta : float
             Minimum validation improvement threshold for early stopping.
+        validation_evaluator:
+            Optional callback that derives validation metrics and returns the
+            scalar value used for checkpoint selection.
+        monitor_mode:
+            Whether lower or higher monitor values are better.
+        initial_best_score:
+            Optional compatible score restored from a resume checkpoint.
         """
         self._emit(TrainingEventType.TRAIN_START, num_epochs, self.model)
 
         stopping_enabled = patience >= 0
-        adviser = Trainer.Adviser(max(patience, 1), delta, self.debug)
+        adviser = Trainer.Adviser(
+            max(patience, 1),
+            delta,
+            monitor_mode,
+            initial_best_score,
+            self.debug,
+        )
         completed_epoch = 0
         try:
             for epoch in range(1, num_epochs + 1):
@@ -263,11 +334,15 @@ class Trainer(ABC):
                 t_result = self._train(training_dataloader)
                 v_result = self._validate(validation_dataloader)
 
-                self._emit(TrainingEventType.EPOCH_END, epoch, self.model, t_result, v_result)
-                adviser(t_result.loss, v_result.loss, self.model)
+                score = float(validation_evaluator(v_result)) if validation_evaluator is not None else float(v_result.loss)
+                adviser(score)
+                v_result.monitor_value = score
+                v_result.new_best = adviser.best_score_updated
 
                 if adviser.best_score_updated:
                     self._emit(TrainingEventType.BEST_SCORE_MARK, epoch, self.model, t_result, v_result)
+
+                self._emit(TrainingEventType.EPOCH_END, epoch, self.model, t_result, v_result)
 
                 if stopping_enabled and adviser.early_stopping:
                     break

@@ -16,7 +16,7 @@ IRAEは、semantic segmentation向けのアノテーション、モデル訓練�
 - モデル評価、混同行列、クラス別Precision／Recall／F1／IoU
 - 推論統計と推論画像の独立出力
 - DeepLabV3+／標準U-Net／ViTの訓練、高度なハイパーパラメータ設定
-- CLAHEを含む決定的前処理、CPU／複数GPU選択、学習経過CSV・グラフ
+- CLAHEを含む決定的前処理、CPU／複数GPU選択、損失・検証指標グラフ、学習経過CSV
 - モデル構造の画面表示、ONNX／TensorBoard形式の出力
 - 汎用面積統計と、根長・投影面積・根長密度・トレンド抽出
 - 時系列画像の逐次／固定基準位置合わせと共通有効領域解析

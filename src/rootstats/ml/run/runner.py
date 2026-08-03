@@ -6,11 +6,12 @@ The `TrainingRunnerConfig` dataclass is used to simplify the initialization of t
 
 import threading
 from dataclasses import dataclass
+from typing import Callable, Literal
 
 import torch
 
 from ..container.meta import EarlyStopSetting
-from .trainer import StopToken, Trainer
+from .trainer import IntermediateValidationResult, StopToken, Trainer
 
 
 @dataclass
@@ -37,6 +38,9 @@ class TrainingRunnerConfig:
     validation_dataloader: torch.utils.data.DataLoader
     stop_token: StopToken | None = None
     early_stop_setting: EarlyStopSetting | None = None
+    validation_evaluator: Callable[[IntermediateValidationResult], float] | None = None
+    monitor_mode: Literal["min", "max"] = "min"
+    initial_best_score: float | None = None
 
 
 class TrainingRunner:
@@ -56,6 +60,9 @@ class TrainingRunner:
         self._stop_token = config.stop_token
         # expose early stop settings on the runner for clarity
         self._early_stop_setting = config.early_stop_setting
+        self._validation_evaluator = config.validation_evaluator
+        self._monitor_mode = config.monitor_mode
+        self._initial_best_score = config.initial_best_score
         self._training_thread: threading.Thread | None = None
 
     def _train_loop(self, epoch: int) -> None:
@@ -73,6 +80,9 @@ class TrainingRunner:
             self._stop_token,
             patience,
             delta,
+            self._validation_evaluator,
+            self._monitor_mode,
+            self._initial_best_score,
         )
 
     def run(self, epoch: int) -> threading.Thread:

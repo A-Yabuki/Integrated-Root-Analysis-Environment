@@ -152,6 +152,11 @@ Relative image and label directories are resolved against the project JSON locat
       "enabled": true,
       "patience": 10,
       "delta": 0.0
+    },
+    "checkpoint": {
+      "save_policy": "best",
+      "monitor": "mean_iou",
+      "class_value": null
     }
   }
 }
@@ -165,7 +170,7 @@ Omitted fields use the same recommended defaults as the GUI. The defaults are De
 
 `data.group_pattern` prevents images from the same group from being divided between training and validation. If fewer than two independent groups are found, IRAE uses a deterministic image-level split.
 
-The output directory receives `checkpoint_<epoch>.zip` whenever validation loss improves and `training_progress.csv`. A non-empty output directory is rejected by default. Set `overwrite: true` only when replacing existing files is intentional.
+`checkpoint.save_policy` accepts `best` or `every_epoch`. `checkpoint.monitor` accepts `mean_iou`, `macro_f1`, `pixel_accuracy`, `validation_loss`, `class_iou`, or `class_f1`; class monitors also require the project `class_value`. Early stopping follows this monitor. The output directory receives the selected `checkpoint_<epoch>.zip` files and `training_progress.csv`, including aggregate and per-class validation metrics. A non-empty output directory is rejected by default.
 
 ### 5.2 Resuming training
 
@@ -183,7 +188,7 @@ The output directory receives `checkpoint_<epoch>.zip` whenever validation loss 
 }
 ```
 
-Resume mode restores the model architecture, classes, input conditions, preprocessing, optimizer, and other metadata. Only runtime, data-loader, preprocessing, optimizer/scheduler, loss, and early-stopping fields explicitly supplied in the new request are overridden. A model architecture or class-value mismatch is rejected with exit code 4.
+Resume mode restores the model architecture, classes, input conditions, preprocessing, optimizer, and other metadata. Only runtime, data-loader, preprocessing, optimizer/scheduler, loss, early-stopping, and checkpoint-selection fields explicitly supplied in the new request are overridden. A model architecture or class-value mismatch is rejected with exit code 4.
 
 ### 5.3 Optional model-structure export
 

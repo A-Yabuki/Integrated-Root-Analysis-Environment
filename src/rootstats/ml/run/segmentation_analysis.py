@@ -211,6 +211,63 @@ def evaluate_segmentation_pairs(
     )
 
 
+def evaluate_indexed_segmentation_pairs(
+    pairs: Iterable[tuple[npt.ArrayLike, npt.ArrayLike]],
+    class_values: Sequence[int],
+) -> SegmentationEvaluationResult:
+    """Evaluate masks encoded with contiguous model-output indices.
+
+    Training labels and predictions use ``0..N-1`` internally, while reports
+    and checkpoints must retain project class values. This helper calculates
+    metrics in the encoded space and maps each class metric back to the
+    corresponding project value. Values outside the encoded range, including
+    the segmentation ignore index, are excluded by
+    :func:`evaluate_segmentation_pairs`.
+
+    Parameters
+    ----------
+    pairs:
+        Iterable of ``(manual_index_mask, predicted_index_mask)`` pairs.
+    class_values:
+        Project class values in model-output-channel order.
+
+    Returns
+    -------
+    SegmentationEvaluationResult
+        Aggregate metrics and project-value class metrics.
+
+    Raises
+    ------
+    ValueError
+        If ``class_values`` is empty or contains duplicates.
+    """
+    values = tuple(int(value) for value in class_values)
+    if not values or len(set(values)) != len(values):
+        raise ValueError("class_values must contain unique values.")
+    indexed = evaluate_segmentation_pairs(pairs, tuple(range(len(values))))
+    classes = tuple(
+        SegmentationClassMetrics(
+            values[item.class_value],
+            item.support,
+            item.predicted_pixels,
+            item.precision,
+            item.recall,
+            item.f1_score,
+            item.iou,
+        )
+        for item in indexed.classes
+    )
+    return SegmentationEvaluationResult(
+        indexed.image_count,
+        indexed.evaluated_pixels,
+        indexed.accuracy,
+        indexed.mean_iou,
+        indexed.mean_f1_score,
+        classes,
+        indexed.confusion_matrix,
+    )
+
+
 def summarize_segmentation_masks(
     masks: Iterable[tuple[str, npt.ArrayLike]],
     class_values: Sequence[int],

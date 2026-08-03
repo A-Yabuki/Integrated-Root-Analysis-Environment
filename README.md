@@ -17,7 +17,7 @@ IRAE is a desktop application for semantic-segmentation annotation, model traini
 - Calculate prediction statistics and export prediction images independently of labels
 - Train DeepLabV3+, standard U-Net, and ViT models with advanced hyperparameter settings
 - Apply deterministic preprocessing, including CLAHE, and choose CPU or multiple GPUs
-- Export training progress to CSV and display progress graphs
+- Compare loss and validation-metric trends, choose a checkpoint monitor, and export all progress to CSV
 - View model structure and optionally export ONNX and TensorBoard representations
 - Calculate general area statistics and fine-root length, projected area, density, and trends
 - Register time-series images against adjacent or fixed references and analyze the common valid region

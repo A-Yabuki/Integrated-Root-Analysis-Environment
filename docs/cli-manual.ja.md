@@ -152,6 +152,11 @@ uv run python -m irae_cli infer --request infer.json
       "enabled": true,
       "patience": 10,
       "delta": 0.0
+    },
+    "checkpoint": {
+      "save_policy": "best",
+      "monitor": "mean_iou",
+      "class_value": null
     }
   }
 }
@@ -163,7 +168,7 @@ uv run python -m irae_cli infer --request infer.json
 
 `data.group_pattern`を指定すると、同じグループの画像が訓練データと検証データへ分割されないようにします。独立グループが2個未満の場合は画像単位で決定的に分割します。
 
-出力先には、検証損失が改善した時点の`checkpoint_<epoch>.zip`と`training_progress.csv`が保存されます。既定では空でない出力ディレクトリを拒否します。意図的に既存ファイルを置換する場合だけ`overwrite: true`を指定してください。
+`checkpoint.save_policy`には`best`または`every_epoch`を指定します。`checkpoint.monitor`には`mean_iou`、`macro_f1`、`pixel_accuracy`、`validation_loss`、`class_iou`、`class_f1`を指定でき、クラス別指標ではプロジェクトの`class_value`も必要です。Early stoppingも同じ指標に従います。出力先には選択された`checkpoint_<epoch>.zip`と、集約・クラス別検証指標を含む`training_progress.csv`が保存されます。
 
 ### 5.2 継続訓練
 
@@ -181,7 +186,7 @@ uv run python -m irae_cli infer --request infer.json
 }
 ```
 
-継続訓練ではモデル構造、クラス、入力条件、前処理、Optimizer等をCheckpointから復元します。JSONで明示した実行条件、データローダ設定、前処理、Optimizer／Scheduler、Loss、Early Stoppingだけを上書きします。モデル名・構造やクラス値がCheckpointと異なる場合は終了コード4で拒否します。
+継続訓練ではモデル構造、クラス、入力条件、前処理、Optimizer等をCheckpointから復元します。JSONで明示した実行条件、データローダ設定、前処理、Optimizer／Scheduler、Loss、Early Stopping、Checkpoint選択設定だけを上書きします。モデル名・構造やクラス値がCheckpointと異なる場合は終了コード4で拒否します。
 
 ### 5.3 モデル構造の任意出力
 

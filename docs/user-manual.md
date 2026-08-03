@@ -252,13 +252,15 @@ U-Net and DeepLabV3+ accept non-square images. The U-Net implementation also res
 
 ### 7.5 Advanced settings
 
-Common settings include batch size, CPU or GPU, multiple GPU selection, optimizer, learning rate, weight decay, scheduler, and early stopping.
+Common settings include batch size, CPU or GPU, multiple GPU selection, optimizer, learning rate, weight decay, scheduler, and early stopping. Checkpoint settings select either **Save every epoch** or **Save only when the monitor improves**. The monitor can be Mean IoU, Macro F1, Pixel Accuracy, Validation Loss, or the IoU/F1 of one class. Mean IoU is the recommended default, and early stopping follows the same monitor.
 
 New users should retain recommended defaults and initially change only batch size and compute device. Reduce batch size when GPU memory is insufficient. The original-style U-Net default uses no normalization; group normalization is generally more stable than batch normalization when using very small batches.
 
 ### 7.6 Training outputs
 
-Training and validation loss graphs update during training. The run folder contains checkpoints and `training_progress.csv`.
+The **Loss** graph shows training and validation loss. **Validation metrics** shows Pixel Accuracy, Mean IoU, and Macro F1, or Precision, Recall, F1, and IoU for a selected class. Metric graphs use percent values; `training_progress.csv` and checkpoint metadata retain ratios in the range 0–1.
+
+The recommended checkpoint, epoch, monitor, and score are shown above the graphs. When every epoch is saved, this recommendation identifies the best checkpoint among them. The run folder contains checkpoints and `training_progress.csv`, including aggregate metrics, per-class metrics, selection scores, and checkpoint paths.
 
 **View model structure** displays an approachable hierarchy and parameter counts. Export ONNX or TensorBoard event files only when an external advanced representation is required.
 

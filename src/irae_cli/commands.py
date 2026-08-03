@@ -157,6 +157,7 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
     scheduler_options = _nullable_object_parameter(parameters, "scheduler")
     loss_options = _object_parameter(parameters, "loss")
     early_options = _object_parameter(parameters, "early_stopping")
+    checkpoint_options = _object_parameter(parameters, "checkpoint")
 
     requested_model_name = str(parameters.get("model_name", model_options.get("name", "deeplabv3+")))
     defaults = recommended_semantic_segmentation_training_settings(requested_model_name)
@@ -220,6 +221,11 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
     early_enabled = bool(early_options.get("enabled", defaults["enable_earlystop"]))
     early_patience = int(early_options.get("patience", defaults["earlystop_patience"]))
     early_delta = float(early_options.get("delta", defaults["earlystop_delta"]))
+    checkpoint_save_policy = str(checkpoint_options.get("save_policy", defaults["checkpoint_save_policy"]))
+    checkpoint_monitor = str(checkpoint_options.get("monitor", defaults["checkpoint_monitor"]))
+    checkpoint_class_value = checkpoint_options.get("class_value", defaults["checkpoint_class_value"])
+    if checkpoint_class_value is not None:
+        checkpoint_class_value = int(checkpoint_class_value)
     if early_patience < 1 or early_delta < 0:
         raise CliError(ExitCode.USAGE, "invalid_early_stopping", "Early-stopping patience must be positive and delta non-negative.")
 
@@ -275,6 +281,12 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
                 config.set_loss_setting(loss_method, loss_weights)
             if early_options:
                 config.set_early_stop_setting(early_enabled, early_patience, early_delta)
+            if checkpoint_options:
+                config.set_checkpoint_setting(
+                    checkpoint_save_policy,
+                    checkpoint_monitor,
+                    checkpoint_class_value,
+                )
             if config.meta.input.options is None:
                 raise CliError(ExitCode.COMPATIBILITY, "resume_input_missing", "Resume checkpoint has no input options.")
             if "batch_size" in parameters or "batch_size" in data_options:
@@ -309,6 +321,9 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
                 enable_earlystop=early_enabled,
                 earlystop_patience=early_patience,
                 earlystop_delta=early_delta,
+                checkpoint_save_policy=checkpoint_save_policy,
+                checkpoint_monitor=checkpoint_monitor,
+                checkpoint_class_value=checkpoint_class_value,
                 use_cache=use_cache,
                 cache_dir=cache_dir,
                 device=device,
@@ -381,7 +396,14 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
     checkpoints = sorted(output_dir.glob("checkpoint_*.zip"))
     if not checkpoints or config.meta.result is None:
         raise CliError(ExitCode.EXECUTION, "checkpoint_not_created", "Training completed without creating a checkpoint.")
-    events.emit("training_completed", command="train", completed_epochs=len(progress_subscriber.records), checkpoint=config.meta.result.save_as)
+    hooks = getattr(bundle, "hooks", None)
+    recommended_checkpoint = getattr(hooks, "recommended_checkpoint", None) or Path(config.meta.result.save_as)
+    events.emit(
+        "training_completed",
+        command="train",
+        completed_epochs=len(progress_subscriber.records),
+        checkpoint=recommended_checkpoint,
+    )
     return CommandOutcome(
         {
             "output_dir": output_dir,
@@ -390,7 +412,7 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
             "completed_epochs": len(progress_subscriber.records),
             "resumed": bool(resume_checkpoint),
             "checkpoints": checkpoints,
-            "best_checkpoint": Path(config.meta.result.save_as),
+            "best_checkpoint": recommended_checkpoint,
             "training": config.meta,
             "structure_files": structure_files,
         }
