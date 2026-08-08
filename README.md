@@ -14,6 +14,7 @@ IRAE is a desktop application for semantic-segmentation annotation, model traini
 - Switch the image list between thumbnails and filenames
 - Reconstruct models and inference preprocessing from checkpoint metadata
 - Evaluate models with confusion matrices and per-class Precision, Recall, F1, and IoU
+- Inspect per-class softmax probability heatmaps and export aligned float32 NPZ or 16-bit PNG data
 - Calculate prediction statistics and export prediction images independently of labels
 - Train DeepLabV3+, standard U-Net, and ViT models with advanced hyperparameter settings
 - Apply deterministic preprocessing, including CLAHE, and choose CPU or multiple GPUs
@@ -82,6 +83,7 @@ See the [English GUI User Manual](docs/user-manual.md) or [Japanese GUI User Man
 - Project registry: `config/projects.json`
 - Training outputs: `models/<run-date-time>/`
 - Default prediction output: `predictions/`
+- Default class-probability output: `probabilities/`
 
 Choose folders that the application can write to. Keeping source images and labels in separate directories is recommended.
 

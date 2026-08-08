@@ -14,6 +14,7 @@ IRAEは、semantic segmentation向けのアノテーション、モデル訓練�
 - サムネイル／ファイル名表示の切り替え
 - Checkpointメタ情報に基づくモデル構築と推論前処理
 - モデル評価、混同行列、クラス別Precision／Recall／F1／IoU
+- クラス別softmax確率のヒートマップ表示、float32 NPZ／16-bit PNG出力
 - 推論統計と推論画像の独立出力
 - DeepLabV3+／標準U-Net／ViTの訓練、高度なハイパーパラメータ設定
 - CLAHEを含む決定的前処理、CPU／複数GPU選択、損失・検証指標グラフ、学習経過CSV
@@ -81,6 +82,7 @@ uv run python -m annotator
 - プロジェクト設定: `config/projects.json`
 - 訓練結果: `models/<実行日時>/`
 - 既定の推論画像出力: `predictions/`
+- 既定のクラス確率出力: `probabilities/`
 
 画像・ラベル・出力先には、アプリケーションから書き込めるフォルダを指定してください。元画像とラベルは別フォルダに分けることを推奨します。
 

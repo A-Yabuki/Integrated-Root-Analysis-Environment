@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Literal, Mapping
@@ -10,7 +11,10 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
+from rootstats.ml.run.inference import SegmentationInferenceResult
+
 PredictionImageFormat = Literal["color", "class_id", "both"]
+ProbabilityOutputFormat = Literal["npz", "png16", "both"]
 
 
 @dataclass(frozen=True)
@@ -30,6 +34,28 @@ class PredictionExportResult:
     image_count: int
     files: tuple[Path, ...]
     output_dir: Path
+
+
+@dataclass(frozen=True)
+class ProbabilityExportResult:
+    """Summary of one class-probability export.
+
+    Parameters
+    ----------
+    image_count:
+        Number of source predictions processed.
+    files:
+        Probability data files and images created by the export.
+    output_dir:
+        Root output directory.
+    manifest_path:
+        JSON manifest describing classes, scaling, and generated files.
+    """
+
+    image_count: int
+    files: tuple[Path, ...]
+    output_dir: Path
+    manifest_path: Path
 
 
 def export_segmentation_predictions(
@@ -100,6 +126,184 @@ def export_segmentation_predictions(
         image_count += 1
 
     return PredictionExportResult(image_count, tuple(files), root)
+
+
+def export_segmentation_probabilities(
+    predictions: Iterable[tuple[str, SegmentationInferenceResult]],
+    output_dir: str | Path,
+    *,
+    class_values: Iterable[int] | None = None,
+    output_format: ProbabilityOutputFormat = "both",
+    class_names: Mapping[int, str] | None = None,
+    model_name: str = "",
+    overwrite: bool = False,
+) -> ProbabilityExportResult:
+    """Export source-aligned semantic-segmentation class probabilities.
+
+    Compressed NPZ files contain float32 probabilities with shape
+    ``[classes, source_height, source_width]``. PNG files contain one unsigned
+    16-bit grayscale image per class, scaled by 65535. A JSON manifest records
+    the class mapping, source dimensions, model name, and generated files.
+
+    Parameters
+    ----------
+    predictions:
+        Iterable of source image names and reusable segmentation results.
+    output_dir:
+        Root directory receiving probability outputs.
+    class_values:
+        Class values to export, or ``None`` to export every model class.
+    output_format:
+        ``"npz"``, ``"png16"``, or ``"both"``.
+    class_names:
+        Optional mapping from class values to display names for the manifest.
+    model_name:
+        Model identifier written to the manifest.
+    overwrite:
+        Whether existing probability outputs may be replaced.
+
+    Returns
+    -------
+    ProbabilityExportResult
+        Number of images, generated files, output directory, and manifest.
+
+    Raises
+    ------
+    ValueError
+        If the output format, class selection, or probability data is invalid.
+    FileExistsError
+        If an output exists and overwrite is disabled.
+    """
+    if output_format not in {"npz", "png16", "both"}:
+        raise ValueError(f"Unsupported probability output format: {output_format}")
+    selected_values = None if class_values is None else tuple(int(value) for value in class_values)
+    if selected_values is not None and not selected_values:
+        raise ValueError("At least one probability class must be selected.")
+    if selected_values is not None and len(set(selected_values)) != len(selected_values):
+        raise ValueError("Probability class values must be unique.")
+
+    root = Path(output_dir)
+    manifest_path = root / "probability_manifest.json"
+    if manifest_path.exists() and not overwrite:
+        raise FileExistsError(f"Probability output already exists: {manifest_path}")
+
+    files: list[Path] = []
+    source_stems: set[str] = set()
+    manifest_images: list[dict[str, object]] = []
+    exported_values: tuple[int, ...] | None = selected_values
+    for source_name, result in predictions:
+        stem = Path(source_name).stem
+        if not stem:
+            raise ValueError("Probability source names must have a filename stem.")
+        if stem in source_stems:
+            raise ValueError(f"Duplicate probability filename stem: {stem}")
+        source_stems.add(stem)
+
+        values = result.class_values if selected_values is None else selected_values
+        missing = set(values) - set(result.class_values)
+        if missing:
+            raise ValueError(f"Prediction does not contain class values: {sorted(missing)}")
+        if exported_values is None:
+            exported_values = tuple(values)
+        elif tuple(values) != exported_values:
+            raise ValueError("Every probability result must use the same exported class values.")
+        probabilities = _validated_probability_maps(result.probability_maps(values), result.source_shape)
+        image_files: list[str] = []
+
+        if output_format in {"npz", "both"}:
+            npz_path = root / "npz" / f"{stem}.npz"
+            _write_probability_npz(npz_path, probabilities, values, source_name, overwrite=overwrite)
+            files.append(npz_path)
+            image_files.append(npz_path.relative_to(root).as_posix())
+        if output_format in {"png16", "both"}:
+            for channel, class_value in enumerate(values):
+                png_path = root / "png16" / f"class_{class_value}" / f"{stem}.png"
+                probability_u16 = np.rint(probabilities[channel] * 65535.0).astype(np.uint16)
+                _write_png(png_path, probability_u16, overwrite=overwrite)
+                files.append(png_path)
+                image_files.append(png_path.relative_to(root).as_posix())
+
+        manifest_images.append(
+            {
+                "source_name": source_name,
+                "source_shape": [int(result.source_shape[0]), int(result.source_shape[1])],
+                "files": image_files,
+            }
+        )
+
+    exported_values = exported_values or ()
+    manifest = {
+        "schema_version": 1,
+        "model": model_name,
+        "probability": "softmax_uncalibrated",
+        "output_format": output_format,
+        "png16_scale": 65535,
+        "classes": [
+            {"value": value, "name": (class_names or {}).get(value, str(value))} for value in exported_values
+        ],
+        "images": manifest_images,
+    }
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return ProbabilityExportResult(len(manifest_images), tuple(files), root, manifest_path)
+
+
+def _validated_probability_maps(probabilities: npt.ArrayLike, source_shape: tuple[int, int]) -> npt.NDArray[np.float32]:
+    """Validate source-aligned probability maps.
+
+    Parameters
+    ----------
+    probabilities:
+        Candidate class-first probability array.
+    source_shape:
+        Expected ``(height, width)`` dimensions.
+
+    Returns
+    -------
+    numpy.ndarray
+        Validated float32 probabilities.
+    """
+    array = np.asarray(probabilities, dtype=np.float32)
+    if array.ndim != 3 or tuple(array.shape[1:]) != tuple(source_shape):
+        raise ValueError("Probability arrays must have shape [classes, source_height, source_width].")
+    if not np.isfinite(array).all() or (array < 0.0).any() or (array > 1.0).any():
+        raise ValueError("Probability values must be finite and between zero and one.")
+    return array
+
+
+def _write_probability_npz(
+    path: Path,
+    probabilities: npt.NDArray[np.float32],
+    class_values: Iterable[int],
+    source_name: str,
+    *,
+    overwrite: bool,
+) -> None:
+    """Write one compressed probability archive.
+
+    Parameters
+    ----------
+    path:
+        Destination NPZ path.
+    probabilities:
+        Source-aligned class-first float32 probabilities.
+    class_values:
+        Class values corresponding to probability channels.
+    source_name:
+        Original image filename.
+    overwrite:
+        Whether an existing path may be replaced.
+    """
+    if path.exists() and not overwrite:
+        raise FileExistsError(f"Probability output already exists: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        path,
+        probabilities=probabilities,
+        class_values=np.asarray(tuple(class_values), dtype=np.int64),
+        source_name=np.asarray(source_name),
+        source_shape=np.asarray(probabilities.shape[1:], dtype=np.int64),
+    )
 
 
 def _validated_class_mask(mask: npt.ArrayLike) -> npt.NDArray[np.integer]:

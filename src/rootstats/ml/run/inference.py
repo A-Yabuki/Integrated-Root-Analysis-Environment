@@ -45,14 +45,84 @@ class InferenceResult:
     logits:
         Raw model output for the first item in the batch.
     probabilities:
-        Softmax probabilities for classification, or ``None`` for
-        segmentation.
+        Softmax probabilities in output-channel order. Classification results
+        use shape ``[classes]`` and segmentation results use shape
+        ``[classes, height, width]``.
     """
 
     task: TaskType
     prediction: np.ndarray | int
     logits: np.ndarray
     probabilities: np.ndarray | None = None
+
+
+@dataclass(frozen=True)
+class SegmentationInferenceResult:
+    """Original-size mask and native-resolution class probabilities.
+
+    Parameters
+    ----------
+    prediction:
+        Class-value mask restored to the source image dimensions.
+    probabilities:
+        Float32 softmax probabilities in model output-channel order with shape
+        ``[classes, height, width]``.
+    class_values:
+        Project class values corresponding to probability channels.
+    source_shape:
+        Source image dimensions as ``(height, width)``.
+    """
+
+    prediction: np.ndarray
+    probabilities: np.ndarray
+    class_values: tuple[int, ...]
+    source_shape: tuple[int, int]
+
+    def probability_map(self, class_value: int) -> np.ndarray:
+        """Return one class probability map aligned with the source image.
+
+        Parameters
+        ----------
+        class_value:
+            Project class value whose output channel should be returned.
+
+        Returns
+        -------
+        numpy.ndarray
+            Float32 probability map with the source image dimensions.
+
+        Raises
+        ------
+        ValueError
+            If ``class_value`` is not emitted by the model.
+        """
+        try:
+            channel = self.class_values.index(int(class_value))
+        except ValueError as exc:
+            raise ValueError(f"Unknown segmentation class value: {class_value}") from exc
+        probability = np.asarray(self.probabilities[channel], dtype=np.float32)
+        if probability.shape != self.source_shape:
+            probability = cv2.resize(probability, self.source_shape[::-1], interpolation=cv2.INTER_LINEAR)
+        return np.clip(probability, 0.0, 1.0).astype(np.float32, copy=False)
+
+    def probability_maps(self, class_values: Iterable[int] | None = None) -> np.ndarray:
+        """Return source-aligned probability maps for selected classes.
+
+        Parameters
+        ----------
+        class_values:
+            Project class values to return in the requested order. ``None``
+            selects every model output class.
+
+        Returns
+        -------
+        numpy.ndarray
+            Float32 array with shape ``[classes, source_height, source_width]``.
+        """
+        selected = self.class_values if class_values is None else tuple(int(value) for value in class_values)
+        if not selected:
+            return np.empty((0, *self.source_shape), dtype=np.float32)
+        return np.stack([self.probability_map(value) for value in selected]).astype(np.float32, copy=False)
 
 
 class InferenceSession:
@@ -247,14 +317,42 @@ class InferenceSession:
         ValueError
             If the session is not configured for semantic segmentation.
         """
+        return self.predict_segmentation(image).prediction
+
+    def predict_segmentation(self, image: np.ndarray | torch.Tensor) -> SegmentationInferenceResult:
+        """Return a source-aligned mask and reusable class probabilities.
+
+        Parameters
+        ----------
+        image:
+            BGR image in HWC layout, or a compatible Torch image tensor.
+
+        Returns
+        -------
+        SegmentationInferenceResult
+            Class mask at source resolution and softmax probabilities at model
+            output resolution.
+
+        Raises
+        ------
+        ValueError
+            If the session is not configured for semantic segmentation.
+        """
         if self.task != TaskType.semantic_segmentation:
             raise ValueError("This inference session is not configured for semantic segmentation.")
-        original_shape = tuple(image.shape[:2]) if isinstance(image, np.ndarray) else tuple(image.shape[-2:])
-        prediction = self.predict(image).prediction
-        assert isinstance(prediction, np.ndarray)
-        if prediction.shape != original_shape:
-            prediction = cv2.resize(prediction, original_shape[::-1], interpolation=cv2.INTER_NEAREST)
-        return prediction
+        source_shape = tuple(image.shape[:2]) if isinstance(image, np.ndarray) else tuple(image.shape[-2:])
+        result = self.predict(image)
+        assert isinstance(result.prediction, np.ndarray)
+        assert result.probabilities is not None
+        prediction = result.prediction
+        if prediction.shape != source_shape:
+            prediction = cv2.resize(prediction, source_shape[::-1], interpolation=cv2.INTER_NEAREST)
+        return SegmentationInferenceResult(
+            prediction=prediction,
+            probabilities=np.asarray(result.probabilities, dtype=np.float32),
+            class_values=self.class_values or (),
+            source_shape=(int(source_shape[0]), int(source_shape[1])),
+        )
 
     def prepare_image(self, image: np.ndarray | torch.Tensor) -> torch.Tensor:
         """Convert a BGR image to the normalized training input tensor.
@@ -365,6 +463,7 @@ def _result_from_output(output: torch.Tensor, task: TaskType, class_values: tupl
 
     if output.ndim != 4:
         raise ValueError("Segmentation output must have shape [B, num_classes, H, W].")
+    probabilities = torch.softmax(output[0], dim=0).detach().cpu().numpy()
     indices = output.argmax(dim=1)[0].detach().cpu().numpy()
     if class_values is None:
         prediction = indices.astype(np.uint8)
@@ -373,7 +472,7 @@ def _result_from_output(output: torch.Tensor, task: TaskType, class_values: tupl
         if indices.max(initial=0) >= values.size:
             raise ValueError("Model output contains an unknown class index.")
         prediction = values[indices]
-    return InferenceResult(task, prediction, output[0].detach().cpu().numpy())
+    return InferenceResult(task, prediction, output[0].detach().cpu().numpy(), probabilities)
 
 
 def _prepare_image_tensor(image: np.ndarray | torch.Tensor) -> torch.Tensor:

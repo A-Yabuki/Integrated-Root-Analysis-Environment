@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import torch
 from torch import nn
 
@@ -52,6 +53,44 @@ def test_segmentation_mask_resize_preserves_class_values() -> None:
 
     assert mask.shape == (5, 7)
     assert set(np.unique(mask)) == {7}
+
+
+def test_segmentation_result_exposes_class_probabilities_by_project_value() -> None:
+    session = InferenceSession(
+        _ConstantSegmentationModel(),
+        TaskType.semantic_segmentation,
+        class_values=[0, 7],
+        mean=[0.0, 0.0, 0.0],
+        std=[1.0, 1.0, 1.0],
+        device="cpu",
+        input_size=(2, 2),
+    )
+    image = np.zeros((5, 7, 3), dtype=np.uint8)
+
+    result = session.predict_segmentation(image)
+    foreground = result.probability_map(7)
+    all_probabilities = result.probability_maps()
+
+    assert result.prediction.shape == (5, 7)
+    assert result.probabilities.shape == (2, 2, 2)
+    assert result.class_values == (0, 7)
+    assert foreground.shape == (5, 7)
+    assert np.allclose(foreground, np.exp(1.0) / (1.0 + np.exp(1.0)), atol=1e-6)
+    assert np.allclose(all_probabilities.sum(axis=0), 1.0, atol=1e-6)
+
+
+def test_segmentation_probability_rejects_unknown_project_class_value() -> None:
+    session = InferenceSession(
+        _ConstantSegmentationModel(),
+        TaskType.semantic_segmentation,
+        class_values=[0, 7],
+        device="cpu",
+    )
+
+    result = session.predict_segmentation(np.zeros((2, 2, 3), dtype=np.uint8))
+
+    with pytest.raises(ValueError, match="Unknown segmentation class value"):
+        result.probability_map(3)
 
 
 def test_session_applies_checkpoint_preprocessing_before_normalization() -> None:

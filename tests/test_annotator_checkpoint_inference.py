@@ -70,14 +70,14 @@ def test_assistant_rejects_weight_file_without_metadata(tmp_path) -> None:
         SegmentationInferenceAssistant.from_file(path, _classes())
 
 
-def test_assistant_delegates_every_mask_prediction_to_the_session() -> None:
+def test_assistant_delegates_every_mask_prediction_to_the_shared_result() -> None:
     predicted = object()
     received: list[object] = []
 
     class Session:
-        def predict_segmentation_mask(self, image):
+        def predict_segmentation(self, image):
             received.append(image)
-            return predicted
+            return SimpleNamespace(prediction=predicted)
 
     info = SimpleNamespace()
     assistant = SegmentationInferenceAssistant(Session(), info)

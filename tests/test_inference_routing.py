@@ -20,10 +20,10 @@ def test_main_window_routes_predictions_through_the_shared_cache_method() -> Non
             enclosing_functions.pop()
 
         def visit_Call(self, node: ast.Call) -> None:
-            if isinstance(node.func, ast.Attribute) and node.func.attr == "predict_mask":
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "predict_result":
                 direct_callers.append(enclosing_functions[-1] if enclosing_functions else "<module>")
             self.generic_visit(node)
 
     Visitor().visit(tree)
 
-    assert direct_callers == ["_prediction_for_entry"]
+    assert direct_callers == ["_prediction_result_for_entry"]

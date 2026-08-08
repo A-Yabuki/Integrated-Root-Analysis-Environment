@@ -30,12 +30,14 @@ REQUIRED_MODULES = (
     "typeguard",
     "annotator.inference",
     "annotator.ui.crop_tool",
+    "annotator.ui.probability_viewer",
     "annotator.ui.registration_tool",
     "rootstats.analysis",
     "rootstats.ml.modules.deeplabv3plus",
     "rootstats.ml.modules.unet",
     "rootstats.ml.modules.vit",
     "rootstats.ml.run.inference",
+    "rootstats.ml.run.prediction_export",
 )
 
 

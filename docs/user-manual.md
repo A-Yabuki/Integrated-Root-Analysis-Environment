@@ -171,8 +171,9 @@ When preprocessing metadata is absent, IRAE does not guess training settings. It
 2. Run **Model evaluation**.
 3. Inspect the summary table and confusion matrix.
 4. Save the evaluation CSV if required.
-5. Open prediction export and save the predictions already calculated during evaluation.
-6. Continue to statistical analysis or annotation assistance only after verifying that accuracy is suitable for the intended use.
+5. Open **Class probability** to inspect per-class probability maps without repeating inference.
+6. Open prediction export and save the predictions already calculated during evaluation.
+7. Continue to statistical analysis or annotation assistance only after verifying that accuracy is suitable for the intended use.
 
 ### 6.3 Model evaluation
 
@@ -192,7 +193,23 @@ For imbalanced classes, inspect per-class IoU, Recall, and the confusion matrix 
 
 For the current image or all images, IRAE calculates predicted pixels, area ratio, and the number of images containing each class. Results can be exported as CSV.
 
-### 6.5 Prediction image export
+### 6.5 Class probability
+
+Select an image and output class, then choose **Show class probability**. IRAE displays a Viridis heatmap on a fixed 0–100% scale. You can overlay it on the source image, adjust heatmap opacity, zoom, and inspect the probability and predicted class at the pointer position.
+
+Buttons on Model evaluation, Prediction statistics, and Annotation assistance open this page using the already cached model result. Changing classes also reuses the cached probabilities and does not run inference again.
+
+Displayed values are uncalibrated softmax probabilities. They are useful for comparing model responses and inspecting boundaries, but they do not guarantee the actual probability that a pixel is correct.
+
+Probability export supports the current image, the most recent result scope, or all images. Export either the displayed class or every class as:
+
+- Compressed NPZ containing source-aligned float32 probabilities and class values
+- 16-bit grayscale PNG scaled as `round(probability × 65535)`
+- Both formats
+
+The output manifest records the model, class mapping, source dimensions, PNG scale, and generated files. Exporting all images and classes at source resolution can require substantial disk space.
+
+### 6.6 Prediction image export
 
 Predictions can be saved in a directory separate from the manual label folder.
 

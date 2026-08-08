@@ -12,7 +12,7 @@ from annotator.classes import ClassDefinition
 from annotator.i18n import tr
 from rootstats.img.preprocessing import PreprocessingConfig
 from rootstats.ml.container.checkpoint import CheckPoint
-from rootstats.ml.run.inference import InferenceSession, TaskType
+from rootstats.ml.run.inference import InferenceSession, SegmentationInferenceResult, TaskType
 
 
 @dataclass(frozen=True)
@@ -151,4 +151,19 @@ class SegmentationInferenceAssistant:
         numpy.ndarray
             Two-dimensional mask containing project class values.
         """
-        return self._session.predict_segmentation_mask(image_bgr)
+        return self.predict_result(image_bgr).prediction
+
+    def predict_result(self, image_bgr: np.ndarray) -> SegmentationInferenceResult:
+        """Predict a class mask and reusable class probabilities.
+
+        Parameters
+        ----------
+        image_bgr:
+            Input image in OpenCV BGR channel order.
+
+        Returns
+        -------
+        SegmentationInferenceResult
+            Source-aligned mask and model-output-resolution probabilities.
+        """
+        return self._session.predict_segmentation(image_bgr)

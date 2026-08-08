@@ -151,11 +151,45 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "export_analysis_csv": "解析結果CSVの保存先を選択",
         "model_use_setup": "共通モデル設定",
         "model_use_description": (
-            "目的を選択してください。モデル評価と推論統計解析では教師ラベルを変更しません。"
+            "目的を選択してください。モデル評価、クラス確率、推論統計解析では教師ラベルを変更しません。"
             "アノテーション支援で結果を保存する場合だけ、確認後にラベルへ反映します。"
         ),
         "model_evaluation": "モデル評価",
         "model_statistics": "推論統計解析",
+        "class_probability": "クラス確率",
+        "open_class_probability": "クラス確率を開く",
+        "probability_description": "画像とクラスを選び、そのクラスに対する画素ごとの推論確率を0～100%の固定スケールで確認します。",
+        "probability_calibration_warning": (
+            "表示値はモデル出力をsoftmax変換した未校正の確率です。実際の正解確率や、校正済みの信頼度を保証するものではありません。"
+        ),
+        "probability_image": "対象画像",
+        "probability_class": "対象クラス",
+        "probability_overlay_source": "原画像へヒートマップを重ねる",
+        "probability_heatmap_opacity": "ヒートマップ不透明度",
+        "show_probability": "クラス確率を表示",
+        "probability_summary": "最小: {minimum}%　平均: {mean}%　最大: {maximum}%",
+        "probability_cursor": "座標: ({x}, {y})　確率: {probability}%　予測クラス: {predicted}",
+        "probability_cursor_none": "画像上にカーソルを移動すると、画素ごとの確率を表示します。",
+        "probability_ready": "{name} のクラス確率を表示しました",
+        "probability_error": "クラス確率表示エラー",
+        "probability_export_classes": "出力クラス",
+        "probability_selected_class": "表示中のクラス",
+        "probability_all_classes": "全クラス",
+        "probability_export_format": "確率出力形式",
+        "probability_format_npz": "圧縮NPZ（float32）",
+        "probability_format_png16": "16-bit PNG",
+        "probability_format_both": "圧縮NPZと16-bit PNG",
+        "probability_output_directory": "確率出力フォルダ",
+        "select_probability_output_directory": "クラス確率の出力フォルダを選択",
+        "overwrite_existing_probabilities": "既存の確率出力を上書きする",
+        "probability_export_size_warning": "全画像・全クラスを元画像寸法で保存すると、出力サイズが非常に大きくなる場合があります。",
+        "export_probability_data": "クラス確率を保存",
+        "probability_output_directory_required": "クラス確率の出力フォルダを指定してください。",
+        "probability_export_complete": (
+            "{count}画像、{files}ファイルを保存しました（既存の推論結果を再利用: {reused}、追加推論: {inferred}）: {path}"
+        ),
+        "probability_export_error": "クラス確率の保存エラー",
+        "probability_output_exists": "既存の確率出力があります。上書きを有効にするか、別のフォルダを指定してください。\n{path}",
         "prediction_image_export": "推論結果出力",
         "prediction_export_description": (
             "モデル推論結果をアノテーション用ラベルへ反映せず、任意のフォルダへPNG画像として保存します。"
@@ -710,11 +744,49 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "export_analysis_csv": "Select analysis CSV path",
         "model_use_setup": "Shared model setup",
         "model_use_description": (
-            "Choose a purpose. Model evaluation and prediction statistics never modify manual labels. "
+            "Choose a purpose. Model evaluation, class probability, and prediction statistics never modify manual labels. "
             "Labels are changed only after explicit confirmation in Annotation assistance."
         ),
         "model_evaluation": "Model evaluation",
         "model_statistics": "Prediction statistics",
+        "class_probability": "Class probability",
+        "open_class_probability": "Open class probability",
+        "probability_description": (
+            "Select an image and class to inspect its pixel-wise prediction probability on a fixed 0–100% scale."
+        ),
+        "probability_calibration_warning": (
+            "Values are uncalibrated softmax probabilities. They do not guarantee the actual probability of correctness or calibrated confidence."
+        ),
+        "probability_image": "Image",
+        "probability_class": "Class",
+        "probability_overlay_source": "Overlay the heatmap on the source image",
+        "probability_heatmap_opacity": "Heatmap opacity",
+        "show_probability": "Show class probability",
+        "probability_summary": "Minimum: {minimum}%　Mean: {mean}%　Maximum: {maximum}%",
+        "probability_cursor": "Position: ({x}, {y})　Probability: {probability}%　Predicted class: {predicted}",
+        "probability_cursor_none": "Move the pointer over the image to inspect pixel probabilities.",
+        "probability_ready": "Displayed class probabilities for {name}",
+        "probability_error": "Class-probability display error",
+        "probability_export_classes": "Classes to export",
+        "probability_selected_class": "Displayed class",
+        "probability_all_classes": "All classes",
+        "probability_export_format": "Probability output format",
+        "probability_format_npz": "Compressed NPZ (float32)",
+        "probability_format_png16": "16-bit PNG",
+        "probability_format_both": "Compressed NPZ and 16-bit PNG",
+        "probability_output_directory": "Probability output directory",
+        "select_probability_output_directory": "Select class-probability output directory",
+        "overwrite_existing_probabilities": "Overwrite existing probability outputs",
+        "probability_export_size_warning": (
+            "Exporting all images and classes at source resolution can produce very large output files."
+        ),
+        "export_probability_data": "Export class probabilities",
+        "probability_output_directory_required": "Select a class-probability output directory.",
+        "probability_export_complete": (
+            "Saved {count} images and {files} files (reused predictions: {reused}, additional inference: {inferred}) to {path}"
+        ),
+        "probability_export_error": "Class-probability export error",
+        "probability_output_exists": "Probability output already exists. Enable overwrite or select another directory.\n{path}",
         "prediction_image_export": "Prediction image export",
         "prediction_export_description": (
             "Run model inference and save PNG images to any directory without applying them to annotation labels. "

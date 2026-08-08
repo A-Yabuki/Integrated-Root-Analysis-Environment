@@ -53,6 +53,7 @@ from annotator.ui.canvas import AnnotationCanvas
 from annotator.ui.class_editor import ClassEditorDialog
 from annotator.ui.model_settings import ModelExportDialog, ModelSettingsDialog, ModelStructureDialog
 from annotator.ui.preprocessing_settings import PreprocessingSettingsDialog
+from annotator.ui.probability_viewer import ProbabilityMapViewer, viridis_legend_pixmap
 from annotator.ui.registration_preview import RegistrationPreviewDialog
 from rootstats.img.registration import (
     RegistrationCancelled,
@@ -62,6 +63,7 @@ from rootstats.img.registration import (
     group_time_series_paths,
     register_image_paths,
 )
+from rootstats.ml.run.inference import SegmentationInferenceResult
 from rootstats.ui.components.notif import QtUpdateNotifier
 from rootstats.ui.components.thumbnail import ThumbnailCache
 from rootstats.ui.widgets.graph_viewer import GraphViewer, OnlineLineChart
@@ -111,6 +113,8 @@ class MainWindow(QMainWindow):
         self._evaluation_prediction_indices: tuple[int, ...] = ()
         self._statistics_prediction_indices: tuple[int, ...] = ()
         self._last_model_prediction_indices: tuple[int, ...] = ()
+        self._current_probability_result: SegmentationInferenceResult | None = None
+        self._current_probability_index = -1
         self._analysis_result: Any | None = None
         self._analysis_result_kind: str | None = None
         self._analysis_result_source: str | None = None
@@ -418,10 +422,12 @@ class MainWindow(QMainWindow):
         self._model_use_tabs = QTabWidget()
         self._evaluation_page = self._build_evaluation_page()
         self._model_statistics_page = self._build_model_statistics_page()
+        self._probability_page = self._build_probability_page()
         self._prediction_export_page = self._build_prediction_export_page()
         self._annotation_assistance_page = self._build_annotation_assistance_page()
         self._model_use_tabs.addTab(self._evaluation_page, "")
         self._model_use_tabs.addTab(self._model_statistics_page, "")
+        self._model_use_tabs.addTab(self._probability_page, "")
         self._model_use_tabs.addTab(self._prediction_export_page, "")
         self._model_use_tabs.addTab(self._annotation_assistance_page, "")
         self._model_use_tabs.setCurrentIndex(0)
@@ -453,6 +459,11 @@ class MainWindow(QMainWindow):
         self._evaluation_prediction_export_button.clicked.connect(
             lambda _checked=False: self._show_cached_prediction_export(self._evaluation_prediction_indices)
         )
+        self._evaluation_probability_button = QPushButton()
+        self._evaluation_probability_button.setEnabled(False)
+        self._evaluation_probability_button.clicked.connect(
+            lambda _checked=False: self._open_probability_result(self._evaluation_prediction_indices)
+        )
         self._evaluation_summary = QLabel()
         self._evaluation_summary.setWordWrap(True)
         self._evaluation_table = QTableWidget(0, 7)
@@ -466,6 +477,7 @@ class MainWindow(QMainWindow):
         buttons.addWidget(self._evaluation_run_button)
         buttons.addWidget(self._evaluation_export_button)
         buttons.addWidget(self._evaluation_prediction_export_button)
+        buttons.addWidget(self._evaluation_probability_button)
         layout.addWidget(self._evaluation_description)
         layout.addLayout(buttons)
         layout.addWidget(self._evaluation_summary)
@@ -502,6 +514,11 @@ class MainWindow(QMainWindow):
         self._model_statistics_prediction_export_button.clicked.connect(
             lambda _checked=False: self._show_cached_prediction_export(self._statistics_prediction_indices)
         )
+        self._model_statistics_probability_button = QPushButton()
+        self._model_statistics_probability_button.setEnabled(False)
+        self._model_statistics_probability_button.clicked.connect(
+            lambda _checked=False: self._open_probability_result(self._statistics_prediction_indices)
+        )
         self._model_statistics_summary = QLabel()
         self._model_statistics_table = QTableWidget(0, 4)
         self._model_statistics_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -510,11 +527,132 @@ class MainWindow(QMainWindow):
         buttons.addWidget(self._model_statistics_run_button)
         buttons.addWidget(self._model_statistics_export_button)
         buttons.addWidget(self._model_statistics_prediction_export_button)
+        buttons.addWidget(self._model_statistics_probability_button)
         layout.addWidget(self._model_statistics_description)
         layout.addLayout(scope_form)
         layout.addLayout(buttons)
         layout.addWidget(self._model_statistics_summary)
         layout.addWidget(self._model_statistics_table, stretch=1)
+        return page
+
+    def _build_probability_page(self) -> QWidget:
+        """Construct the class-probability inspection and export page.
+
+        Returns
+        -------
+        QWidget
+            Probability controls, zoomable heatmap, and export options.
+        """
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self._probability_description = QLabel()
+        self._probability_description.setWordWrap(True)
+        self._probability_calibration_warning = QLabel()
+        self._probability_calibration_warning.setWordWrap(True)
+        layout.addWidget(self._probability_description)
+        layout.addWidget(self._probability_calibration_warning)
+
+        self._probability_viewer = ProbabilityMapViewer()
+        self._probability_viewer.cursor_changed.connect(self._update_probability_cursor)
+        self._probability_viewer.cursor_left.connect(self._clear_probability_cursor)
+
+        controls = QWidget()
+        controls_layout = QVBoxLayout(controls)
+        display_box = QGroupBox()
+        display_form = QFormLayout(display_box)
+        self._probability_image_caption = QLabel()
+        self._probability_image_combo = QComboBox()
+        self._probability_image_combo.currentIndexChanged.connect(self._on_probability_image_changed)
+        display_form.addRow(self._probability_image_caption, self._probability_image_combo)
+        self._probability_class_caption = QLabel()
+        self._probability_class_combo = QComboBox()
+        self._probability_class_combo.currentIndexChanged.connect(self._on_probability_class_changed)
+        display_form.addRow(self._probability_class_caption, self._probability_class_combo)
+        self._probability_overlay_check = QCheckBox()
+        self._probability_overlay_check.setChecked(True)
+        self._probability_overlay_check.toggled.connect(self._probability_viewer.set_overlay_enabled)
+        display_form.addRow(self._probability_overlay_check)
+        self._probability_opacity_caption = QLabel()
+        self._probability_opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        self._probability_opacity_slider.setRange(0, 100)
+        self._probability_opacity_slider.setValue(55)
+        self._probability_opacity_slider.valueChanged.connect(
+            lambda value: self._probability_viewer.set_heatmap_alpha(value / 100.0)
+        )
+        display_form.addRow(self._probability_opacity_caption, self._probability_opacity_slider)
+        self._probability_show_button = QPushButton()
+        self._probability_show_button.clicked.connect(self._show_probability_map)
+        self._probability_summary = QLabel()
+        self._probability_summary.setWordWrap(True)
+        self._probability_cursor = QLabel()
+        self._probability_cursor.setWordWrap(True)
+        controls_layout.addWidget(display_box)
+        controls_layout.addWidget(self._probability_show_button)
+        controls_layout.addWidget(self._probability_summary)
+        controls_layout.addWidget(self._probability_cursor)
+
+        export_box = QGroupBox()
+        export_form = QFormLayout(export_box)
+        self._probability_export_scope_caption = QLabel()
+        self._probability_export_scope_combo = QComboBox()
+        self._probability_export_scope_combo.addItem("", "current")
+        self._probability_export_scope_combo.addItem("", "last_result")
+        self._probability_export_scope_combo.addItem("", "all")
+        export_form.addRow(self._probability_export_scope_caption, self._probability_export_scope_combo)
+        self._probability_export_classes_caption = QLabel()
+        self._probability_export_classes_combo = QComboBox()
+        self._probability_export_classes_combo.addItem("", "selected")
+        self._probability_export_classes_combo.addItem("", "all")
+        export_form.addRow(self._probability_export_classes_caption, self._probability_export_classes_combo)
+        self._probability_export_format_caption = QLabel()
+        self._probability_export_format_combo = QComboBox()
+        self._probability_export_format_combo.addItem("", "both")
+        self._probability_export_format_combo.addItem("", "npz")
+        self._probability_export_format_combo.addItem("", "png16")
+        export_form.addRow(self._probability_export_format_caption, self._probability_export_format_combo)
+        self._probability_output_dir_caption = QLabel()
+        self._probability_output_dir_edit = QLineEdit(str(self._base_dir / "probabilities"))
+        self._probability_output_browse_button = QPushButton("…")
+        self._probability_output_browse_button.clicked.connect(self._choose_probability_output_directory)
+        output_row = QHBoxLayout()
+        output_row.addWidget(self._probability_output_dir_edit)
+        output_row.addWidget(self._probability_output_browse_button)
+        export_form.addRow(self._probability_output_dir_caption, output_row)
+        self._probability_overwrite_check = QCheckBox()
+        export_form.addRow(self._probability_overwrite_check)
+        self._probability_export_size_warning = QLabel()
+        self._probability_export_size_warning.setWordWrap(True)
+        self._probability_export_button = QPushButton()
+        self._probability_export_button.clicked.connect(self._export_probability_data)
+        self._probability_export_summary = QLabel()
+        self._probability_export_summary.setWordWrap(True)
+        controls_layout.addWidget(export_box)
+        controls_layout.addWidget(self._probability_export_size_warning)
+        controls_layout.addWidget(self._probability_export_button)
+        controls_layout.addWidget(self._probability_export_summary)
+        controls_layout.addStretch(1)
+
+        viewer_panel = QWidget()
+        viewer_layout = QVBoxLayout(viewer_panel)
+        viewer_layout.addWidget(self._probability_viewer, stretch=1)
+        legend_layout = QHBoxLayout()
+        self._probability_legend_min = QLabel("0%")
+        self._probability_legend = QLabel()
+        self._probability_legend.setPixmap(viridis_legend_pixmap())
+        self._probability_legend.setScaledContents(True)
+        self._probability_legend.setMinimumWidth(160)
+        self._probability_legend.setMaximumHeight(18)
+        self._probability_legend_max = QLabel("100%")
+        legend_layout.addWidget(self._probability_legend_min)
+        legend_layout.addWidget(self._probability_legend, stretch=1)
+        legend_layout.addWidget(self._probability_legend_max)
+        viewer_layout.addLayout(legend_layout)
+
+        splitter = QSplitter()
+        splitter.addWidget(controls)
+        splitter.addWidget(viewer_panel)
+        splitter.setStretchFactor(1, 1)
+        layout.addWidget(splitter, stretch=1)
         return page
 
     def _build_prediction_export_page(self) -> QWidget:
@@ -591,10 +729,16 @@ class MainWindow(QMainWindow):
         self._inference_preview_button.clicked.connect(self._run_inference_preview)
         self._inference_apply_button = QPushButton()
         self._inference_apply_button.clicked.connect(self._apply_inference_previews)
+        self._annotation_probability_button = QPushButton()
+        self._annotation_probability_button.setEnabled(False)
+        self._annotation_probability_button.clicked.connect(
+            lambda _checked=False: self._open_probability_result(tuple(self._inference_previews))
+        )
         layout.addWidget(self._annotation_assistance_description)
         layout.addWidget(self._annotation_inference_box)
         layout.addWidget(self._inference_preview_button)
         layout.addWidget(self._inference_apply_button)
+        layout.addWidget(self._annotation_probability_button)
         layout.addStretch(1)
         return page
 
@@ -977,12 +1121,14 @@ class MainWindow(QMainWindow):
         self._model_use_description.setText(tr("model_use_description"))
         self._model_use_tabs.setTabText(0, tr("model_evaluation"))
         self._model_use_tabs.setTabText(1, tr("model_statistics"))
-        self._model_use_tabs.setTabText(2, tr("prediction_image_export"))
-        self._model_use_tabs.setTabText(3, tr("annotation_assistance"))
+        self._model_use_tabs.setTabText(2, tr("class_probability"))
+        self._model_use_tabs.setTabText(3, tr("prediction_image_export"))
+        self._model_use_tabs.setTabText(4, tr("annotation_assistance"))
         self._evaluation_description.setText(tr("evaluation_description"))
         self._evaluation_run_button.setText(tr("run_evaluation"))
         self._evaluation_export_button.setText(tr("export_csv"))
         self._evaluation_prediction_export_button.setText(tr("open_prediction_export"))
+        self._evaluation_probability_button.setText(tr("open_class_probability"))
         self._evaluation_table.setHorizontalHeaderLabels(
             [
                 tr("class_name"),
@@ -1002,7 +1148,30 @@ class MainWindow(QMainWindow):
         self._model_statistics_run_button.setText(tr("run_model_statistics"))
         self._model_statistics_export_button.setText(tr("export_csv"))
         self._model_statistics_prediction_export_button.setText(tr("open_prediction_export"))
+        self._model_statistics_probability_button.setText(tr("open_class_probability"))
         self._model_statistics_table.setHorizontalHeaderLabels([tr("class_name"), tr("predicted_pixels"), tr("area_ratio"), tr("images_present")])
+        self._probability_description.setText(tr("probability_description"))
+        self._probability_calibration_warning.setText(tr("probability_calibration_warning"))
+        self._probability_image_caption.setText(tr("probability_image"))
+        self._probability_class_caption.setText(tr("probability_class"))
+        self._probability_overlay_check.setText(tr("probability_overlay_source"))
+        self._probability_opacity_caption.setText(tr("probability_heatmap_opacity"))
+        self._probability_show_button.setText(tr("show_probability"))
+        self._probability_export_scope_caption.setText(tr("prediction_scope"))
+        self._probability_export_scope_combo.setItemText(0, tr("current_image_only"))
+        self._probability_export_scope_combo.setItemText(1, tr("last_model_result"))
+        self._probability_export_scope_combo.setItemText(2, tr("all_images"))
+        self._probability_export_classes_caption.setText(tr("probability_export_classes"))
+        self._probability_export_classes_combo.setItemText(0, tr("probability_selected_class"))
+        self._probability_export_classes_combo.setItemText(1, tr("probability_all_classes"))
+        self._probability_export_format_caption.setText(tr("probability_export_format"))
+        self._probability_export_format_combo.setItemText(0, tr("probability_format_both"))
+        self._probability_export_format_combo.setItemText(1, tr("probability_format_npz"))
+        self._probability_export_format_combo.setItemText(2, tr("probability_format_png16"))
+        self._probability_output_dir_caption.setText(tr("probability_output_directory"))
+        self._probability_overwrite_check.setText(tr("overwrite_existing_probabilities"))
+        self._probability_export_size_warning.setText(tr("probability_export_size_warning"))
+        self._probability_export_button.setText(tr("export_probability_data"))
         self._prediction_export_description.setText(tr("prediction_export_description"))
         self._prediction_export_scope_caption.setText(tr("prediction_scope"))
         self._prediction_export_scope_combo.setItemText(0, tr("last_model_result"))
@@ -1024,6 +1193,7 @@ class MainWindow(QMainWindow):
         self._inference_load_button.setText(tr("load_model"))
         self._inference_preview_button.setText(tr("run_preview"))
         self._inference_apply_button.setText(tr("apply_preview"))
+        self._annotation_probability_button.setText(tr("open_class_probability"))
         self._analysis_box.setTitle(tr("analysis_setup"))
         self._analysis_source_caption.setText(tr("analysis_source"))
         self._analysis_source_combo.setItemText(0, tr("analysis_source_manual"))
@@ -1945,6 +2115,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_inference_workspace(self) -> None:
         """Refresh the loaded-model summary on the model-use workspace."""
+        self._refresh_probability_selectors()
         if self._inference_assistant is None:
             self._inference_model_label.setText(tr("no_model_loaded"))
             return
@@ -2374,6 +2545,7 @@ class MainWindow(QMainWindow):
             self._populate_evaluation_result(result)
             self._evaluation_export_button.setEnabled(True)
             self._evaluation_prediction_export_button.setEnabled(True)
+            self._evaluation_probability_button.setEnabled(True)
             self._evaluation_prediction_indices = tuple(index for index, _entry in labeled_entries)
             self._last_model_prediction_indices = self._evaluation_prediction_indices
             self._logger.info(f"Evaluated model on {result.image_count} manually labeled images")
@@ -2518,6 +2690,7 @@ class MainWindow(QMainWindow):
             self._populate_model_statistics(result)
             self._model_statistics_export_button.setEnabled(True)
             self._model_statistics_prediction_export_button.setEnabled(True)
+            self._model_statistics_probability_button.setEnabled(True)
             self._statistics_prediction_indices = tuple(index for index, _entry in entries)
             self._last_model_prediction_indices = self._statistics_prediction_indices
             self._logger.info(f"Calculated model-prediction statistics for {result.image_count} images")
@@ -2599,16 +2772,257 @@ class MainWindow(QMainWindow):
         numpy.ndarray
             Two-dimensional class-value prediction mask.
         """
+        return self._prediction_result_for_entry(index, entry).prediction
+
+    def _prediction_result_for_entry(self, index: int, entry: Any) -> SegmentationInferenceResult:
+        """Return one cached mask-and-probability result or infer it once.
+
+        Parameters
+        ----------
+        index:
+            Project entry index used as the session-cache key.
+        entry:
+            Project image entry to infer when no cached result exists.
+
+        Returns
+        -------
+        SegmentationInferenceResult
+            Source-aligned class mask and reusable native-resolution
+            probabilities.
+        """
         cache_key = f"prediction_{index}"
         if self._model_prediction_cache.is_cached(cache_key):
             cached = self._model_prediction_cache.load_cached_data(cache_key)
-            if isinstance(cached, np.ndarray):
+            if isinstance(cached, SegmentationInferenceResult):
                 return cached
         assert self._project is not None
         assert self._inference_assistant is not None
-        prediction = self._inference_assistant.predict_mask(self._project.load_image(entry))
+        prediction = self._inference_assistant.predict_result(self._project.load_image(entry))
         self._model_prediction_cache.cache_data(prediction, cache_key)
         return prediction
+
+    def _refresh_probability_selectors(self) -> None:
+        """Synchronize probability image and class selectors with app state."""
+        selected_image = self._probability_image_combo.currentData()
+        selected_class = self._probability_class_combo.currentData()
+        self._probability_image_combo.blockSignals(True)
+        self._probability_class_combo.blockSignals(True)
+        self._probability_image_combo.clear()
+        self._probability_class_combo.clear()
+        if self._project is not None:
+            for index, entry in enumerate(self._project.entries):
+                self._probability_image_combo.addItem(entry.image_path.name, index)
+            model_values = (
+                set(self._inference_assistant.info.class_values) if self._inference_assistant is not None else None
+            )
+            for item in self._project.classes:
+                if model_values is None or item.value in model_values:
+                    self._probability_class_combo.addItem(item.name, item.value)
+
+        image_target = selected_image if selected_image is not None else self._current_index
+        image_position = self._probability_image_combo.findData(image_target)
+        if image_position >= 0:
+            self._probability_image_combo.setCurrentIndex(image_position)
+        if selected_class is not None and self._probability_class_combo.findData(selected_class) >= 0:
+            self._probability_class_combo.setCurrentIndex(self._probability_class_combo.findData(selected_class))
+        elif self._project is not None and self._probability_class_combo.count():
+            preferred = next(
+                (
+                    item.value
+                    for item in self._project.classes
+                    if not item.ignore and item.value != self._project.background_value()
+                ),
+                self._probability_class_combo.itemData(0),
+            )
+            self._probability_class_combo.setCurrentIndex(max(0, self._probability_class_combo.findData(preferred)))
+        self._probability_image_combo.blockSignals(False)
+        self._probability_class_combo.blockSignals(False)
+
+    def _on_probability_image_changed(self, _index: int) -> None:
+        """Clear the displayed map after selecting a different source image."""
+        selected = self._probability_image_combo.currentData()
+        if selected is None or int(selected) == self._current_probability_index:
+            return
+        self._current_probability_result = None
+        self._current_probability_index = -1
+        self._probability_viewer.clear()
+        self._probability_summary.clear()
+        self._clear_probability_cursor()
+
+    def _on_probability_class_changed(self, _index: int) -> None:
+        """Rebuild the heatmap from cached probabilities after class changes."""
+        if self._current_probability_result is not None and self._current_probability_index >= 0:
+            self._render_probability_result(self._current_probability_index, self._current_probability_result)
+
+    def _show_probability_map(self) -> None:
+        """Load or infer the selected image and display one class probability."""
+        if not self._check_model_use_ready():
+            return
+        assert self._project is not None
+        selected = self._probability_image_combo.currentData()
+        if selected is None:
+            QMessageBox.information(self, tr("class_probability"), tr("no_images"))
+            return
+        index = int(selected)
+        try:
+            result = self._prediction_result_for_entry(index, self._project.entries[index])
+            self._render_probability_result(index, result)
+            self._logger.info(f"Displayed class probabilities for {self._project.entries[index].image_path.name}")
+        except Exception as exc:
+            self._logger.error("Class-probability display failed", exc)
+            QMessageBox.critical(self, tr("probability_error"), str(exc))
+
+    def _render_probability_result(self, index: int, result: SegmentationInferenceResult) -> None:
+        """Render a cached probability result for the selected class.
+
+        Parameters
+        ----------
+        index:
+            Project entry index represented by ``result``.
+        result:
+            Cached segmentation mask and probabilities.
+        """
+        assert self._project is not None
+        class_value = self._probability_class_combo.currentData()
+        if class_value is None:
+            return
+        probability = result.probability_map(int(class_value))
+        image = self._project.load_image(self._project.entries[index])
+        self._probability_viewer.set_content(image, probability, result.prediction)
+        self._current_probability_result = result
+        self._current_probability_index = index
+        self._probability_summary.setText(
+            tr(
+                "probability_summary",
+                minimum=f"{float(probability.min()) * 100:.2f}",
+                mean=f"{float(probability.mean()) * 100:.2f}",
+                maximum=f"{float(probability.max()) * 100:.2f}",
+            )
+        )
+        self.statusBar().showMessage(tr("probability_ready", name=self._project.entries[index].image_path.name), 5000)
+
+    def _update_probability_cursor(self, x: int, y: int, probability: float, predicted_value: int) -> None:
+        """Show the probability and predicted class under the pointer."""
+        class_name = str(predicted_value)
+        if self._project is not None:
+            class_name = next(
+                (item.name for item in self._project.classes if item.value == predicted_value),
+                class_name,
+            )
+        self._probability_cursor.setText(
+            tr(
+                "probability_cursor",
+                x=x,
+                y=y,
+                probability=f"{probability * 100:.2f}",
+                predicted=class_name,
+            )
+        )
+
+    def _clear_probability_cursor(self) -> None:
+        """Clear the probability pixel readout."""
+        self._probability_cursor.setText(tr("probability_cursor_none"))
+
+    def _open_probability_result(self, indices: tuple[int, ...]) -> None:
+        """Open the probability page using an existing result scope.
+
+        Parameters
+        ----------
+        indices:
+            Project entry indices represented by the originating workflow.
+        """
+        if not indices:
+            return
+        self._last_model_prediction_indices = tuple(indices)
+        self._probability_export_scope_combo.setCurrentIndex(
+            max(0, self._probability_export_scope_combo.findData("last_result"))
+        )
+        target = self._current_index if self._current_index in indices else indices[0]
+        position = self._probability_image_combo.findData(target)
+        if position >= 0:
+            self._probability_image_combo.setCurrentIndex(position)
+        self._model_use_tabs.setCurrentWidget(self._probability_page)
+        self._show_probability_map()
+
+    def _choose_probability_output_directory(self) -> None:
+        """Choose a directory for numeric probability outputs."""
+        start_dir = self._probability_output_dir_edit.text().strip() or str(self._base_dir)
+        directory = QFileDialog.getExistingDirectory(self, tr("select_probability_output_directory"), start_dir)
+        if directory:
+            self._probability_output_dir_edit.setText(directory)
+
+    def _export_probability_data(self) -> None:
+        """Export cached or newly inferred class probabilities."""
+        if not self._check_model_use_ready():
+            return
+        assert self._project is not None
+        assert self._inference_assistant is not None
+        output_text = self._probability_output_dir_edit.text().strip()
+        if not output_text:
+            QMessageBox.information(self, tr("class_probability"), tr("probability_output_directory_required"))
+            return
+        scope = str(self._probability_export_scope_combo.currentData())
+        if scope == "last_result":
+            entries = [
+                (index, self._project.entries[index])
+                for index in self._last_model_prediction_indices
+                if 0 <= index < len(self._project.entries)
+            ]
+        elif scope == "current":
+            selected = self._probability_image_combo.currentData()
+            entries = [(int(selected), self._project.entries[int(selected)])] if selected is not None else []
+        else:
+            entries = list(enumerate(self._project.entries))
+        if not entries:
+            message = tr("no_cached_prediction_result") if scope == "last_result" else tr("no_images")
+            QMessageBox.information(self, tr("class_probability"), message)
+            return
+        selected_class = self._probability_class_combo.currentData()
+        class_values = (
+            [int(selected_class)]
+            if self._probability_export_classes_combo.currentData() == "selected" and selected_class is not None
+            else None
+        )
+        try:
+            from rootstats.ml.run.prediction_export import export_segmentation_probabilities
+
+            cached_count = sum(
+                self._model_prediction_cache.is_cached(f"prediction_{index}") for index, _entry in entries
+            )
+
+            def predictions() -> Iterator[tuple[str, SegmentationInferenceResult]]:
+                """Yield source names and reusable probability results."""
+                for index, entry in entries:
+                    yield entry.image_path.name, self._prediction_result_for_entry(index, entry)
+
+            result = export_segmentation_probabilities(
+                predictions(),
+                Path(output_text),
+                class_values=class_values,
+                output_format=str(self._probability_export_format_combo.currentData()),
+                class_names={item.value: item.name for item in self._project.classes},
+                model_name=self._inference_assistant.info.path.name,
+                overwrite=self._probability_overwrite_check.isChecked(),
+            )
+            self._probability_export_summary.setText(
+                tr(
+                    "probability_export_complete",
+                    count=result.image_count,
+                    files=len(result.files),
+                    path=result.output_dir,
+                    reused=cached_count,
+                    inferred=result.image_count - cached_count,
+                )
+            )
+            self._logger.info(
+                f"Exported probabilities for {result.image_count} images ({len(result.files)} files) to {result.output_dir}"
+            )
+        except FileExistsError as exc:
+            self._logger.error("Probability export stopped because an output exists", exc)
+            QMessageBox.warning(self, tr("probability_export_error"), tr("probability_output_exists", path=str(exc)))
+        except Exception as exc:
+            self._logger.error("Probability export failed", exc)
+            QMessageBox.critical(self, tr("probability_export_error"), str(exc))
 
     def _show_cached_prediction_export(self, indices: tuple[int, ...]) -> None:
         """Open prediction export with an existing result scope selected.
@@ -2732,12 +3146,24 @@ class MainWindow(QMainWindow):
         self._model_statistics_export_button.setEnabled(False)
         self._evaluation_prediction_export_button.setEnabled(False)
         self._model_statistics_prediction_export_button.setEnabled(False)
+        self._evaluation_probability_button.setEnabled(False)
+        self._model_statistics_probability_button.setEnabled(False)
+        self._annotation_probability_button.setEnabled(False)
         self._evaluation_prediction_indices = ()
         self._statistics_prediction_indices = ()
         self._last_model_prediction_indices = ()
+        self._current_probability_result = None
+        self._current_probability_index = -1
         self._model_prediction_cache.clear_cache()
         self._prediction_export_scope_combo.setCurrentIndex(max(0, self._prediction_export_scope_combo.findData("all")))
         self._prediction_export_summary.clear()
+        self._probability_export_scope_combo.setCurrentIndex(
+            max(0, self._probability_export_scope_combo.findData("current"))
+        )
+        self._probability_summary.clear()
+        self._probability_export_summary.clear()
+        self._probability_viewer.clear()
+        self._clear_probability_cursor()
         self._evaluation_summary.clear()
         self._model_statistics_summary.clear()
         self._evaluation_table.setRowCount(0)
@@ -2765,8 +3191,10 @@ class MainWindow(QMainWindow):
         try:
             self._validate_model_classes(self._inference_assistant)
             self._inference_previews.clear()
+            self._annotation_probability_button.setEnabled(False)
             for index, entry in entries:
                 self._inference_previews[index] = self._prediction_for_entry(index, entry)
+            self._annotation_probability_button.setEnabled(bool(self._inference_previews))
             if self._current_index in self._inference_previews:
                 self._canvas.replace_mask(self._inference_previews[self._current_index])
             self.statusBar().showMessage(tr("preview_ready", count=len(self._inference_previews)), 5000)
