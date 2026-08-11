@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Iterable, Literal
 
 from torch import nn
+from torch.utils.data import DataLoader
 
 from rootstats.ml.container.data import MLClass
 from rootstats.ml.container.meta import (
@@ -17,6 +18,7 @@ from rootstats.ml.container.meta import (
 from rootstats.ml.run.checkpoint_admin import TrainingCheckpointAdmin
 from rootstats.ml.run.segmentation_analysis import SegmentationEvaluationResult, evaluate_indexed_segmentation_pairs
 from rootstats.ml.run.trainer import IntermediateTrainingResult, IntermediateValidationResult, Trainer, TrainingEventType
+from rootstats.ml.run.training_state import capture_training_runtime_state
 from rootstats.utils.transfer import DataPublisher, Packet, PacketData, PacketHeader
 
 
@@ -119,6 +121,9 @@ class StandardTrainingTrainerHooks:
         Active classes in model-output-channel order.
     training_meta:
         Live metadata updated whenever a checkpoint is written.
+    dataloaders:
+        Training and validation loaders whose shuffle-generator states are
+        required for exact continuation.
     """
 
     def __init__(
@@ -128,11 +133,14 @@ class StandardTrainingTrainerHooks:
         classes: list[MLClass],
         *,
         training_meta: TrainingMeta,
+        dataloaders: Iterable[DataLoader] = (),
     ) -> None:
         self._checkpoint_admin = checkpoint_admin
         self._publisher = publisher
         self._classes = classes
         self._training_meta = training_meta
+        self._dataloaders = tuple(dataloaders)
+        self._trainer: Trainer | None = None
         self._setting = training_meta.parameters.checkpoint
         self._recommended_checkpoint: Path | None = None
         self._initial_best_score: float | None = None
@@ -159,6 +167,13 @@ class StandardTrainingTrainerHooks:
         if start is None or start.meta.result is None:
             return
         result = start.meta.result
+        if start.training_state is not None:
+            best_score = start.training_state.adviser_state.get("best_score")
+            if best_score is not None:
+                self._initial_best_score = float(best_score)
+            if start.meta.resume is not None and start.meta.resume.recommended_checkpoint:
+                self._recommended_checkpoint = Path(start.meta.resume.recommended_checkpoint)
+            return
         if (
             result.selection_metric == self._setting.monitor.value
             and result.selection_class_value == self._setting.class_value
@@ -195,6 +210,7 @@ class StandardTrainingTrainerHooks:
         trainer:
             Trainer that emits best-score and epoch-end events.
         """
+        self._trainer = trainer
         trainer.add_event_handler(TrainingEventType.BEST_SCORE_MARK, self._on_best_score)
         trainer.add_event_handler(TrainingEventType.EPOCH_END, self._on_epoch_end)
 
@@ -245,9 +261,35 @@ class StandardTrainingTrainerHooks:
                 self._recommended_checkpoint = path
 
         _, absolute_epoch = self._checkpoint_admin.absolute_epoch_range(epoch)
+        if self._trainer is not None and self._dataloaders:
+            fingerprint = self._training_meta.input.dataset_fingerprint if self._training_meta.input is not None else None
+            if not fingerprint:
+                raise RuntimeError("Training input fingerprint is required for exact continuation.")
+            runtime_state = capture_training_runtime_state(
+                self._trainer,
+                self._dataloaders,
+                completed_epoch=absolute_epoch,
+                stop_reason=self._trainer.current_stop_reason,
+                dataset_fingerprint=fingerprint,
+            )
+            resume_path = self._checkpoint_admin.save_resume_checkpoint(
+                model=model.module if isinstance(model, nn.DataParallel) else model,
+                run_epoch_index=epoch,
+                t_result=t_result,
+                v_result=v_result,
+                training_meta=self._training_meta,
+                runtime_state=runtime_state,
+                recommended_checkpoint=self._recommended_checkpoint,
+            )
+            v_result.resume_checkpoint_path = str(resume_path)
+
+        lineage = self._training_meta.lineage
         progress: dict[str, object] = {
             "Epoch": absolute_epoch,
             "RunEpoch": epoch,
+            "ResumeAnchor": False,
+            "StartMode": lineage.start_mode.value,
+            "ParentCheckpoint": lineage.parent_checkpoint or "",
             "T_Loss": float(t_result.loss),
             "V_Loss": float(v_result.loss),
             **segmentation_progress_metrics(v_result.evaluation),
@@ -256,6 +298,7 @@ class StandardTrainingTrainerHooks:
             "NewBest": bool(v_result.new_best),
             "CheckpointSaved": v_result.checkpoint_path is not None,
             "CheckpointPath": v_result.checkpoint_path or "",
+            "ResumeCheckpointPath": v_result.resume_checkpoint_path or "",
         }
         packet = Packet(
             PacketHeader("TrainingProgress", seq_no=epoch, partial=True),

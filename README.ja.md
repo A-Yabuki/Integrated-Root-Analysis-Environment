@@ -19,6 +19,7 @@ IRAEは、semantic segmentation向けのアノテーション、モデル訓練�
 - 推論統計と推論画像の独立出力
 - DeepLabV3+／標準U-Net／ViTの訓練、高度なハイパーパラメータ設定
 - CLAHEを含む決定的前処理、CPU／複数GPU選択、損失・検証指標グラフ、学習経過CSV
+- 新規学習、実行状態を含む完全再開、重みだけを使う追加学習の明確な選択
 - モデル構造の画面表示、ONNX／TensorBoard形式の出力
 - 汎用面積統計と、根長・投影面積・根長密度・トレンド抽出
 - 時系列画像の逐次／固定基準位置合わせと共通有効領域解析
@@ -79,7 +80,8 @@ uv run python -m annotator
 
 - 入力画像: PNG、JPEG、TIFF、BMP
 - ラベル: 入力画像と同名のPNG。クラス定義色で保存されます。
-- Checkpoint: RootStatsのメタ情報とモデルパラメータを含むZIP
+- モデルCheckpoint: RootStatsのメタ情報とモデルパラメータを含むZIP
+- 完全再開状態: 完了epochごとに原子的に更新される`resume_latest.zip`
 - ログ: `logs/annotator.log`
 - プロジェクト設定: `config/projects.json`
 - 訓練結果: `models/<実行日時>/`

@@ -1,4 +1,3 @@
-import itertools
 import os
 import typing
 from dataclasses import dataclass

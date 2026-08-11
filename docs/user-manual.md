@@ -257,11 +257,15 @@ Choose **Raw argmax** or **Probability-field refinement** before generating prev
 
 ### 7.2 Basic settings
 
-1. Select DeepLabV3+, U-Net, or ViT.
-2. Set the number of epochs.
-3. Review deterministic image preprocessing.
-4. Open **Advanced settings** when necessary.
-5. Select **Start training**.
+First choose one training route at the top of the page:
+
+- **New training** trains a new model from the active project and current settings.
+- **Resume training exactly** restores the model, optimizer, scheduler, AMP scaler, early-stopping state, and random generators. Select `resume_latest.zip`. Model structure, preprocessing, split, optimizer, loss, early stopping, and checkpoint monitor remain locked. Only additional epochs, CPU/GPU, selected GPUs, batch size, and output directory can change.
+- **Additional training from a model** uses model weights as initialization but resets the epoch, optimizer, scheduler, early-stopping, and best-score state. Use this route after adding images, changing labels, or changing training conditions.
+
+For new training, select DeepLabV3+, U-Net, or ViT, set the epoch count, review preprocessing, and open **Advanced settings** when necessary. For continuation routes, select a source checkpoint and review the displayed model, completed epoch, monitor, optimizer, scheduler, preprocessing, classes, and compatibility result. The start-button text and epoch summary change to reflect the selected route.
+
+Exact continuation requires identical decoded images, labels, class definitions, preprocessing, split groups, validation ratio, and split seed. If any fixed input differs, IRAE blocks exact continuation and directs the user to additional training. A model checkpoint without runtime state is also accepted only by the additional-training route.
 
 Deterministic preprocessing is applied in the same order during validation and inference and is stored in the checkpoint. Random data augmentation is separate and applies only to training data.
 
@@ -298,6 +302,10 @@ New users should retain recommended defaults and initially change only batch siz
 The **Loss** graph shows training and validation loss. **Validation metrics** shows Pixel Accuracy, Mean IoU, and Macro F1, or Precision, Recall, F1, and IoU for a selected class. Metric graphs use percent values; `training_progress.csv` and checkpoint metadata retain ratios in the range 0–1.
 
 The recommended checkpoint, epoch, monitor, and score are shown above the graphs. When every epoch is saved, this recommendation identifies the best checkpoint among them. The run folder contains checkpoints and `training_progress.csv`, including aggregate metrics, per-class metrics, selection scores, and checkpoint paths.
+
+The recommended model checkpoint and latest continuation state are displayed separately. Ordinary `checkpoint_<epoch>.zip` files remain compact files for inference, evaluation, and weights-only additional training. `resume_latest.zip` additionally contains optimizer, scheduler, AMP, early-stopping, and random-generator state and is atomically replaced after every completed epoch. If a run terminates unexpectedly, exact continuation returns to the preceding completed epoch.
+
+When exact continuation starts, the source checkpoint's final loss and metrics appear as `RunEpoch=0`, followed by new absolute epoch numbers. `training_progress.csv` records the start mode, parent checkpoint, resume anchor, and latest continuation path. The GUI does not merge the previous run's complete CSV history.
 
 **View model structure** displays an approachable hierarchy and parameter counts. Export ONNX or TensorBoard event files only when an external advanced representation is required.
 

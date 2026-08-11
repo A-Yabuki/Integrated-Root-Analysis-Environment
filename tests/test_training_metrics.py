@@ -5,16 +5,19 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+from torch.utils.data import DataLoader, TensorDataset
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
+from rootstats.ml.container.checkpoint import CheckPoint
 from rootstats.ml.container.data import MLClass
 from rootstats.ml.container.meta import (
     CheckpointSavePolicy,
     CheckpointSetting,
     EarlyStopSetting,
+    InputSetting,
     LossSetting,
     ModelSetting,
     OptimizerSetting,
@@ -24,8 +27,14 @@ from rootstats.ml.container.meta import (
     TrainingMonitorMetric,
     TrainingType,
 )
+from rootstats.ml.run.checkpoint_admin import TrainingCheckpointAdmin
 from rootstats.ml.run.segmentation_analysis import evaluate_indexed_segmentation_pairs
-from rootstats.ml.run.trainer import IntermediateTrainingResult, IntermediateValidationResult, Trainer
+from rootstats.ml.run.trainer import (
+    ImageClassificationTrainer,
+    IntermediateTrainingResult,
+    IntermediateValidationResult,
+    Trainer,
+)
 from rootstats.ml.run.training_hooks import StandardTrainingTrainerHooks, resolve_training_monitor
 from rootstats.ui.components.notif import QtUpdateNotifier
 from rootstats.ui.widgets.graph_viewer import GraphViewer, OnlineLineChart
@@ -155,6 +164,68 @@ def test_checkpoint_policy_and_progress_packet(
     assert row["V_Class_20_IoU"] == pytest.approx(0.5)
     assert row["CheckpointSaved"] is True
     assert row["NewBest"] is True
+
+
+def test_epoch_hook_always_writes_latest_resume_state(tmp_path: Path) -> None:
+    classes = [MLClass(0, "background", 10, 1, False), MLClass(1, "root", 20, 1, False)]
+    meta = _meta(CheckpointSavePolicy.best)
+    meta.input = InputSetting(classes=classes, dataset_fingerprint="dataset-1")
+    publisher = DataPublisher()
+    loader = DataLoader(
+        TensorDataset(torch.ones((4, 2))),
+        batch_size=2,
+        shuffle=True,
+        generator=torch.Generator().manual_seed(42),
+    )
+    admin = TrainingCheckpointAdmin(tmp_path)
+    hooks = StandardTrainingTrainerHooks(
+        admin,
+        publisher,
+        classes,
+        training_meta=meta,
+        dataloaders=[loader],
+    )
+    model = torch.nn.Linear(2, 2)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
+    trainer = ImageClassificationTrainer()
+    trainer.setup(model, torch.nn.CrossEntropyLoss(), optimizer, None, device="cpu")
+    trainer._adviser = Trainer.Adviser(patience=2, mode="max")
+    trainer._adviser(0.5)
+    trainer.current_stop_reason = "epoch_complete"
+    hooks.attach(trainer)
+    validation = _validation_result()
+    validation.monitor_value = hooks.evaluate_validation(validation)
+    validation.new_best = True
+    training = IntermediateTrainingResult(np.float64(0.5))
+    hooks._on_best_score(1, model, training, validation)
+
+    hooks._on_epoch_end(
+        1,
+        model,
+        training,
+        validation,
+    )
+
+    resume_path = tmp_path / "resume_latest.zip"
+    inspection = CheckPoint.inspect(resume_path)
+    assert resume_path.exists()
+    assert inspection.exact_resume_available is True
+    assert validation.resume_checkpoint_path == str(resume_path.absolute())
+    assert hooks.recommended_checkpoint == tmp_path.absolute() / "checkpoint_1.zip"
+    assert inspection.meta.resume is not None
+    assert inspection.meta.resume.recommended_checkpoint == str(hooks.recommended_checkpoint)
+
+    loaded = CheckPoint.load_from(resume_path, device="cpu", load_training_state=True)
+    resumed_admin = TrainingCheckpointAdmin(tmp_path / "continued")
+    resumed_admin.load_for_resume(loaded, require_runtime_state=True)
+    resumed_hooks = StandardTrainingTrainerHooks(
+        resumed_admin,
+        DataPublisher(),
+        classes,
+        training_meta=loaded.meta,
+    )
+    assert resumed_hooks.recommended_checkpoint == hooks.recommended_checkpoint
+    assert resumed_hooks.initial_best_score == pytest.approx(0.5)
 
 
 def test_metric_graph_replays_buffered_rows_when_class_changes() -> None:

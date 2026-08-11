@@ -20,6 +20,7 @@ IRAE is a desktop application for semantic-segmentation annotation, model traini
 - Train DeepLabV3+, standard U-Net, and ViT models with advanced hyperparameter settings
 - Apply deterministic preprocessing, including CLAHE, and choose CPU or multiple GPUs
 - Compare loss and validation-metric trends, choose a checkpoint monitor, and export all progress to CSV
+- Choose an explicit new-training, exact-resume, or weights-only additional-training route
 - View model structure and optionally export ONNX and TensorBoard representations
 - Calculate general area statistics and fine-root length, projected area, density, and trends
 - Register time-series images against adjacent or fixed references and analyze the common valid region
@@ -80,7 +81,8 @@ See the [English GUI User Manual](docs/user-manual.md) or [Japanese GUI User Man
 
 - Input images: PNG, JPEG, TIFF, and BMP
 - Labels: PNG files sharing the input image stem and using configured class colors
-- Checkpoints: ZIP archives containing RootStats metadata and model parameters
+- Model checkpoints: ZIP archives containing RootStats metadata and model parameters
+- Exact continuation state: `resume_latest.zip`, atomically replaced after every completed epoch
 - Application log: `logs/annotator.log`
 - Project registry: `config/projects.json`
 - Training outputs: `models/<run-date-time>/`

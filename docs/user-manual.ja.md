@@ -259,11 +259,15 @@ RootStats CheckpointのZIPを選択します。画面には次が表示されま
 
 ### 7.2 基本設定
 
-1. DeepLabV3+、U-Net、ViTのいずれかを選びます。
-2. エポック数を指定します。
-3. 画像前処理を確認します。
-4. 必要に応じて「高度な設定」を開きます。
-5. 「訓練開始」を押します。
+最初に画面上部で次の学習方法を選択します。
+
+- **新規学習**: 現在のプロジェクトと設定から新しいモデルを学習します。
+- **学習を完全再開**: モデル、Optimizer、Scheduler、AMP scaler、Early stopping、乱数状態を復元します。`resume_latest.zip`を選択してください。モデル構造、前処理、データ分割、Optimizer、Loss、Early stopping、Checkpoint監視設定は固定され、追加epoch、CPU／GPU、GPU選択、バッチサイズ、出力先だけを変更できます。
+- **既存モデルから追加学習**: モデル重みだけを初期値として使用し、epoch、Optimizer、Scheduler、Early stopping、最良指標をリセットします。画像追加、ラベル修正、学習条件変更後はこちらを使用します。
+
+新規学習ではDeepLabV3+、U-Net、ViTのいずれかを選び、epoch数、前処理、高度な設定を確認します。継続経路では開始元Checkpointを選択し、表示されたモデル、完了epoch、監視指標、Optimizer、Scheduler、前処理、クラス、互換性を確認します。選択経路に応じて開始ボタンとepoch見込み表示が変わります。
+
+完全再開では、デコード後の画像・ラベル、クラス定義、前処理、分割グループ、検証比率、分割seedが一致する必要があります。固定条件が変わっている場合は完全再開を禁止し、追加学習へ誘導します。実行状態を持たないモデルCheckpointも追加学習でのみ利用できます。
 
 画像前処理は検証・推論でも同じ順序と設定で適用され、Checkpointへ保存されます。データ拡張は前処理とは別に訓練データだけへ適用されます。
 
@@ -294,6 +298,10 @@ Checkpointは「毎epoch保存」または「監視指標が改善した場合�
 「損失」グラフには訓練損失と検証損失が表示されます。「検証指標」ではPixel Accuracy、Mean IoU、Macro F1、または選択クラスのPrecision、Recall、F1、IoUを確認できます。画面はパーセント表示ですが、`training_progress.csv`とCheckpointメタ情報には0～1の比率で保存されます。
 
 グラフ上部には推奨Checkpoint、epoch、監視指標、スコアが表示されます。毎epoch保存する場合も、その中から最良のCheckpointを確認できます。`training_progress.csv`には集約・クラス別指標、選択スコア、保存先も記録されます。
+
+推論・評価向けの推奨モデルCheckpointと、最新の完全再開状態は別に表示されます。通常の`checkpoint_<epoch>.zip`は推論、評価、重みからの追加学習に使用する軽量ファイルです。`resume_latest.zip`にはOptimizer、Scheduler、AMP、Early stopping、乱数状態も含まれ、完了epochごとに原子的に上書きされます。異常終了時は直前の完了epochから完全再開できます。
+
+完全再開時は、開始元Checkpointの最終損失・指標を`RunEpoch=0`の接続点として表示し、以降を絶対epochで追記します。`training_progress.csv`には開始方式、親Checkpoint、接続点、最新継続状態のパスを記録します。以前のCSV履歴全体は結合しません。
 
 「モデル構造を表示」では一般向けの階層表示を確認できます。高度な外部利用が必要な場合のみ、ONNXまたはTensorBoardイベント形式で出力してください。
 

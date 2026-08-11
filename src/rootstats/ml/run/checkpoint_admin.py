@@ -19,9 +19,11 @@ from rootstats.ml.container.meta import (
     TaskKind,
     TrainingMeta,
     TrainingResult,
+    TrainingResumeSummary,
     TrainingType,
 )
 from rootstats.ml.run.trainer import IntermediateTrainingResult, IntermediateValidationResult
+from rootstats.ml.run.training_state import TrainingRuntimeState
 
 
 class TrainingCheckpointAdmin:
@@ -54,6 +56,7 @@ class TrainingCheckpointAdmin:
         self._training_type = training_type
         self._training_genre = training_genre
         self._start_point: CheckPoint | None = None
+        self._weight_source: CheckPoint | None = None
 
     @property
     def output_dir(self) -> Path:
@@ -112,11 +115,57 @@ class TrainingCheckpointAdmin:
         """
         return self._start_point
 
+    @property
+    def weight_source(self) -> CheckPoint | None:
+        """Return the checkpoint supplying initial model parameters.
+
+        Returns
+        -------
+        CheckPoint or None
+            Exact-resume anchor or weights-only initialization source.
+        """
+        return self._weight_source
+
+    @property
+    def runtime_state(self) -> TrainingRuntimeState | None:
+        """Return exact-continuation state loaded with the resume anchor.
+
+        Returns
+        -------
+        TrainingRuntimeState or None
+            Loaded runtime state.
+        """
+        return self._start_point.training_state if self._start_point is not None else None
+
     def clear_start_point(self) -> None:
         """Remove the resume anchor so the next run starts from scratch."""
         self._start_point = None
+        self._weight_source = None
 
-    def load_for_resume(self, source: str | bytes | os.PathLike[str] | CheckPoint) -> CheckPoint:
+    def load_weights(self, source: str | bytes | os.PathLike[str] | CheckPoint) -> CheckPoint:
+        """Register a checkpoint as a weights-only initialization source.
+
+        Parameters
+        ----------
+        source:
+            Checkpoint path or object.
+
+        Returns
+        -------
+        CheckPoint
+            Registered checkpoint.
+        """
+        checkpoint = source if isinstance(source, CheckPoint) else CheckPoint.load_from(source, self._device)
+        self._weight_source = checkpoint
+        self._start_point = None
+        return checkpoint
+
+    def load_for_resume(
+        self,
+        source: str | bytes | os.PathLike[str] | CheckPoint,
+        *,
+        require_runtime_state: bool = False,
+    ) -> CheckPoint:
         """
         Register a checkpoint as the resume anchor.
 
@@ -124,6 +173,8 @@ class TrainingCheckpointAdmin:
         ----------
         source:
             Path to a checkpoint zip or an already-loaded :class:`CheckPoint`.
+        require_runtime_state:
+            Whether missing ``training_state.pt`` is an error.
 
         Returns
         -------
@@ -133,10 +184,17 @@ class TrainingCheckpointAdmin:
         if isinstance(source, CheckPoint):
             ckpt = source
         else:
-            ckpt = CheckPoint.load_from(source, self._device)
+            ckpt = CheckPoint.load_from(
+                source,
+                self._device,
+                load_training_state=require_runtime_state,
+            )
         if ckpt.meta.result is None:
             raise ValueError("A checkpoint without a training result cannot be used to resume training.")
+        if require_runtime_state and ckpt.training_state is None:
+            raise ValueError("The checkpoint does not contain exact-continuation runtime state.")
         self._start_point = ckpt
+        self._weight_source = ckpt
         return ckpt
 
     def absolute_epoch_range(self, run_epoch_index: int) -> tuple[int, int]:
@@ -276,6 +334,59 @@ class TrainingCheckpointAdmin:
 
         when = datetime.now()
         training_meta.result = training_result
+        training_meta.resume = None
         training_meta.last_update_time = when
         CheckPoint(training_meta, model.state_dict()).save_to(path)
+        return path
+
+    def save_resume_checkpoint(
+        self,
+        *,
+        model: nn.Module,
+        run_epoch_index: int,
+        t_result: IntermediateTrainingResult,
+        v_result: IntermediateValidationResult,
+        training_meta: TrainingMeta,
+        runtime_state: TrainingRuntimeState,
+        recommended_checkpoint: Path | None = None,
+    ) -> Path:
+        """Atomically overwrite the latest exact-continuation checkpoint.
+
+        Parameters
+        ----------
+        model:
+            Model at the completed epoch boundary.
+        run_epoch_index:
+            One-based epoch index in the active run.
+        t_result, v_result:
+            Latest training and validation results.
+        training_meta:
+            Live metadata embedded in the archive.
+        runtime_state:
+            Optimizer, scheduler, adviser, scaler, and RNG state.
+        recommended_checkpoint:
+            Best lightweight model checkpoint selected so far.
+
+        Returns
+        -------
+        Path
+            ``resume_latest.zip`` in the run output directory.
+        """
+        path = self._output_dir.absolute() / "resume_latest.zip"
+        training_meta.result = self.build_training_result(
+            run_epoch_index=run_epoch_index,
+            t_result=t_result,
+            v_result=v_result,
+            save_path=path,
+            checkpoint_reason="resume_latest",
+            selection_class_value=training_meta.parameters.checkpoint.class_value,
+        )
+        training_meta.resume = TrainingResumeSummary(
+            runtime_state.schema_version,
+            runtime_state.completed_epoch,
+            runtime_state.stop_reason,
+            str(recommended_checkpoint.absolute()) if recommended_checkpoint is not None else None,
+        )
+        training_meta.last_update_time = datetime.now()
+        CheckPoint(training_meta, model.state_dict(), runtime_state).save_to(path)
         return path

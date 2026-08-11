@@ -68,6 +68,8 @@ class IntermediateValidationResult:
         minimum delta.
     checkpoint_path:
         Checkpoint written for this epoch, if any.
+    resume_checkpoint_path:
+        Latest exact-continuation checkpoint written for this epoch.
     """
 
     loss: np.floating
@@ -77,6 +79,7 @@ class IntermediateValidationResult:
     monitor_value: float | None = None
     new_best: bool = False
     checkpoint_path: str | None = None
+    resume_checkpoint_path: str | None = None
 
 
 class StopToken:
@@ -211,6 +214,48 @@ class Trainer(ABC):
                 if self.counter >= self.patience:
                     self.early_stopping = True
 
+        def state_dict(self) -> dict[str, Any]:
+            """Return serializable best-score and early-stopping state.
+
+            Returns
+            -------
+            dict[str, typing.Any]
+                Adviser state at the current epoch boundary.
+            """
+            return {
+                "patience": self.patience,
+                "delta": self.delta,
+                "mode": self.mode,
+                "best_score_updated": self.best_score_updated,
+                "best_score": self.best_score,
+                "counter": self.counter,
+                "early_stopping": self.early_stopping,
+                "val_loss_min": float(self.val_loss_min),
+            }
+
+        def load_state_dict(self, state: dict[str, Any]) -> None:
+            """Restore a state produced by :meth:`state_dict`.
+
+            Parameters
+            ----------
+            state:
+                Previously captured adviser state.
+
+            Raises
+            ------
+            ValueError
+                If fixed early-stopping settings differ.
+            """
+            if int(state["patience"]) != self.patience:
+                raise ValueError("Early-stopping patience differs from the continuation checkpoint.")
+            if float(state["delta"]) != self.delta or str(state["mode"]) != self.mode:
+                raise ValueError("Early-stopping monitor settings differ from the continuation checkpoint.")
+            self.best_score_updated = bool(state["best_score_updated"])
+            self.best_score = float(state["best_score"]) if state.get("best_score") is not None else None
+            self.counter = int(state["counter"])
+            self.early_stopping = bool(state["early_stopping"])
+            self.val_loss_min = float(state["val_loss_min"])
+
     def __init__(self):
         """Initialize the trainer with empty model, optimizer, and handler state."""
         self.model: nn.Module | None = None
@@ -221,7 +266,54 @@ class Trainer(ABC):
         self.num_gpu: int = 0
         self.device = torch.device("cpu")
         self._scaler: torch.amp.GradScaler | None = None
+        self._adviser: Trainer.Adviser | None = None
+        self.current_stop_reason: str = "not_started"
         self._handlers: dict[TrainingEventType, list[Callable]] = defaultdict(list)
+
+    def scaler_state_dict(self) -> dict[str, Any] | None:
+        """Return the AMP scaler state when mixed precision is active.
+
+        Returns
+        -------
+        dict[str, typing.Any] or None
+            Scaler state, or ``None`` for CPU training.
+        """
+        if self._scaler is None or not self._scaler.is_enabled():
+            return None
+        return self._scaler.state_dict()
+
+    def load_scaler_state_dict(self, state: dict[str, Any] | None) -> bool:
+        """Restore AMP scaler state when compatible with the selected device.
+
+        Parameters
+        ----------
+        state:
+            Saved scaler state, or ``None`` when the source used no AMP.
+
+        Returns
+        -------
+        bool
+            ``True`` when no device adaptation was required.
+        """
+        enabled = self._scaler is not None and self._scaler.is_enabled()
+        if state is None:
+            return not enabled
+        if not enabled:
+            return False
+        self._scaler.load_state_dict(state)
+        return True
+
+    def adviser_state_dict(self) -> dict[str, Any]:
+        """Return the live validation adviser state.
+
+        Returns
+        -------
+        dict[str, typing.Any]
+            Best-score and early-stopping state.
+        """
+        if self._adviser is None:
+            raise RuntimeError("Training adviser is unavailable before training starts.")
+        return self._adviser.state_dict()
 
     def add_event_handler(self, event_type: TrainingEventType, handler: Callable) -> None:
         """Register a callback handler for a Trainer event."""
@@ -289,6 +381,7 @@ class Trainer(ABC):
         validation_evaluator: Callable[[IntermediateValidationResult], float] | None = None,
         monitor_mode: Literal["min", "max"] = "min",
         initial_best_score: float | None = None,
+        initial_adviser_state: dict[str, Any] | None = None,
     ) -> None:
         """
         Run the training loop for the configured number of epochs.
@@ -314,6 +407,8 @@ class Trainer(ABC):
             Whether lower or higher monitor values are better.
         initial_best_score:
             Optional compatible score restored from a resume checkpoint.
+        initial_adviser_state:
+            Complete adviser state restored for exact continuation.
         """
         self._emit(TrainingEventType.TRAIN_START, num_epochs, self.model)
 
@@ -325,6 +420,9 @@ class Trainer(ABC):
             initial_best_score,
             self.debug,
         )
+        if initial_adviser_state is not None:
+            adviser.load_state_dict(initial_adviser_state)
+        self._adviser = adviser
         completed_epoch = 0
         try:
             for epoch in range(1, num_epochs + 1):
@@ -339,20 +437,33 @@ class Trainer(ABC):
                 v_result.monitor_value = score
                 v_result.new_best = adviser.best_score_updated
 
+                early_stop = bool(stopping_enabled and adviser.early_stopping)
+                abort_requested = bool(stop_token is not None and stop_token.should_abort())
+                if early_stop:
+                    self.current_stop_reason = "early_stopping"
+                elif abort_requested:
+                    self.current_stop_reason = "user_abort"
+                elif epoch == num_epochs:
+                    self.current_stop_reason = "completed"
+                else:
+                    self.current_stop_reason = "epoch_complete"
+
+                # Store continuation state after the scheduler has advanced to
+                # the learning rate that an uninterrupted next epoch would use.
+                if self.scheduler is not None:
+                    self.scheduler.step()
+
                 if adviser.best_score_updated:
                     self._emit(TrainingEventType.BEST_SCORE_MARK, epoch, self.model, t_result, v_result)
 
                 self._emit(TrainingEventType.EPOCH_END, epoch, self.model, t_result, v_result)
 
-                if stopping_enabled and adviser.early_stopping:
+                if early_stop:
                     break
 
-                if stop_token is not None and stop_token.should_abort():
+                if abort_requested:
                     self._emit(TrainingEventType.TRAIN_ABORT, epoch)
                     break
-
-                if self.scheduler is not None:
-                    self.scheduler.step()
 
             self._emit(TrainingEventType.TRAIN_END, completed_epoch, self.model)
         finally:
@@ -367,6 +478,8 @@ class Trainer(ABC):
         self.lossfn = None
         self.scheduler = None
         self._scaler = None
+        self._adviser = None
+        self.current_stop_reason = "not_started"
         self.debug = False
 
     @abstractmethod

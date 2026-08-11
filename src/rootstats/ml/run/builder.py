@@ -11,7 +11,10 @@ This module replaces the monolithic ``TrainingRunnerBuilder`` with two concerns:
 (:class:`~rootstats.ml.run.runner.TrainingRunner` + :class:`~rootstats.ml.run.training_hooks.StandardTrainingTrainerHooks`).
 """
 
+import hashlib
+import json
 import os
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -30,7 +33,7 @@ from rootstats.img.preprocessing import (
     PreprocessingConfig,
     recommended_preprocessing_config,
 )
-from rootstats.ml.container.checkpoint import CheckPoint
+from rootstats.ml.container.checkpoint import CheckPoint, checkpoint_sha256
 from rootstats.ml.container.data import (
     SEGMENTATION_IGNORE_INDEX,
     ImageClassificationClass,
@@ -55,8 +58,10 @@ from rootstats.ml.container.meta import (
     ParameterSetting,
     SchedulerSetting,
     TaskKind,
+    TrainingLineage,
     TrainingMeta,
     TrainingMonitorMetric,
+    TrainingStartMode,
     TrainingType,
 )
 from rootstats.ml.modules.deeplabv3plus import DeepLabV3Plus
@@ -66,6 +71,7 @@ from rootstats.ml.run.checkpoint_admin import TrainingCheckpointAdmin
 from rootstats.ml.run.runner import TrainingRunner, TrainingRunnerConfig
 from rootstats.ml.run.trainer import ImageClassificationTrainer, StopToken
 from rootstats.ml.run.training_hooks import StandardTrainingTrainerHooks
+from rootstats.ml.run.training_state import restore_training_runtime_state
 from rootstats.ml.utils.io import export_onnx, write_tfevents
 from rootstats.ml.utils.weights import init_weight
 from rootstats.utils.cache import DiskCacheManager
@@ -373,28 +379,28 @@ class InputDataManager:
         if len(self._classes) < 2:
             raise ValueError("Semantic-segmentation training requires at least two non-ignored classes.")
 
+        partitioning = tuple(float(value) for value in partitioning)
         preprocessing_pipeline = ImagePreprocessingPipeline(preprocessing)
 
         def _load_pair(
             image_path: Path,
             label_path: Path,
-            _group_id: str,
-        ) -> tuple[SupervisedMLData, np.ndarray, np.ndarray, int, np.ndarray]:
+            group_id: str,
+        ) -> tuple[SupervisedMLData, np.ndarray, np.ndarray, int, np.ndarray, str]:
             """Load one pair and calculate deterministic channel moments.
 
             Parameters
             ----------
             image_path, label_path:
                 Paired source image and color-label paths.
-            _group_id:
-                Split group associated with the pair. It is unused during
-                loading but retained in the source tuple.
+            group_id:
+                Split group associated with the pair.
 
             Returns
             -------
             tuple
                 Supervised data, per-channel sum, squared sum, pixel count,
-                and model-class pixel counts.
+                model-class pixel counts, and a decoded-content digest.
             """
             image = load_image(image_path, use_disk_cache, cache_manager)
             label = load_label(label_path, self._all_classes, use_disk_cache, cache_manager)
@@ -408,18 +414,59 @@ class InputDataManager:
             channel_square_sum = np.sum(np.square(processed), axis=(0, 1), dtype=np.float64)
             valid_label = label.data[label.data != SEGMENTATION_IGNORE_INDEX]
             class_counts = np.bincount(valid_label.astype(np.int64), minlength=len(self._classes))
+            content_digest = hashlib.sha256()
+            for name, value in (
+                (image_path.name, image.data),
+                (label_path.name, label.data),
+            ):
+                contiguous = np.ascontiguousarray(value)
+                content_digest.update(name.encode("utf-8"))
+                content_digest.update(str(contiguous.shape).encode("ascii"))
+                content_digest.update(contiguous.dtype.str.encode("ascii"))
+                content_digest.update(contiguous.tobytes())
+            content_digest.update(group_id.encode("utf-8"))
             return (
                 SupervisedMLData(image, label),
                 channel_sum,
                 channel_square_sum,
                 processed.shape[0] * processed.shape[1],
                 class_counts,
+                content_digest.hexdigest(),
             )
 
         use_disk_cache = cache_manager is not None
         loaded_results = exec_parallel(_load_pair, self._datasrc, max_workers=4)
         loaded = [loaded_results[index] for index in range(len(self._datasrc))]
         loaded_data = [item[0] for item in loaded]
+        fingerprint = hashlib.sha256()
+        fixed_input = {
+            "classes": [
+                {
+                    "id": item.id,
+                    "name": item.name,
+                    "value": item.value,
+                    "weight": item.weight,
+                    "ignore": item.ignore,
+                    "color": item.color,
+                }
+                for item in self._all_classes
+            ],
+            "preprocessing": preprocessing_pipeline.config,
+            "partitioning": [float(value) for value in partitioning],
+            "random_seed": int(random_seed),
+            "pairs": [
+                {
+                    "image": source[0].name,
+                    "label": source[1].name,
+                    "group": source[2],
+                    "content": item[5],
+                }
+                for source, item in zip(self._datasrc, loaded, strict=True)
+            ],
+        }
+        fingerprint.update(
+            json.dumps(fixed_input, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
         partitions = _partition_indices_by_group(
             [source[2] for source in self._datasrc],
             partitioning,
@@ -479,6 +526,7 @@ class InputDataManager:
                 [float(value) for value in std],
             ),
             preprocessing=preprocessing_pipeline.config,
+            dataset_fingerprint=fingerprint.hexdigest(),
         )
 
         return DatasetBundle(
@@ -488,6 +536,39 @@ class InputDataManager:
             input_setting,
             tuple(partition_class_counts),
         )
+
+
+def _training_lineage(
+    source: str | bytes | os.PathLike[str] | CheckPoint,
+    checkpoint: CheckPoint,
+    mode: TrainingStartMode,
+) -> TrainingLineage:
+    """Build portable parent-checkpoint provenance.
+
+    Parameters
+    ----------
+    source:
+        Parent checkpoint path or loaded object.
+    checkpoint:
+        Loaded parent checkpoint.
+    mode:
+        Continuation mode for the new run.
+
+    Returns
+    -------
+    TrainingLineage
+        Parent file name, digest, and completed epoch.
+    """
+    parent_name: str | None = None
+    parent_digest: str | None = None
+    if not isinstance(source, CheckPoint):
+        source_path = Path(os.fsdecode(source))
+        parent_name = source_path.name
+        parent_digest = checkpoint_sha256(source_path)
+    elif checkpoint.meta.result is not None:
+        parent_name = Path(checkpoint.meta.result.save_as).name
+    parent_epoch = checkpoint.meta.result.end_epoch if checkpoint.meta.result is not None else None
+    return TrainingLineage(mode, parent_name, parent_digest, parent_epoch)
 
 
 class TrainingConfig:
@@ -522,6 +603,7 @@ class TrainingConfig:
         self.publisher = DataPublisher()
         self._subscribers: list[DataSubscriber] = []
         self.gpu_ids = tuple(int(gpu_id) for gpu_id in (gpu_ids or ()))
+        self.resume_warnings: list[str] = []
         self.set_subscribers(report_subscribers)
 
     @classmethod
@@ -633,6 +715,7 @@ class TrainingConfig:
                 ),
                 result=None,
                 last_update_time=datetime.now(),
+                lineage=TrainingLineage(TrainingStartMode.new),
             ),
             checkpoint_admin=checkpoint_admin,
             report_subscribers=report_subscribers,
@@ -703,6 +786,165 @@ class TrainingConfig:
             gpu_ids=resume_gpu_ids,
         )
         return instance
+
+    @classmethod
+    def resume_exact(
+        cls,
+        out_dir: Path,
+        source: str | bytes | os.PathLike[str] | CheckPoint,
+        report_subscribers: Iterable[DataSubscriber] | None = None,
+        *,
+        device: str | None = None,
+        gpu_ids: Iterable[int] | None = None,
+        batch_size: int | None = None,
+    ) -> TrainingConfig:
+        """Restore a complete training run at a completed epoch boundary.
+
+        Parameters
+        ----------
+        out_dir:
+            New directory receiving continued-run outputs.
+        source:
+            ``resume_latest.zip`` path or a loaded checkpoint containing runtime
+            state.
+        report_subscribers:
+            Progress subscribers for the continued run.
+        device, gpu_ids, batch_size:
+            Runtime-only overrides allowed during exact continuation.
+
+        Returns
+        -------
+        TrainingConfig
+            Strict exact-continuation configuration.
+
+        Raises
+        ------
+        ValueError
+            If runtime state, completed results, input metadata, or a resumable
+            stop condition is missing.
+        """
+        if isinstance(source, CheckPoint):
+            checkpoint = source
+        else:
+            inspection = CheckPoint.inspect(os.fsdecode(source))
+            if not inspection.exact_resume_available:
+                raise ValueError(f"Checkpoint cannot resume exactly: {inspection.exact_resume_reason}")
+            checkpoint = CheckPoint.load_from(
+                source,
+                device="cpu",
+                load_training_state=True,
+            )
+        runtime_state = checkpoint.training_state
+        if runtime_state is None:
+            raise ValueError("The checkpoint does not contain exact-continuation runtime state.")
+        if checkpoint.meta.result is None:
+            raise ValueError("The checkpoint does not contain a completed epoch.")
+        if runtime_state.stop_reason == "early_stopping":
+            raise ValueError("A run that reached early stopping must use weights-only additional training.")
+        if checkpoint.meta.input is None or checkpoint.meta.input.options is None:
+            raise ValueError("The checkpoint does not contain complete input settings.")
+        if checkpoint.meta.input.dataset_fingerprint is None:
+            raise ValueError("The checkpoint does not contain a dataset fingerprint.")
+        if runtime_state.dataset_fingerprint != checkpoint.meta.input.dataset_fingerprint:
+            raise ValueError("Checkpoint runtime state and metadata use different dataset fingerprints.")
+        if runtime_state.completed_epoch != checkpoint.meta.result.end_epoch:
+            raise ValueError("Checkpoint runtime state and metadata use different completed epochs.")
+
+        meta = deepcopy(checkpoint.meta)
+        resume_device = meta.device if device is None else device
+        meta.device = str(resume_device)
+        resume_gpu_ids = gpu_ids
+        if resume_gpu_ids is None and str(resume_device).lower().startswith("cuda:"):
+            try:
+                resume_gpu_ids = [int(str(resume_device).split(":", 1)[1])]
+            except ValueError:
+                resume_gpu_ids = None
+        if batch_size is not None:
+            meta.input.batch_size = int(batch_size)
+        meta.lineage = _training_lineage(source, checkpoint, TrainingStartMode.exact_resume)
+        meta.last_update_time = datetime.now()
+        admin = TrainingCheckpointAdmin(
+            out_dir,
+            device=str(resume_device),
+            training_type=meta.type,
+            training_genre=meta.task,
+        )
+        admin.load_for_resume(checkpoint, require_runtime_state=True)
+        return cls(
+            meta,
+            admin,
+            report_subscribers=report_subscribers,
+            gpu_ids=resume_gpu_ids,
+        )
+
+    @classmethod
+    def create_from_checkpoint(
+        cls,
+        out_dir: Path,
+        source: str | bytes | os.PathLike[str] | CheckPoint,
+        report_subscribers: Iterable[DataSubscriber] | None = None,
+        *,
+        device: str | None = None,
+        gpu_ids: Iterable[int] | None = None,
+        batch_size: int | None = None,
+    ) -> TrainingConfig:
+        """Create a new run initialized from checkpoint model weights.
+
+        Optimizer, scheduler, selection, early-stopping, epoch, and random states
+        are not restored. The caller may replace non-architectural training
+        settings before creating a runner.
+
+        Parameters
+        ----------
+        out_dir:
+            Directory receiving the new run.
+        source:
+            Model checkpoint path or loaded object.
+        report_subscribers:
+            Progress subscribers for the new run.
+        device, gpu_ids, batch_size:
+            Optional runtime overrides.
+
+        Returns
+        -------
+        TrainingConfig
+            Weights-only warm-start configuration with epoch numbering reset.
+        """
+        checkpoint = (
+            source
+            if isinstance(source, CheckPoint)
+            else CheckPoint.load_from(source, device="cpu")
+        )
+        if checkpoint.meta.input is None or checkpoint.meta.input.options is None:
+            raise ValueError("The checkpoint does not contain complete input settings.")
+        meta = deepcopy(checkpoint.meta)
+        warm_device = meta.device if device is None else device
+        meta.device = str(warm_device)
+        warm_gpu_ids = gpu_ids
+        if warm_gpu_ids is None and str(warm_device).lower().startswith("cuda:"):
+            try:
+                warm_gpu_ids = [int(str(warm_device).split(":", 1)[1])]
+            except ValueError:
+                warm_gpu_ids = None
+        if batch_size is not None:
+            meta.input.batch_size = int(batch_size)
+        meta.result = None
+        meta.resume = None
+        meta.lineage = _training_lineage(source, checkpoint, TrainingStartMode.warm_start)
+        meta.last_update_time = datetime.now()
+        admin = TrainingCheckpointAdmin(
+            out_dir,
+            device=str(warm_device),
+            training_type=meta.type,
+            training_genre=meta.task,
+        )
+        admin.load_weights(checkpoint)
+        return cls(
+            meta,
+            admin,
+            report_subscribers=report_subscribers,
+            gpu_ids=warm_gpu_ids,
+        )
 
     def set_model_setting(
         self,
@@ -857,9 +1099,15 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
     ValueError
         If data, model, optimizer, scheduler, loss, or GPU settings are invalid.
     """
-    input_options = config.meta.input.options
+    expected_input = config.meta.input
+    if expected_input is None:
+        raise ValueError("Training input settings are missing.")
+    input_options = expected_input.options
     if input_options is None:
         raise ValueError("Training input options are missing.")
+    start_mode = config.meta.lineage.start_mode
+    expected_fingerprint = expected_input.dataset_fingerprint
+    expected_class_values = [item.value for item in expected_input.classes or []]
     np.random.seed(input_options.split_seed)
     torch.manual_seed(input_options.split_seed)
     if torch.cuda.is_available():
@@ -875,6 +1123,22 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
         random_seed=input_options.split_seed,
     )
     bundle.setting.options = input_options
+    if start_mode is TrainingStartMode.exact_resume:
+        runtime_state = config.checkpoint_admin.runtime_state
+        if runtime_state is None:
+            raise ValueError("Exact continuation requires a loaded runtime state.")
+        if expected_fingerprint is None or bundle.setting.dataset_fingerprint != expected_fingerprint:
+            raise ValueError(
+                "The current images, labels, classes, preprocessing, or split settings differ from the continuation checkpoint."
+            )
+        if runtime_state.dataset_fingerprint != bundle.setting.dataset_fingerprint:
+            raise ValueError("Runtime-state dataset fingerprint does not match the current training input.")
+    elif start_mode is TrainingStartMode.warm_start:
+        current_class_values = [item.value for item in bundle.setting.classes or []]
+        if current_class_values != expected_class_values:
+            raise ValueError(
+                "Warm-start training requires the same ordered active class values as the checkpoint."
+            )
     config.meta.input = bundle.setting
 
     checkpoint_setting = config.meta.parameters.checkpoint
@@ -897,7 +1161,7 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
     device = resolve_compute_device(config.meta.device, config.gpu_ids)
     config.meta.device = str(device)
     construction_setting = config.meta.model
-    if config.checkpoint_admin.start_point is not None and construction_setting.architecture.get("pretrained_backbone", False):
+    if config.checkpoint_admin.weight_source is not None and construction_setting.architecture.get("pretrained_backbone", False):
         construction_architecture = dict(construction_setting.architecture)
         construction_architecture["pretrained_backbone"] = False
         construction_setting = ModelSetting(construction_setting.model, construction_architecture)
@@ -916,7 +1180,21 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
 
     trainer = ImageClassificationTrainer()
     trainer.setup(model, lossfn, optimizer, scheduler, device=device)
-    hooks = StandardTrainingTrainerHooks(config.checkpoint_admin, config.publisher, config.meta.input.classes, training_meta=config.meta)
+    runtime_state = config.checkpoint_admin.runtime_state
+    if start_mode is TrainingStartMode.exact_resume:
+        assert runtime_state is not None
+        config.resume_warnings = restore_training_runtime_state(
+            runtime_state,
+            trainer,
+            bundle.datasets,
+        )
+    hooks = StandardTrainingTrainerHooks(
+        config.checkpoint_admin,
+        config.publisher,
+        config.meta.input.classes,
+        training_meta=config.meta,
+        dataloaders=bundle.datasets,
+    )
     hooks.attach(trainer)
     runner_cnf = TrainingRunnerConfig(
         trainer=trainer,
@@ -927,6 +1205,7 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
         validation_evaluator=hooks.evaluate_validation,
         monitor_mode=hooks.monitor_mode,
         initial_best_score=hooks.initial_best_score,
+        initial_adviser_state=(runtime_state.adviser_state if start_mode is TrainingStartMode.exact_resume else None),
     )
 
     runner = TrainingRunner(runner_cnf)
@@ -1362,8 +1641,8 @@ def _load_model(
         Whether to apply RootStats initialization when no resume checkpoint is
         present. Disable this to preserve pretrained constructor weights.
     """
-    if checkpoint_admin.start_point:
+    if checkpoint_admin.weight_source:
         target = model.module if isinstance(model, nn.DataParallel) else model
-        target.load_state_dict(checkpoint_admin.start_point.params, strict=True, assign=False)
+        target.load_state_dict(checkpoint_admin.weight_source.params, strict=True, assign=False)
     elif initialize:
         init_weight(model)

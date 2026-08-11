@@ -41,6 +41,7 @@ class TrainingRunnerConfig:
     validation_evaluator: Callable[[IntermediateValidationResult], float] | None = None
     monitor_mode: Literal["min", "max"] = "min"
     initial_best_score: float | None = None
+    initial_adviser_state: dict[str, object] | None = None
 
 
 class TrainingRunner:
@@ -63,6 +64,7 @@ class TrainingRunner:
         self._validation_evaluator = config.validation_evaluator
         self._monitor_mode = config.monitor_mode
         self._initial_best_score = config.initial_best_score
+        self._initial_adviser_state = config.initial_adviser_state
         self._training_thread: threading.Thread | None = None
 
     def _train_loop(self, epoch: int) -> None:
@@ -83,6 +85,7 @@ class TrainingRunner:
             self._validation_evaluator,
             self._monitor_mode,
             self._initial_best_score,
+            self._initial_adviser_state,
         )
 
     def run(self, epoch: int) -> threading.Thread:

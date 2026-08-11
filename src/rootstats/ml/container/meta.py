@@ -46,6 +46,65 @@ class TrainingMonitorMetric(StrEnum):
     class_f1 = auto()
 
 
+class TrainingStartMode(StrEnum):
+    """How a training run obtains its initial model state."""
+
+    new = auto()
+    exact_resume = auto()
+    warm_start = auto()
+
+
+@validate_dataclass
+@dataclass
+class TrainingLineage:
+    """Provenance linking a training run to an optional parent checkpoint.
+
+    Parameters
+    ----------
+    start_mode:
+        Whether the run is new, an exact resume, or a weights-only warm start.
+    parent_checkpoint:
+        Portable parent checkpoint file name, or ``None`` for a new run.
+    parent_sha256:
+        SHA-256 digest of the parent archive when it was loaded from a path.
+    parent_epoch:
+        Last completed epoch represented by the parent checkpoint.
+    """
+
+    start_mode: TrainingStartMode = TrainingStartMode.new
+    parent_checkpoint: str | None = None
+    parent_sha256: str | None = None
+    parent_epoch: int | None = None
+
+
+@validate_dataclass
+@dataclass
+class TrainingResumeSummary:
+    """Small exact-resume summary stored in checkpoint JSON metadata.
+
+    The large optimizer and random-number-generator states remain in
+    ``training_state.pt``. This summary lets callers inspect resume capability
+    without loading model or optimizer tensors.
+
+    Parameters
+    ----------
+    schema_version:
+        Runtime-state serialization version.
+    completed_epoch:
+        Absolute epoch represented by the resume archive.
+    stop_reason:
+        Reason the represented epoch ended.
+    recommended_checkpoint:
+        Best lightweight model checkpoint selected so far, kept separate from
+        the latest exact-continuation archive.
+    """
+
+    schema_version: int
+    completed_epoch: int
+    stop_reason: str
+    recommended_checkpoint: str | None = None
+
+
 @validate_dataclass
 @dataclass
 class TrainingMeta:
@@ -79,6 +138,8 @@ class TrainingMeta:
     parameters: ParameterSetting
     result: TrainingResult | None
     last_update_time: datetime
+    lineage: TrainingLineage = field(default_factory=TrainingLineage)
+    resume: TrainingResumeSummary | None = None
 
 
 # --- Input data settings -----------------------------------------------------
@@ -104,6 +165,7 @@ class InputSetting:
     stats: ImageStatistics | None = None
     options: InputOptions | None = None
     preprocessing: list[dict[str, Any]] | None = None
+    dataset_fingerprint: str | None = None
 
 
 @validate_dataclass

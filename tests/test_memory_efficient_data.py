@@ -9,7 +9,6 @@ disk caching and lazy loading implementation.
 import os
 import sys
 import tempfile
-from pathlib import Path
 
 import numpy as np
 
@@ -17,7 +16,6 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "rootstats"))
 
 from rootstats.ml.container.data import MatMLData, SupervisedMLData
-
 from rootstats.utils.cache import DiskCacheManager
 from rootstats.utils.mem import get_memory_usage
 

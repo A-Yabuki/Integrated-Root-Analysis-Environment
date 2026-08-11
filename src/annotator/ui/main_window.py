@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -12,11 +13,13 @@ from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QP
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -29,6 +32,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressDialog,
     QPushButton,
+    QRadioButton,
     QSlider,
     QSpinBox,
     QSplitter,
@@ -65,6 +69,8 @@ from rootstats.img.registration import (
     group_time_series_paths,
     register_image_paths,
 )
+from rootstats.ml.container.checkpoint import CheckPoint, CheckpointInspection
+from rootstats.ml.container.meta import TaskKind, TrainingStartMode
 from rootstats.ml.run.inference import SegmentationInferenceResult
 from rootstats.ml.run.probability_refinement import (
     ProbabilityFieldRefinementSettings,
@@ -117,9 +123,19 @@ class MainWindow(QMainWindow):
         self._crop_tool: Any | None = None
         self._registration_tool: Any | None = None
         self._training_runner: Any | None = None
+        self._training_hooks: Any | None = None
+        self._training_output_dir: Path | None = None
         self._training_poll_timer: QTimer | None = None
         self._training_settings = self._default_training_settings()
+        self._training_mode_settings: dict[TrainingStartMode, dict[str, Any]] = {
+            TrainingStartMode.new: deepcopy(self._training_settings)
+        }
         self._training_progress_csv: Path | None = None
+        self._training_start_mode = TrainingStartMode.new
+        self._training_checkpoint_path: Path | None = None
+        self._training_checkpoint_inspection: CheckpointInspection | None = None
+        self._training_last_resume_checkpoint: Path | None = None
+        self._training_last_recommended_checkpoint: Path | None = None
         self._inference_previews: dict[int, np.ndarray] = {}
         self._evaluation_result: Any | None = None
         self._evaluation_refined_result: Any | None = None
@@ -328,6 +344,59 @@ class MainWindow(QMainWindow):
         """
         page = QWidget()
         layout = QVBoxLayout(page)
+
+        self._training_method_box = QGroupBox()
+        method_layout = QHBoxLayout(self._training_method_box)
+        self._training_mode_group = QButtonGroup(self)
+        self._training_mode_buttons: dict[TrainingStartMode, QRadioButton] = {}
+        self._training_mode_descriptions: dict[TrainingStartMode, QLabel] = {}
+        for mode in (
+            TrainingStartMode.new,
+            TrainingStartMode.exact_resume,
+            TrainingStartMode.warm_start,
+        ):
+            card = QFrame()
+            card.setFrameShape(QFrame.Shape.StyledPanel)
+            card_layout = QVBoxLayout(card)
+            button = QRadioButton()
+            description = QLabel()
+            description.setWordWrap(True)
+            card_layout.addWidget(button)
+            card_layout.addWidget(description)
+            card_layout.addStretch(1)
+            method_layout.addWidget(card, stretch=1)
+            self._training_mode_group.addButton(button)
+            self._training_mode_buttons[mode] = button
+            self._training_mode_descriptions[mode] = description
+            button.toggled.connect(
+                lambda checked, selected_mode=mode: self._on_training_mode_toggled(selected_mode, checked)
+            )
+        layout.addWidget(self._training_method_box)
+
+        self._training_checkpoint_box = QGroupBox()
+        checkpoint_form = QFormLayout(self._training_checkpoint_box)
+        self._training_checkpoint_edit = QLineEdit()
+        self._training_checkpoint_edit.editingFinished.connect(self._load_training_checkpoint_from_edit)
+        self._training_checkpoint_browse_button = QPushButton("…")
+        self._training_checkpoint_browse_button.clicked.connect(self._browse_training_checkpoint)
+        checkpoint_row = QHBoxLayout()
+        checkpoint_row.addWidget(self._training_checkpoint_edit, stretch=1)
+        checkpoint_row.addWidget(self._training_checkpoint_browse_button)
+        self._training_checkpoint_caption = QLabel()
+        self._training_checkpoint_summary = QLabel()
+        self._training_checkpoint_summary.setWordWrap(True)
+        self._training_checkpoint_compatibility = QLabel()
+        self._training_checkpoint_compatibility.setWordWrap(True)
+        self._training_switch_warm_button = QPushButton()
+        self._training_switch_warm_button.clicked.connect(
+            lambda: self._set_training_mode(TrainingStartMode.warm_start)
+        )
+        checkpoint_form.addRow(self._training_checkpoint_caption, checkpoint_row)
+        checkpoint_form.addRow(self._training_checkpoint_summary)
+        checkpoint_form.addRow(self._training_checkpoint_compatibility)
+        checkpoint_form.addRow(self._training_switch_warm_button)
+        layout.addWidget(self._training_checkpoint_box)
+
         self._training_box = QGroupBox()
         form = QFormLayout(self._training_box)
         self._training_model_combo = QComboBox()
@@ -336,12 +405,16 @@ class MainWindow(QMainWindow):
         self._training_model_combo.addItem("ViT", "vit")
         self._training_model_combo.currentIndexChanged.connect(self._training_model_changed)
         self._training_epochs_spin = QSpinBox()
-        self._training_epochs_spin.setRange(2, 10_000)
+        self._training_epochs_spin.setRange(1, 10_000)
         self._training_epochs_spin.setValue(50)
+        self._training_epochs_spin.valueChanged.connect(lambda _value: self._refresh_training_mode_ui())
         self._training_model_caption = QLabel()
         self._training_epochs_caption = QLabel()
         form.addRow(self._training_model_caption, self._training_model_combo)
         form.addRow(self._training_epochs_caption, self._training_epochs_spin)
+        self._training_epoch_projection = QLabel()
+        self._training_epoch_projection.setWordWrap(True)
+        form.addRow(self._training_epoch_projection)
         self._training_preprocessing_caption = QLabel()
         self._training_preprocessing_summary = QLabel()
         self._training_preprocessing_summary.setWordWrap(True)
@@ -351,6 +424,14 @@ class MainWindow(QMainWindow):
         preprocessing_row.addWidget(self._training_preprocessing_summary, stretch=1)
         preprocessing_row.addWidget(self._training_preprocessing_button)
         form.addRow(self._training_preprocessing_caption, preprocessing_row)
+        self._training_output_caption = QLabel()
+        self._training_output_edit = QLineEdit()
+        self._training_output_browse_button = QPushButton("…")
+        self._training_output_browse_button.clicked.connect(self._browse_training_output)
+        output_row = QHBoxLayout()
+        output_row.addWidget(self._training_output_edit, stretch=1)
+        output_row.addWidget(self._training_output_browse_button)
+        form.addRow(self._training_output_caption, output_row)
         self._training_details_button = QPushButton()
         self._training_details_button.clicked.connect(self._edit_training_model_settings)
         self._training_start_button = QPushButton()
@@ -394,6 +475,10 @@ class MainWindow(QMainWindow):
         self._training_metric_scope.currentIndexChanged.connect(self._update_training_metric_graph)
         self._training_metric_class.currentIndexChanged.connect(self._update_training_metric_graph)
         self._training_recommended_checkpoint = QLabel(tr("recommended_checkpoint_none"))
+        self._training_resume_checkpoint = QLabel()
+        self._training_continue_latest_button = QPushButton()
+        self._training_continue_latest_button.clicked.connect(self._continue_from_latest_training_state)
+        self._training_continue_latest_button.setVisible(False)
         self._training_progress_notifier.updated.connect(self._on_training_progress)
         metrics_page = QWidget()
         metrics_layout = QVBoxLayout(metrics_page)
@@ -409,6 +494,8 @@ class MainWindow(QMainWindow):
         self._update_training_metric_graph()
         progress_layout = QVBoxLayout(self._training_progress_box)
         progress_layout.addWidget(self._training_recommended_checkpoint)
+        progress_layout.addWidget(self._training_resume_checkpoint)
+        progress_layout.addWidget(self._training_continue_latest_button)
         progress_layout.addWidget(self._training_progress_tabs)
         layout.addWidget(self._training_box)
         layout.addWidget(self._training_details_button)
@@ -422,6 +509,8 @@ class MainWindow(QMainWindow):
         layout.addLayout(structure_buttons)
         layout.addWidget(self._training_progress_box)
         layout.addWidget(self._training_log, stretch=1)
+        self._training_mode_buttons[TrainingStartMode.new].setChecked(True)
+        self._refresh_training_mode_ui(reset_output=True)
         return page
 
     def _build_inference_workspace(self) -> QWidget:
@@ -1158,19 +1247,33 @@ class MainWindow(QMainWindow):
         self._project_delete_button.setText(tr("delete_project"))
         self._project_edit_classes_button.setText(tr("edit_classes"))
         self._project_save_button.setText(tr("save_project"))
+        self._training_method_box.setTitle(tr("training_method"))
+        for mode in (
+            TrainingStartMode.new,
+            TrainingStartMode.exact_resume,
+            TrainingStartMode.warm_start,
+        ):
+            self._training_mode_buttons[mode].setText(tr(f"training_mode_{mode.value}"))
+            self._training_mode_descriptions[mode].setText(
+                tr(f"training_mode_{mode.value}_description")
+            )
+        self._training_checkpoint_box.setTitle(tr("training_checkpoint_information"))
+        self._training_checkpoint_caption.setText(tr("training_checkpoint_source"))
+        self._training_switch_warm_button.setText(tr("switch_to_warm_start"))
         self._training_box.setTitle(tr("training_setup"))
         self._training_model_caption.setText(tr("training_model"))
-        self._training_epochs_caption.setText(tr("epochs"))
         self._training_preprocessing_caption.setText(tr("training_preprocessing"))
         self._training_preprocessing_button.setText(tr("edit_preprocessing"))
+        self._training_output_caption.setText(tr("training_output_directory"))
         self._refresh_training_preprocessing_summary()
         self._training_details_button.setText(tr("open_model_details"))
-        self._training_start_button.setText(tr("start_training"))
         self._training_stop_button.setText(tr("stop_training"))
         self._training_status_caption.setText(tr("training_status"))
         self._training_structure_view_button.setText(tr("view_model_structure"))
         self._training_export_button.setText(tr("export_advanced_model_structure"))
+        self._training_continue_latest_button.setText(tr("continue_latest_training"))
         self._training_progress_box.setTitle(tr("training_progress"))
+        self._refresh_training_mode_ui()
         if self._training_runner is None:
             self._training_status_label.setText(tr("training_idle"))
         self._inference_box.setTitle(tr("model_use_setup"))
@@ -2313,6 +2416,340 @@ class MainWindow(QMainWindow):
             lines.append(tr("preprocessing_metadata_missing"))
         self._inference_model_label.setText("\n".join(lines))
 
+    def _set_training_mode(self, mode: TrainingStartMode) -> None:
+        """Select one training-start route.
+
+        Parameters
+        ----------
+        mode:
+            New, exact-resume, or weights-only warm-start route.
+        """
+        self._training_mode_buttons[mode].setChecked(True)
+
+    def _on_training_mode_toggled(self, mode: TrainingStartMode, checked: bool) -> None:
+        """Apply settings and control states after a training-route change.
+
+        Parameters
+        ----------
+        mode:
+            Route represented by the toggled radio button.
+        checked:
+            Whether the button became selected.
+        """
+        if not checked:
+            return
+        previous_mode = self._training_start_mode
+        self._training_mode_settings[previous_mode] = deepcopy(self._training_settings)
+        self._training_start_mode = mode
+        if mode in self._training_mode_settings:
+            self._training_settings = deepcopy(self._training_mode_settings[mode])
+        elif self._training_checkpoint_inspection is not None:
+            self._apply_training_checkpoint_settings(self._training_checkpoint_inspection)
+        self._refresh_training_preprocessing_summary()
+        self._refresh_training_mode_ui(reset_output=True)
+
+    def _default_training_output_path(self) -> Path:
+        """Return a non-overwriting output directory for the selected route.
+
+        Returns
+        -------
+        Path
+            Timestamped path under the application model directory.
+        """
+        suffix = {
+            TrainingStartMode.new: "new",
+            TrainingStartMode.exact_resume: "resume",
+            TrainingStartMode.warm_start: "warm-start",
+        }[self._training_start_mode]
+        return self._base_dir / "models" / f"{datetime.now():%Y%m%d-%H%M%S}-{suffix}"
+
+    def _training_checkpoint_reason(self) -> str | None:
+        """Return a stable incompatibility reason for the selected route.
+
+        Returns
+        -------
+        str or None
+            Translation-key suffix, or ``None`` when compatible.
+        """
+        inspection = self._training_checkpoint_inspection
+        if inspection is None:
+            return "not_selected"
+        meta = inspection.meta
+        if meta.task is not TaskKind.semantic_segmentation:
+            return "task"
+        if self._training_model_combo.findData(meta.model.model) < 0:
+            return "model"
+        if meta.input is None or not meta.input.classes:
+            return "input"
+        if self._project is None:
+            return "project"
+        checkpoint_values = [int(item.value) for item in meta.input.classes]
+        project_values = [int(item.value) for item in self._project.classes if not item.ignore]
+        if checkpoint_values != project_values:
+            return "classes"
+        if self._training_start_mode is TrainingStartMode.exact_resume:
+            if meta.input.dataset_fingerprint is None:
+                return "input"
+            if not inspection.exact_resume_available:
+                return inspection.exact_resume_reason
+        return None
+
+    def _training_checkpoint_summary_text(self, inspection: CheckpointInspection) -> str:
+        """Format checkpoint metadata for the training-source panel.
+
+        Parameters
+        ----------
+        inspection:
+            Metadata-only checkpoint inspection.
+
+        Returns
+        -------
+        str
+            Localized multi-line summary.
+        """
+        meta = inspection.meta
+        result = meta.result
+        optimizer = meta.parameters.optimizer
+        scheduler = optimizer.scheduler
+        steps = []
+        if meta.input is not None:
+            steps = [
+                tr(f"preprocessing_{step['name']}")
+                for step in meta.input.preprocessing or []
+                if step.get("enabled", True)
+            ]
+        classes = (
+            ", ".join(f"{item.name} ({item.value})" for item in meta.input.classes or [])
+            if meta.input is not None
+            else "-"
+        )
+        monitor = result.selection_metric if result is not None and result.selection_metric else meta.parameters.checkpoint.monitor.value
+        score = "-"
+        if result is not None and result.selection_score is not None:
+            score = (
+                f"{result.selection_score:.6f}"
+                if monitor == "validation_loss"
+                else f"{result.selection_score * 100:.2f}%"
+            )
+        return tr(
+            "training_checkpoint_summary",
+            model=meta.model.model,
+            epoch=result.end_epoch if result is not None else "-",
+            monitor=tr(f"monitor_{monitor}"),
+            score=score,
+            optimizer=optimizer.method,
+            scheduler=scheduler.method if scheduler is not None else tr("scheduler_none"),
+            preprocessing=" → ".join(steps) if steps else tr("preprocessing_none"),
+            classes=classes or "-",
+        )
+
+    def _refresh_training_mode_ui(self, *, reset_output: bool = False) -> None:
+        """Refresh controls, labels, and compatibility for the selected route.
+
+        Parameters
+        ----------
+        reset_output:
+            Whether to generate a new default output directory.
+        """
+        mode = self._training_start_mode
+        checkpoint_required = mode is not TrainingStartMode.new
+        self._training_checkpoint_box.setVisible(checkpoint_required)
+        self._training_model_combo.setEnabled(mode is TrainingStartMode.new)
+        self._training_preprocessing_button.setEnabled(mode is not TrainingStartMode.exact_resume)
+        if reset_output or not self._training_output_edit.text().strip():
+            self._training_output_edit.setText(str(self._default_training_output_path()))
+
+        completed_epoch = 0
+        if self._training_checkpoint_inspection is not None:
+            result = self._training_checkpoint_inspection.meta.result
+            completed_epoch = result.end_epoch if result is not None else 0
+            self._training_checkpoint_summary.setText(
+                self._training_checkpoint_summary_text(self._training_checkpoint_inspection)
+            )
+        else:
+            self._training_checkpoint_summary.setText(tr("training_checkpoint_not_selected"))
+
+        reason = self._training_checkpoint_reason() if checkpoint_required else None
+        if checkpoint_required and reason is None:
+            compatibility_key = (
+                "training_checkpoint_exact_available"
+                if mode is TrainingStartMode.exact_resume
+                else "training_checkpoint_warm_available"
+            )
+            self._training_checkpoint_compatibility.setText(tr(compatibility_key))
+        elif checkpoint_required and reason == "not_selected":
+            self._training_checkpoint_compatibility.setText(tr("training_checkpoint_not_selected"))
+        elif checkpoint_required and reason == "project":
+            self._training_checkpoint_compatibility.setText(
+                tr("training_checkpoint_incompatible", reason=tr("no_project"))
+            )
+        elif checkpoint_required and reason is not None:
+            self._training_checkpoint_compatibility.setText(
+                tr(
+                    "training_checkpoint_incompatible",
+                    reason=tr(f"training_checkpoint_reason_{reason}"),
+                )
+            )
+        else:
+            self._training_checkpoint_compatibility.clear()
+
+        self._training_switch_warm_button.setVisible(
+            mode is TrainingStartMode.exact_resume
+            and self._training_checkpoint_inspection is not None
+            and reason is not None
+            and reason not in {"classes", "task", "model", "project"}
+        )
+        self._training_epochs_caption.setText(
+            tr("additional_epochs") if mode is TrainingStartMode.exact_resume else tr("epochs")
+        )
+        self._training_epoch_projection.setVisible(mode is TrainingStartMode.exact_resume)
+        if mode is TrainingStartMode.exact_resume:
+            self._training_epoch_projection.setText(
+                tr(
+                    "training_epoch_projection",
+                    completed=completed_epoch,
+                    additional=self._training_epochs_spin.value(),
+                    total=completed_epoch + self._training_epochs_spin.value(),
+                )
+            )
+            self._training_start_button.setText(tr("start_exact_resume", epoch=completed_epoch))
+        elif mode is TrainingStartMode.warm_start:
+            self._training_start_button.setText(tr("start_warm_training"))
+        else:
+            self._training_start_button.setText(tr("start_new_training"))
+        self._training_start_button.setEnabled(
+            self._training_runner is None and (not checkpoint_required or reason is None)
+        )
+
+        if self._training_last_resume_checkpoint is not None:
+            epoch = "-"
+            try:
+                resume_inspection = CheckPoint.inspect(self._training_last_resume_checkpoint)
+                epoch = resume_inspection.meta.result.end_epoch if resume_inspection.meta.result is not None else "-"
+            except Exception:
+                pass
+            self._training_resume_checkpoint.setText(
+                tr(
+                    "resume_checkpoint",
+                    path=self._training_last_resume_checkpoint.name,
+                    epoch=epoch,
+                )
+            )
+        else:
+            self._training_resume_checkpoint.setText(tr("resume_checkpoint_none"))
+        self._training_continue_latest_button.setVisible(
+            self._training_runner is None
+            and self._training_last_resume_checkpoint is not None
+            and self._training_last_resume_checkpoint.exists()
+        )
+
+    def _browse_training_checkpoint(self) -> None:
+        """Select and inspect a model or continuation checkpoint."""
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("training_checkpoint_source"),
+            str(self._base_dir / "models"),
+            tr("checkpoint_files"),
+        )
+        if selected:
+            self._training_checkpoint_edit.setText(selected)
+            self._load_training_checkpoint(Path(selected))
+
+    def _load_training_checkpoint_from_edit(self) -> None:
+        """Inspect the checkpoint path entered by the user."""
+        value = self._training_checkpoint_edit.text().strip()
+        if value:
+            self._load_training_checkpoint(Path(value))
+
+    def _load_training_checkpoint(self, path: Path) -> None:
+        """Load checkpoint metadata and populate inherited training settings.
+
+        Parameters
+        ----------
+        path:
+            RootStats checkpoint archive.
+        """
+        try:
+            inspection = CheckPoint.inspect(path)
+            self._training_checkpoint_path = path
+            self._training_checkpoint_inspection = inspection
+            self._apply_training_checkpoint_settings(inspection)
+            self._training_mode_settings[self._training_start_mode] = deepcopy(self._training_settings)
+            self._refresh_training_preprocessing_summary()
+            self._refresh_training_mode_ui()
+            self._logger.info(f"Loaded training checkpoint metadata: {path}")
+        except Exception as exc:
+            self._training_checkpoint_path = None
+            self._training_checkpoint_inspection = None
+            self._training_checkpoint_summary.setText(tr("training_checkpoint_not_selected"))
+            self._training_checkpoint_compatibility.setText(str(exc))
+            self._logger.error("Training checkpoint inspection failed", exc)
+            QMessageBox.critical(self, tr("training_checkpoint_load_error"), str(exc))
+            self._refresh_training_mode_ui()
+
+    def _apply_training_checkpoint_settings(self, inspection: CheckpointInspection) -> None:
+        """Restore checkpoint settings into the training form.
+
+        Parameters
+        ----------
+        inspection:
+            Inspected source checkpoint.
+        """
+        meta = inspection.meta
+        input_setting = meta.input
+        optimizer = meta.parameters.optimizer
+        scheduler = optimizer.scheduler
+        model_index = self._training_model_combo.findData(meta.model.model)
+        if model_index >= 0:
+            self._training_model_combo.setCurrentIndex(model_index)
+        device_text = str(meta.device)
+        gpu_ids: list[int] = []
+        if device_text.startswith("cuda:"):
+            try:
+                gpu_ids = [int(device_text.split(":", 1)[1])]
+            except ValueError:
+                gpu_ids = []
+        options = input_setting.options if input_setting is not None else None
+        self._training_settings = {
+            "model_name": meta.model.model,
+            "architecture": deepcopy(meta.model.architecture),
+            "preprocessing": deepcopy(input_setting.preprocessing or []) if input_setting is not None else [],
+            "batch_size": int(input_setting.batch_size or 4) if input_setting is not None else 4,
+            "num_workers": int(options.num_loader_workers) if options is not None else 0,
+            "validation_ratio": float(options.validation_ratio) if options is not None else 0.2,
+            "split_seed": int(options.split_seed) if options is not None else 42,
+            "device": "cuda" if device_text.startswith("cuda") else "cpu",
+            "gpu_ids": gpu_ids,
+            "optimizer_method": optimizer.method,
+            "optimizer_options": deepcopy(optimizer.options),
+            "scheduler_method": scheduler.method if scheduler is not None else None,
+            "scheduler_options": deepcopy(scheduler.options) if scheduler is not None else {},
+            "enable_earlystop": meta.parameters.early_stop.enable,
+            "earlystop_patience": meta.parameters.early_stop.patience,
+            "earlystop_delta": meta.parameters.early_stop.delta,
+            "checkpoint_save_policy": meta.parameters.checkpoint.save_policy.value,
+            "checkpoint_monitor": meta.parameters.checkpoint.monitor.value,
+            "checkpoint_class_value": meta.parameters.checkpoint.class_value,
+        }
+
+    def _browse_training_output(self) -> None:
+        """Select an existing empty output directory."""
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            tr("training_output_directory"),
+            self._training_output_edit.text() or str(self._base_dir / "models"),
+        )
+        if selected:
+            self._training_output_edit.setText(selected)
+
+    def _continue_from_latest_training_state(self) -> None:
+        """Populate the exact-resume route from the latest completed run."""
+        if self._training_last_resume_checkpoint is None:
+            return
+        self._set_training_mode(TrainingStartMode.exact_resume)
+        self._training_checkpoint_edit.setText(str(self._training_last_resume_checkpoint))
+        self._load_training_checkpoint(self._training_last_resume_checkpoint)
+
     def _edit_training_model_settings(self) -> None:
         """Open advanced settings for the selected training model."""
         model_name = str(self._training_model_combo.currentData())
@@ -2321,11 +2758,24 @@ class MainWindow(QMainWindow):
             if self._project is not None
             else []
         )
-        dialog = ModelSettingsDialog(model_name, self._training_settings, self, classes=classes)
+        edit_policy = {
+            TrainingStartMode.new: "all",
+            TrainingStartMode.exact_resume: "runtime",
+            TrainingStartMode.warm_start: "warm_start",
+        }[self._training_start_mode]
+        dialog = ModelSettingsDialog(
+            model_name,
+            self._training_settings,
+            self,
+            classes=classes,
+            edit_policy=edit_policy,
+        )
         if dialog.exec() == dialog.DialogCode.Accepted:
-            settings = dialog.settings()
-            settings["preprocessing"] = self._training_settings["preprocessing"]
+            settings = deepcopy(self._training_settings)
+            settings.update(dialog.settings())
+            settings["model_name"] = model_name
             self._training_settings = settings
+            self._training_mode_settings[self._training_start_mode] = deepcopy(settings)
             self._training_log.appendPlainText(tr("training_settings_updated", model=self._training_model_combo.currentText()))
             self._logger.info(f"Updated training settings: {self._training_settings}")
 
@@ -2344,6 +2794,7 @@ class MainWindow(QMainWindow):
             )
         self._training_metric_class.blockSignals(False)
         self._update_training_metric_graph()
+        self._refresh_training_mode_ui()
 
     def _update_training_metric_graph(self) -> None:
         """Switch between aggregate and selected-class validation series."""
@@ -2368,12 +2819,27 @@ class MainWindow(QMainWindow):
         self._training_graph.clear()
         self._training_metrics_graph.clear()
         self._training_recommended_checkpoint.setText(tr("recommended_checkpoint_none"))
+        self._training_resume_checkpoint.setText(tr("resume_checkpoint_none"))
+        self._training_continue_latest_button.setVisible(False)
 
     def _on_training_progress(self, packet: Any) -> None:
         """Update the live recommended-checkpoint summary from a progress packet."""
         data = packet.data.data
-        if not isinstance(data, dict) or not data.get("NewBest") or not data.get("CheckpointPath"):
+        if not isinstance(data, dict):
             return
+        resume_path = str(data.get("ResumeCheckpointPath", ""))
+        if resume_path:
+            self._training_last_resume_checkpoint = Path(resume_path)
+            self._training_resume_checkpoint.setText(
+                tr(
+                    "resume_checkpoint",
+                    path=Path(resume_path).name,
+                    epoch=data.get("Epoch", "-"),
+                )
+            )
+        if not data.get("NewBest") or not data.get("CheckpointPath"):
+            return
+        self._training_last_recommended_checkpoint = Path(str(data["CheckpointPath"]))
         monitor = str(data.get("SelectionMetric", ""))
         score = float(data.get("SelectionScore", 0.0))
         score_text = f"{score:.6f}" if monitor == "validation_loss" else f"{score * 100:.2f}%"
@@ -2390,10 +2856,13 @@ class MainWindow(QMainWindow):
     def _training_model_changed(self) -> None:
         """Replace architecture options with defaults for the selected model."""
         model_name = str(self._training_model_combo.currentData())
+        self._training_settings["model_name"] = model_name
         try:
             from rootstats.ml.run.builder import complete_model_architecture
 
             self._training_settings["architecture"] = complete_model_architecture(model_name, {})
+            if self._training_start_mode is TrainingStartMode.new:
+                self._training_mode_settings[TrainingStartMode.new] = deepcopy(self._training_settings)
         except Exception as exc:
             self._logger.error(f"Could not initialize {model_name} architecture settings", exc)
 
@@ -2407,6 +2876,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != dialog.DialogCode.Accepted:
             return
         self._training_settings["preprocessing"] = dialog.settings()
+        self._training_mode_settings[self._training_start_mode] = deepcopy(self._training_settings)
         self._refresh_training_preprocessing_summary()
         self._training_log.appendPlainText(tr("preprocessing_updated"))
         self._logger.info(f"Updated training preprocessing: {self._training_settings['preprocessing']}")
@@ -2524,12 +2994,34 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, tr("workspace_training"), tr("training_requires_labels"))
             return
 
+        if self._training_start_mode is not TrainingStartMode.new:
+            entered_value = self._training_checkpoint_edit.text().strip()
+            if not entered_value:
+                self._refresh_training_mode_ui()
+                return
+            entered_path = Path(entered_value)
+            if self._training_checkpoint_path != entered_path:
+                self._load_training_checkpoint(entered_path)
+            reason = self._training_checkpoint_reason()
+            if reason is not None:
+                self._refresh_training_mode_ui()
+                return
+
+        output_dir = Path(self._training_output_edit.text().strip())
+        if not self._training_output_edit.text().strip() or output_dir.is_file():
+            QMessageBox.information(self, tr("workspace_training"), tr("training_output_not_empty"))
+            return
+        if output_dir.exists() and any(output_dir.iterdir()):
+            QMessageBox.information(self, tr("workspace_training"), tr("training_output_not_empty"))
+            return
+
         try:
             from rootstats.analysis import parse_group
             from rootstats.ml.container.data import ImageClassificationClass
-            from rootstats.ml.container.meta import TaskKind, TrainingType
+            from rootstats.ml.container.meta import TrainingType
             from rootstats.ml.run.builder import InputDataManager, TrainingConfig, create_runner
             from rootstats.ml.run.progress import CsvTrainingProgressWriter
+            from rootstats.utils.transfer import Packet, PacketData, PacketHeader
 
             if self._training_settings["device"] == "cuda" and not self._training_settings["gpu_ids"]:
                 QMessageBox.information(self, tr("workspace_training"), tr("select_gpu"))
@@ -2557,37 +3049,126 @@ class MainWindow(QMainWindow):
                 for item in self._project.classes
             ]
             data_manager.add_classes(classes)
-            output_dir = self._base_dir / "models" / datetime.now().strftime("%Y%m%d-%H%M%S")
             output_dir.mkdir(parents=True, exist_ok=True)
+            self._training_output_dir = output_dir
             self._training_progress_csv = output_dir / "training_progress.csv"
             self._reset_training_progress()
-            config = TrainingConfig.create_new(
-                TrainingType.classification,
-                TaskKind.semantic_segmentation,
-                output_dir,
-                model_name=str(self._training_model_combo.currentData()),
-                model_architecture=dict(self._training_settings["architecture"]),
-                optimizer_method=self._training_settings["optimizer_method"],
-                optimizer_options=dict(self._training_settings["optimizer_options"]),
-                loss_method="CrossEntropy",
-                loss_options=[item.weight for item in classes if not item.ignore],
-                scheduler_method=self._training_settings["scheduler_method"],
-                scheduler_options=dict(self._training_settings["scheduler_options"]),
-                enable_earlystop=self._training_settings["enable_earlystop"],
-                earlystop_patience=self._training_settings["earlystop_patience"],
-                earlystop_delta=self._training_settings["earlystop_delta"],
-                checkpoint_save_policy=self._training_settings["checkpoint_save_policy"],
-                checkpoint_monitor=self._training_settings["checkpoint_monitor"],
-                checkpoint_class_value=self._training_settings["checkpoint_class_value"],
-                device=self._training_settings["device"],
-                gpu_ids=self._training_settings["gpu_ids"],
-                batch_size=self._training_settings["batch_size"],
-                num_workers=0,
-                report_subscribers=[self._training_progress_notifier, CsvTrainingProgressWriter(self._training_progress_csv)],
-                preprocessing=list(self._training_settings["preprocessing"]),
-            )
+            progress_writer = CsvTrainingProgressWriter(self._training_progress_csv)
+            subscribers = [self._training_progress_notifier, progress_writer]
+            if self._training_start_mode is TrainingStartMode.new:
+                config = TrainingConfig.create_new(
+                    TrainingType.classification,
+                    TaskKind.semantic_segmentation,
+                    output_dir,
+                    model_name=str(self._training_model_combo.currentData()),
+                    model_architecture=dict(self._training_settings["architecture"]),
+                    optimizer_method=self._training_settings["optimizer_method"],
+                    optimizer_options=dict(self._training_settings["optimizer_options"]),
+                    loss_method="CrossEntropy",
+                    loss_options=[item.weight for item in classes if not item.ignore],
+                    scheduler_method=self._training_settings["scheduler_method"],
+                    scheduler_options=dict(self._training_settings["scheduler_options"]),
+                    enable_earlystop=self._training_settings["enable_earlystop"],
+                    earlystop_patience=self._training_settings["earlystop_patience"],
+                    earlystop_delta=self._training_settings["earlystop_delta"],
+                    checkpoint_save_policy=self._training_settings["checkpoint_save_policy"],
+                    checkpoint_monitor=self._training_settings["checkpoint_monitor"],
+                    checkpoint_class_value=self._training_settings["checkpoint_class_value"],
+                    device=self._training_settings["device"],
+                    gpu_ids=self._training_settings["gpu_ids"],
+                    batch_size=self._training_settings["batch_size"],
+                    num_workers=0,
+                    report_subscribers=subscribers,
+                    preprocessing=list(self._training_settings["preprocessing"]),
+                )
+                assert config.meta.input is not None and config.meta.input.options is not None
+                config.meta.input.options.validation_ratio = float(self._training_settings["validation_ratio"])
+                config.meta.input.options.split_seed = int(self._training_settings["split_seed"])
+            elif self._training_start_mode is TrainingStartMode.exact_resume:
+                assert self._training_checkpoint_path is not None
+                config = TrainingConfig.resume_exact(
+                    output_dir,
+                    self._training_checkpoint_path,
+                    subscribers,
+                    device=self._training_settings["device"],
+                    gpu_ids=self._training_settings["gpu_ids"],
+                    batch_size=self._training_settings["batch_size"],
+                )
+            else:
+                assert self._training_checkpoint_path is not None
+                config = TrainingConfig.create_from_checkpoint(
+                    output_dir,
+                    self._training_checkpoint_path,
+                    subscribers,
+                    device=self._training_settings["device"],
+                    gpu_ids=self._training_settings["gpu_ids"],
+                    batch_size=self._training_settings["batch_size"],
+                )
+                config.set_optimizer_setting(
+                    self._training_settings["optimizer_method"],
+                    dict(self._training_settings["optimizer_options"]),
+                    self._training_settings["scheduler_method"],
+                    dict(self._training_settings["scheduler_options"]),
+                )
+                config.set_loss_setting(
+                    "CrossEntropy",
+                    [item.weight for item in classes if not item.ignore],
+                )
+                config.set_early_stop_setting(
+                    self._training_settings["enable_earlystop"],
+                    self._training_settings["earlystop_patience"],
+                    self._training_settings["earlystop_delta"],
+                )
+                config.set_checkpoint_setting(
+                    self._training_settings["checkpoint_save_policy"],
+                    self._training_settings["checkpoint_monitor"],
+                    self._training_settings["checkpoint_class_value"],
+                )
+                assert config.meta.input is not None and config.meta.input.options is not None
+                config.meta.input.preprocessing = deepcopy(self._training_settings["preprocessing"])
+                config.meta.input.options.validation_ratio = float(self._training_settings["validation_ratio"])
+                config.meta.input.options.split_seed = int(self._training_settings["split_seed"])
+
             bundle = create_runner(data_manager, config)
             self._training_runner = bundle.runner
+            self._training_hooks = bundle.hooks
+            self._training_last_resume_checkpoint = None
+            self._training_last_recommended_checkpoint = None
+
+            if self._training_start_mode is TrainingStartMode.exact_resume and config.meta.result is not None:
+                result = config.meta.result
+                anchor = {
+                    "Epoch": result.end_epoch,
+                    "RunEpoch": 0,
+                    "ResumeAnchor": True,
+                    "StartMode": TrainingStartMode.exact_resume.value,
+                    "ParentCheckpoint": config.meta.lineage.parent_checkpoint or "",
+                    "T_Loss": result.final_loss,
+                    "V_Loss": result.final_valloss,
+                    **result.metrics,
+                    "SelectionMetric": result.selection_metric,
+                    "SelectionScore": result.selection_score,
+                    "NewBest": False,
+                    "CheckpointSaved": False,
+                    "CheckpointPath": "",
+                    "ResumeCheckpointPath": str(self._training_checkpoint_path or ""),
+                }
+                anchor_packet = Packet(
+                    PacketHeader("TrainingProgress", seq_no=0, partial=True),
+                    PacketData(anchor),
+                )
+                self._training_progress_notifier.update(anchor_packet)
+                progress_writer.update(anchor_packet)
+                self._training_log.appendPlainText(
+                    tr("training_resume_anchor_log", epoch=result.end_epoch)
+                )
+            for warning in config.resume_warnings:
+                warning_text = tr(f"training_resume_warning_{warning}")
+                self._training_log.appendPlainText(
+                    tr("training_resume_runtime_warning", warning=warning_text)
+                )
+                self._logger.warning(f"Training resume adaptation: {warning_text}")
+
             self._training_runner.run(self._training_epochs_spin.value())
             self._training_status_label.setText(tr("training_running"))
             self._training_log.appendPlainText(
@@ -2600,12 +3181,16 @@ class MainWindow(QMainWindow):
             )
             self._logger.info(f"Training started with {len(labeled_entries)} images in {output_dir}")
             self.statusBar().showMessage(tr("training_started"), 5000)
+            self._refresh_training_mode_ui()
             self._training_poll_timer = QTimer(self)
             self._training_poll_timer.timeout.connect(self._poll_training)
             self._training_poll_timer.start(1000)
         except Exception as exc:
             self._logger.error("Unable to start training", exc)
-            QMessageBox.critical(self, tr("training_error"), str(exc))
+            message = str(exc)
+            if "current images, labels, classes, preprocessing, or split settings differ" in message:
+                message = tr("training_exact_data_mismatch")
+            QMessageBox.critical(self, tr("training_error"), message)
 
     def _stop_training(self) -> None:
         """Request cancellation of the active training run."""
@@ -2624,10 +3209,17 @@ class MainWindow(QMainWindow):
             return
         if self._training_poll_timer is not None:
             self._training_poll_timer.stop()
+        if self._training_hooks is not None and self._training_hooks.recommended_checkpoint is not None:
+            self._training_last_recommended_checkpoint = self._training_hooks.recommended_checkpoint
+        if self._training_output_dir is not None:
+            resume_path = self._training_output_dir / "resume_latest.zip"
+            if resume_path.exists():
+                self._training_last_resume_checkpoint = resume_path
         self._training_runner = None
         self._training_status_label.setText(tr("training_completed"))
         self._training_log.appendPlainText(tr("training_finished_log", csv=self._training_progress_csv or "-"))
         self._logger.info("Training finished")
+        self._refresh_training_mode_ui()
         self._refresh_project_overview()
 
     @staticmethod

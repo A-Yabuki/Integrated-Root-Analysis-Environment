@@ -42,6 +42,9 @@ class ModelSettingsDialog(QDialog):
     classes:
         Active ``(class_value, class_name)`` pairs available to class-specific
         checkpoint monitors.
+    edit_policy:
+        ``"all"`` for new training, ``"runtime"`` for exact continuation, or
+        ``"warm_start"`` to lock only model architecture.
     """
 
     def __init__(
@@ -51,9 +54,13 @@ class ModelSettingsDialog(QDialog):
         parent=None,
         *,
         classes: Sequence[tuple[int, str]] = (),
+        edit_policy: str = "all",
     ) -> None:
         super().__init__(parent)
         self._model_name = model_name
+        if edit_policy not in {"all", "runtime", "warm_start"}:
+            raise ValueError(f"Unsupported training settings edit policy: {edit_policy}")
+        self._edit_policy = edit_policy
         self.setModal(True)
         self.setWindowTitle(tr("training_details"))
         layout = QVBoxLayout(self)
@@ -246,6 +253,9 @@ class ModelSettingsDialog(QDialog):
         self._checkpoint_class.setToolTip(tr("tooltip_checkpoint_target_class"))
         self._checkpoint_class_caption.setToolTip(tr("tooltip_checkpoint_target_class"))
         layout.addWidget(checkpoint_box)
+        architecture_box.setEnabled(edit_policy == "all")
+        optimization_box.setEnabled(edit_policy != "runtime")
+        checkpoint_box.setEnabled(edit_policy != "runtime")
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
