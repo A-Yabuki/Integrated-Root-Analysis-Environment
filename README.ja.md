@@ -15,6 +15,7 @@ IRAEは、semantic segmentation向けのアノテーション、モデル訓練�
 - Checkpointメタ情報に基づくモデル構築と推論前処理
 - モデル評価、混同行列、クラス別Precision／Recall／F1／IoU
 - クラス別softmax確率のヒートマップ表示、float32 NPZ／16-bit PNG出力
+- 生結果を保持した、強い種と局所適応閾値によるクラス別確率場補正
 - 推論統計と推論画像の独立出力
 - DeepLabV3+／標準U-Net／ViTの訓練、高度なハイパーパラメータ設定
 - CLAHEを含む決定的前処理、CPU／複数GPU選択、損失・検証指標グラフ、学習経過CSV
@@ -41,6 +42,7 @@ IRAEは、semantic segmentation向けのアノテーション、モデル訓練�
 2. `IRAE.exe`を実行します。
 
 Python、uv、PyTorchを別途インストールする必要はありません。初回起動時はPyInstallerの一時展開に時間がかかる場合があります。
+GUIモジュールは起動用ワーカーで読み込み、その間もアニメーション付きスプラッシュを動かし続けます。全タブの初期化完了後にメイン画面を表示するため、タブを開いた時点で起動処理が遅延実行されることはありません。`resources/kidney-bean-plant-timelapse.gif`の中央を切り出して表示するため、起動処理を変更せず画像を差し替えられます。
 
 ### ソース配布ZIPから
 
@@ -71,7 +73,7 @@ uv run python -m annotator
 4. 「モデル活用」タブでCheckpointを読み込み、まずモデル評価を実行します。
 5. 精度を確認後、推論画像出力、推論統計、または「解析」タブで研究用解析を行います。
 
-詳しいGUI操作は[日本語GUI利用者マニュアル](docs/user-manual.ja.md)または[English GUI User Manual](docs/user-manual.md)を参照してください。CLI連携は[日本語CLIマニュアル](docs/cli-manual.ja.md)または[English CLI Manual](docs/cli-manual.en.md)を参照してください。任意スクリプトの仕様は[アノテーションスクリプトプラグイン](docs/annotation-script-plugins.md)に記載しています。
+詳しいGUI操作は[日本語GUI利用者マニュアル](docs/user-manual.ja.md)または[English GUI User Manual](docs/user-manual.md)を参照してください。補正アルゴリズムと限界は[確率場補正の技術解説](docs/probability-field-refinement.ja.md)に記載し、[英語主版](docs/probability-field-refinement.md)も用意しています。CLI連携は[日本語CLIマニュアル](docs/cli-manual.ja.md)または[English CLI Manual](docs/cli-manual.en.md)を参照してください。任意スクリプトの仕様は[アノテーションスクリプトプラグイン](docs/annotation-script-plugins.md)に記載しています。
 
 ## データと出力
 

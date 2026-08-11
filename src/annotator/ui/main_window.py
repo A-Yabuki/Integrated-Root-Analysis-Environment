@@ -54,7 +54,9 @@ from annotator.ui.class_editor import ClassEditorDialog
 from annotator.ui.model_settings import ModelExportDialog, ModelSettingsDialog, ModelStructureDialog
 from annotator.ui.preprocessing_settings import PreprocessingSettingsDialog
 from annotator.ui.probability_viewer import ProbabilityMapViewer, viridis_legend_pixmap
+from annotator.ui.refinement_settings import ProbabilityRefinementSettingsDialog, RefinementTuningImageDialog
 from annotator.ui.registration_preview import RegistrationPreviewDialog
+from rootstats.analysis.core import SpatialCalibration
 from rootstats.img.registration import (
     RegistrationCancelled,
     TimeSeriesRegistrationResult,
@@ -64,6 +66,17 @@ from rootstats.img.registration import (
     register_image_paths,
 )
 from rootstats.ml.run.inference import SegmentationInferenceResult
+from rootstats.ml.run.probability_refinement import (
+    ProbabilityFieldRefinementSettings,
+    RefinementTuningSample,
+    SegmentationRefinementResult,
+    default_probability_refinement_settings,
+    probability_refinement_digest,
+    probability_refinement_settings_digest,
+    propose_probability_refinement_settings,
+    reconcile_probability_refinement_settings,
+    refine_segmentation_probabilities,
+)
 from rootstats.ui.components.notif import QtUpdateNotifier
 from rootstats.ui.components.thumbnail import ThumbnailCache
 from rootstats.ui.widgets.graph_viewer import GraphViewer, OnlineLineChart
@@ -89,6 +102,8 @@ class MainWindow(QMainWindow):
         self._project_registry = ProjectRegistry(base_dir / "config")
         self._project_form_classes: list[ClassDefinition] = []
         self._project_analysis_settings = ProjectAnalysisSettings(profile="fine_root")
+        self._project_refinement_settings = ProbabilityFieldRefinementSettings()
+        self._refinement_tuning_images: tuple[str, ...] = ()
         self._current_index = -1
         self._dirty = False
         self._clean_mask: np.ndarray | None = None
@@ -107,6 +122,7 @@ class MainWindow(QMainWindow):
         self._training_progress_csv: Path | None = None
         self._inference_previews: dict[int, np.ndarray] = {}
         self._evaluation_result: Any | None = None
+        self._evaluation_refined_result: Any | None = None
         self._inference_statistics_result: Any | None = None
         self._model_prediction_cache = DiskCacheManager(base_dir / ".model_prediction_cache", cleanup_on_exit=True)
         self._model_prediction_cache.clear_cache()
@@ -114,6 +130,7 @@ class MainWindow(QMainWindow):
         self._statistics_prediction_indices: tuple[int, ...] = ()
         self._last_model_prediction_indices: tuple[int, ...] = ()
         self._current_probability_result: SegmentationInferenceResult | None = None
+        self._current_probability_refinement: SegmentationRefinementResult | None = None
         self._current_probability_index = -1
         self._analysis_result: Any | None = None
         self._analysis_result_kind: str | None = None
@@ -261,6 +278,9 @@ class MainWindow(QMainWindow):
         self._project_analysis_profile_combo.currentIndexChanged.connect(self._on_analysis_profile_changed)
         self._project_analysis_settings_button = QPushButton()
         self._project_analysis_settings_button.clicked.connect(self._edit_analysis_settings)
+        self._project_refinement_summary = QLabel()
+        self._project_refinement_settings_button = QPushButton()
+        self._project_refinement_settings_button.clicked.connect(self._edit_refinement_settings)
         self._project_save_button = QPushButton()
         self._project_save_button.clicked.connect(self._save_project_profile)
         self._project_active_status = QLabel()
@@ -269,6 +289,7 @@ class MainWindow(QMainWindow):
         self._project_label_dir_caption = QLabel()
         self._project_classes_caption = QLabel()
         self._project_analysis_profile_caption = QLabel()
+        self._project_refinement_caption = QLabel()
         image_row = QHBoxLayout()
         image_row.addWidget(self._project_image_dir_edit)
         image_row.addWidget(self._project_image_browse_button)
@@ -281,11 +302,15 @@ class MainWindow(QMainWindow):
         analysis_row = QHBoxLayout()
         analysis_row.addWidget(self._project_analysis_profile_combo)
         analysis_row.addWidget(self._project_analysis_settings_button)
+        refinement_row = QHBoxLayout()
+        refinement_row.addWidget(self._project_refinement_summary, stretch=1)
+        refinement_row.addWidget(self._project_refinement_settings_button)
         form.addRow(self._project_name_caption, self._project_name_edit)
         form.addRow(self._project_image_dir_caption, image_row)
         form.addRow(self._project_label_dir_caption, label_row)
         form.addRow(self._project_classes_caption, class_row)
         form.addRow(self._project_analysis_profile_caption, analysis_row)
+        form.addRow(self._project_refinement_caption, refinement_row)
         layout.addWidget(self._saved_projects_box)
         layout.addWidget(self._project_settings_box)
         layout.addWidget(self._project_save_button)
@@ -451,6 +476,8 @@ class MainWindow(QMainWindow):
         self._evaluation_description.setWordWrap(True)
         self._evaluation_run_button = QPushButton()
         self._evaluation_run_button.clicked.connect(self._run_model_evaluation)
+        self._evaluation_refinement_suggest_button = QPushButton()
+        self._evaluation_refinement_suggest_button.clicked.connect(self._suggest_refinement_settings)
         self._evaluation_export_button = QPushButton()
         self._evaluation_export_button.setEnabled(False)
         self._evaluation_export_button.clicked.connect(self._export_model_evaluation)
@@ -466,15 +493,20 @@ class MainWindow(QMainWindow):
         )
         self._evaluation_summary = QLabel()
         self._evaluation_summary.setWordWrap(True)
-        self._evaluation_table = QTableWidget(0, 7)
+        self._evaluation_table = QTableWidget(0, 11)
         self._evaluation_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._evaluation_table.setAlternatingRowColors(True)
         self._evaluation_confusion_caption = QLabel()
         self._evaluation_confusion_table = QTableWidget(0, 0)
         self._evaluation_confusion_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._evaluation_confusion_table.setAlternatingRowColors(True)
+        self._evaluation_refined_confusion_caption = QLabel()
+        self._evaluation_refined_confusion_table = QTableWidget(0, 0)
+        self._evaluation_refined_confusion_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._evaluation_refined_confusion_table.setAlternatingRowColors(True)
         buttons = QHBoxLayout()
         buttons.addWidget(self._evaluation_run_button)
+        buttons.addWidget(self._evaluation_refinement_suggest_button)
         buttons.addWidget(self._evaluation_export_button)
         buttons.addWidget(self._evaluation_prediction_export_button)
         buttons.addWidget(self._evaluation_probability_button)
@@ -484,6 +516,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._evaluation_table, stretch=1)
         layout.addWidget(self._evaluation_confusion_caption)
         layout.addWidget(self._evaluation_confusion_table, stretch=1)
+        layout.addWidget(self._evaluation_refined_confusion_caption)
+        layout.addWidget(self._evaluation_refined_confusion_table, stretch=1)
         return page
 
     def _build_model_statistics_page(self) -> QWidget:
@@ -568,6 +602,16 @@ class MainWindow(QMainWindow):
         self._probability_class_combo = QComboBox()
         self._probability_class_combo.currentIndexChanged.connect(self._on_probability_class_changed)
         display_form.addRow(self._probability_class_caption, self._probability_class_combo)
+        self._probability_display_caption = QLabel()
+        self._probability_display_combo = QComboBox()
+        self._probability_display_combo.addItem("", "probability")
+        self._probability_display_combo.addItem("", "raw")
+        self._probability_display_combo.addItem("", "refined")
+        self._probability_display_combo.addItem("", "added")
+        self._probability_display_combo.addItem("", "removed")
+        self._probability_display_combo.addItem("", "seeds")
+        self._probability_display_combo.currentIndexChanged.connect(self._on_probability_class_changed)
+        display_form.addRow(self._probability_display_caption, self._probability_display_combo)
         self._probability_overlay_check = QCheckBox()
         self._probability_overlay_check.setChecked(True)
         self._probability_overlay_check.toggled.connect(self._probability_viewer.set_overlay_enabled)
@@ -675,6 +719,11 @@ class MainWindow(QMainWindow):
         self._prediction_export_scope_combo.addItem("", "current")
         self._prediction_export_scope_combo.setCurrentIndex(1)
         form.addRow(self._prediction_export_scope_caption, self._prediction_export_scope_combo)
+        self._prediction_result_mode_caption = QLabel()
+        self._prediction_result_mode_combo = QComboBox()
+        self._prediction_result_mode_combo.addItem("", "refined")
+        self._prediction_result_mode_combo.addItem("", "raw")
+        form.addRow(self._prediction_result_mode_caption, self._prediction_result_mode_combo)
 
         self._prediction_output_dir_caption = QLabel()
         self._prediction_output_dir_edit = QLineEdit(str(self._base_dir / "predictions"))
@@ -725,6 +774,11 @@ class MainWindow(QMainWindow):
         self._inference_scope_combo.addItem("", "unlabeled")
         self._inference_scope_combo.addItem("", "all")
         form.addRow(self._inference_scope_caption, self._inference_scope_combo)
+        self._annotation_result_mode_caption = QLabel()
+        self._annotation_result_mode_combo = QComboBox()
+        self._annotation_result_mode_combo.addItem("", "raw")
+        self._annotation_result_mode_combo.addItem("", "refined")
+        form.addRow(self._annotation_result_mode_caption, self._annotation_result_mode_combo)
         self._inference_preview_button = QPushButton()
         self._inference_preview_button.clicked.connect(self._run_inference_preview)
         self._inference_apply_button = QPushButton()
@@ -1093,9 +1147,12 @@ class MainWindow(QMainWindow):
         self._project_label_dir_caption.setText(tr("label_folder"))
         self._project_classes_caption.setText(tr("class_summary"))
         self._project_analysis_profile_caption.setText(tr("analysis_profile"))
+        self._project_refinement_caption.setText(tr("probability_refinement"))
         self._project_analysis_profile_combo.setItemText(0, tr("analysis_profile_fine_root"))
         self._project_analysis_profile_combo.setItemText(1, tr("analysis_profile_generic"))
         self._project_analysis_settings_button.setText(tr("analysis_settings"))
+        self._project_refinement_settings_button.setText(tr("probability_refinement_settings"))
+        self._update_refinement_summary()
         self._project_load_button.setText(tr("load_project"))
         self._project_new_button.setText(tr("new_project"))
         self._project_delete_button.setText(tr("delete_project"))
@@ -1126,6 +1183,7 @@ class MainWindow(QMainWindow):
         self._model_use_tabs.setTabText(4, tr("annotation_assistance"))
         self._evaluation_description.setText(tr("evaluation_description"))
         self._evaluation_run_button.setText(tr("run_evaluation"))
+        self._evaluation_refinement_suggest_button.setText(tr("suggest_refinement_settings"))
         self._evaluation_export_button.setText(tr("export_csv"))
         self._evaluation_prediction_export_button.setText(tr("open_prediction_export"))
         self._evaluation_probability_button.setText(tr("open_class_probability"))
@@ -1133,14 +1191,19 @@ class MainWindow(QMainWindow):
             [
                 tr("class_name"),
                 tr("manual_pixels"),
-                tr("predicted_pixels"),
-                tr("precision"),
-                tr("recall"),
-                tr("f1_score"),
-                tr("mean_iou_class"),
+                tr("raw_metric", metric=tr("predicted_pixels")),
+                tr("raw_metric", metric=tr("precision")),
+                tr("raw_metric", metric=tr("recall")),
+                tr("raw_metric", metric=tr("f1_score")),
+                tr("raw_metric", metric=tr("mean_iou_class")),
+                tr("refined_metric", metric=tr("precision")),
+                tr("refined_metric", metric=tr("recall")),
+                tr("refined_metric", metric=tr("f1_score")),
+                tr("refined_metric", metric=tr("mean_iou_class")),
             ]
         )
-        self._evaluation_confusion_caption.setText(tr("confusion_matrix"))
+        self._evaluation_confusion_caption.setText(tr("raw_confusion_matrix"))
+        self._evaluation_refined_confusion_caption.setText(tr("refined_confusion_matrix"))
         self._model_statistics_description.setText(tr("model_statistics_description"))
         self._model_statistics_scope_caption.setText(tr("prediction_scope"))
         self._model_statistics_scope_combo.setItemText(0, tr("all_images"))
@@ -1154,6 +1217,13 @@ class MainWindow(QMainWindow):
         self._probability_calibration_warning.setText(tr("probability_calibration_warning"))
         self._probability_image_caption.setText(tr("probability_image"))
         self._probability_class_caption.setText(tr("probability_class"))
+        self._probability_display_caption.setText(tr("probability_display"))
+        self._probability_display_combo.setItemText(0, tr("probability_display_probability"))
+        self._probability_display_combo.setItemText(1, tr("probability_display_raw"))
+        self._probability_display_combo.setItemText(2, tr("probability_display_refined"))
+        self._probability_display_combo.setItemText(3, tr("probability_display_added"))
+        self._probability_display_combo.setItemText(4, tr("probability_display_removed"))
+        self._probability_display_combo.setItemText(5, tr("probability_display_seeds"))
         self._probability_overlay_check.setText(tr("probability_overlay_source"))
         self._probability_opacity_caption.setText(tr("probability_heatmap_opacity"))
         self._probability_show_button.setText(tr("show_probability"))
@@ -1177,6 +1247,9 @@ class MainWindow(QMainWindow):
         self._prediction_export_scope_combo.setItemText(0, tr("last_model_result"))
         self._prediction_export_scope_combo.setItemText(1, tr("all_images"))
         self._prediction_export_scope_combo.setItemText(2, tr("current_image_only"))
+        self._prediction_result_mode_caption.setText(tr("prediction_result_mode"))
+        self._prediction_result_mode_combo.setItemText(0, tr("refined_prediction"))
+        self._prediction_result_mode_combo.setItemText(1, tr("raw_prediction"))
         self._prediction_output_dir_caption.setText(tr("prediction_output_directory"))
         self._prediction_image_format_caption.setText(tr("prediction_image_format"))
         self._prediction_image_format_combo.setItemText(0, tr("prediction_format_color"))
@@ -1190,6 +1263,9 @@ class MainWindow(QMainWindow):
         self._inference_scope_combo.setItemText(0, tr("current_image_only"))
         self._inference_scope_combo.setItemText(1, tr("unlabeled_images"))
         self._inference_scope_combo.setItemText(2, tr("all_images"))
+        self._annotation_result_mode_caption.setText(tr("prediction_result_mode"))
+        self._annotation_result_mode_combo.setItemText(0, tr("raw_prediction"))
+        self._annotation_result_mode_combo.setItemText(1, tr("refined_prediction"))
         self._inference_load_button.setText(tr("load_model"))
         self._inference_preview_button.setText(tr("run_preview"))
         self._inference_apply_button.setText(tr("apply_preview"))
@@ -1327,6 +1403,13 @@ class MainWindow(QMainWindow):
             self._project_form_classes = [ClassDefinition(id=0, name="background", value=0, weight=1, ignore=False, color="#000000")]
         root_values = tuple(item.value for item in self._project_form_classes[1:] if not item.ignore)
         self._project_analysis_settings = ProjectAnalysisSettings(profile="fine_root", root_class_values=root_values)
+        background, ignored = self._refinement_class_roles()
+        self._project_refinement_settings = default_probability_refinement_settings(
+            (item.value for item in self._project_form_classes),
+            background,
+            ignored,
+        )
+        self._refinement_tuning_images = ()
         self._sync_registration_controls_from_project()
         self._project_analysis_profile_combo.blockSignals(True)
         self._project_analysis_profile_combo.setCurrentIndex(0)
@@ -1336,6 +1419,7 @@ class MainWindow(QMainWindow):
         self._project_image_dir_edit.clear()
         self._project_label_dir_edit.clear()
         self._update_project_class_summary()
+        self._update_refinement_summary()
         self._project_active_status.setText("")
 
     def _choose_project_directory(self, target: QLineEdit) -> None:
@@ -1361,7 +1445,9 @@ class MainWindow(QMainWindow):
             if self._project_analysis_settings.profile == "fine_root" and not root_values:
                 root_values = tuple(item.value for item in self._project_form_classes[1:] if not item.ignore)
             self._project_analysis_settings = replace(self._project_analysis_settings, root_class_values=root_values)
+            self._reconcile_refinement_settings()
             self._update_project_class_summary()
+            self._update_refinement_summary()
             if self._project is not None:
                 self._project.classes = list(self._project_form_classes)
                 self._project._value_to_class = {item.value: item for item in self._project.classes}
@@ -1407,12 +1493,79 @@ class MainWindow(QMainWindow):
         self._analysis_mode_combo.setCurrentIndex(max(0, self._analysis_mode_combo.findData(self._project_analysis_settings.profile)))
         self._reset_analysis_result()
         self._invalidate_analysis_registration()
+        self._invalidate_refinement_cache()
+        self._reset_model_use_results(clear_prediction_cache=False)
         self._logger.info(
             "Updated project analysis settings: "
             f"profile={self._project_analysis_settings.profile}, "
             f"pixel_size=({self._project_analysis_settings.pixel_size_x_mm}, "
-            f"{self._project_analysis_settings.pixel_size_y_mm}) mm/pixel"
+            f"{self._project_analysis_settings.pixel_size_y_mm}) mm/pixel, "
+            f"calibration_source={self._project_analysis_settings.calibration_source}"
         )
+
+    def _refinement_class_roles(self) -> tuple[int, tuple[int, ...]]:
+        """Return background and Ignore values for current project classes.
+
+        Returns
+        -------
+        tuple[int, tuple[int, ...]]
+            Background class value and protected Ignore values.
+        """
+        if not self._project_form_classes:
+            return 0, ()
+        background = next(
+            (item.value for item in self._project_form_classes if item.value == 0),
+            self._project_form_classes[0].value,
+        )
+        ignored = tuple(item.value for item in self._project_form_classes if item.ignore)
+        return background, ignored
+
+    def _reconcile_refinement_settings(self) -> None:
+        """Synchronize refinement settings after class definitions change."""
+        background, ignored = self._refinement_class_roles()
+        self._project_refinement_settings = reconcile_probability_refinement_settings(
+            self._project_refinement_settings,
+            (item.value for item in self._project_form_classes),
+            background,
+            ignored,
+        )
+        self._invalidate_refinement_cache()
+
+    def _edit_refinement_settings(self) -> None:
+        """Open class-specific probability-field refinement settings."""
+        self._reconcile_refinement_settings()
+        calibrated = self._project_analysis_settings.calibration_source != "unset"
+        dialog = ProbabilityRefinementSettingsDialog(
+            self._project_form_classes,
+            self._project_refinement_settings,
+            calibrated,
+            self,
+        )
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        self._project_refinement_settings = dialog.settings()
+        self._invalidate_refinement_cache()
+        self._reset_model_use_results(clear_prediction_cache=False)
+        self._reset_analysis_result()
+        self._update_refinement_summary()
+        enabled = [item.class_value for item in self._project_refinement_settings.enabled_classes]
+        self._logger.info(
+            "Updated project probability refinement settings: "
+            f"enabled_classes={enabled}, digest={probability_refinement_settings_digest(self._project_refinement_settings)}"
+        )
+
+    def _update_refinement_summary(self) -> None:
+        """Display whether project probability refinement is enabled."""
+        enabled = len(self._project_refinement_settings.enabled_classes)
+        self._project_refinement_summary.setText(
+            tr("refinement_summary_enabled", count=enabled) if enabled else tr("refinement_summary_disabled")
+        )
+
+    def _invalidate_refinement_cache(self) -> None:
+        """Discard derived refinement results without removing raw inference."""
+        self._model_prediction_cache.clear_prefix("refinement_")
+        self._current_probability_result = None
+        self._current_probability_refinement = None
 
     def _analysis_sample_image_path(self) -> Path | None:
         """Select the most relevant project image for DPI calibration.
@@ -1474,7 +1627,15 @@ class MainWindow(QMainWindow):
         analysis = replace(self._project_analysis_settings, profile=str(self._project_analysis_profile_combo.currentData()))
         if analysis.profile == "fine_root" and not analysis.root_class_values:
             raise ValueError(tr("root_class_required"))
-        return ProjectProfile(name, image_dir, label_dir, tuple(self._project_form_classes), analysis)
+        return ProjectProfile(
+            name,
+            image_dir,
+            label_dir,
+            tuple(self._project_form_classes),
+            analysis,
+            self._project_refinement_settings,
+            self._refinement_tuning_images,
+        )
 
     def _save_project_profile(self) -> None:
         """Validate, persist, and activate the project form."""
@@ -1535,12 +1696,16 @@ class MainWindow(QMainWindow):
         self._project_label_dir_edit.setText(str(profile.label_dir))
         self._project_form_classes = list(profile.classes)
         self._project_analysis_settings = profile.analysis
+        assert profile.refinement is not None
+        self._project_refinement_settings = profile.refinement
+        self._refinement_tuning_images = profile.refinement_tuning_images
         self._sync_registration_controls_from_project()
         self._project_analysis_profile_combo.blockSignals(True)
         self._project_analysis_profile_combo.setCurrentIndex(max(0, self._project_analysis_profile_combo.findData(profile.analysis.profile)))
         self._project_analysis_profile_combo.blockSignals(False)
         self._analysis_mode_combo.setCurrentIndex(max(0, self._analysis_mode_combo.findData(profile.analysis.profile)))
         self._update_project_class_summary()
+        self._update_refinement_summary()
         try:
             self._load_project(profile.image_dir, profile.label_dir, list(profile.classes))
             self._logger.info(f"Opened project profile: {profile.name}")
@@ -1788,7 +1953,7 @@ class MainWindow(QMainWindow):
         self._dirty = False
         self._clean_mask = self._canvas.mask.copy()
         self._previous_mask = self._canvas.mask.copy()
-        self._reset_model_use_results()
+        self._reset_model_use_results(clear_prediction_cache=False)
         self._reset_analysis_result()
         self._refresh_file_list_item(self._current_index)
         self._update_progress_label()
@@ -1840,6 +2005,9 @@ class MainWindow(QMainWindow):
             return
         classes = load_classes(self._project.class_config_path)
         self._project.classes = classes
+        self._project_form_classes = list(classes)
+        self._reconcile_refinement_settings()
+        self._update_refinement_summary()
         self._project._value_to_class = {cls.value: cls for cls in classes}
         self._project._color_lut = self._project._build_color_lut(classes)
         self._inference_assistant = None
@@ -1931,7 +2099,12 @@ class MainWindow(QMainWindow):
         try:
             self._validate_model_classes(self._inference_assistant)
             entry = self._project.entries[self._current_index]
-            prediction = self._prediction_for_entry(self._current_index, entry)
+            use_refined = self._annotation_result_mode_combo.currentData() == "refined"
+            prediction = self._workflow_prediction_for_entry(
+                self._current_index,
+                entry,
+                refined=use_refined,
+            )
             self._canvas.replace_mask(prediction)
             self.statusBar().showMessage(tr("inference_complete"), 5000)
             self._logger.info(f"Applied inference to current image: {entry.image_path}")
@@ -2508,14 +2681,129 @@ class MainWindow(QMainWindow):
                 "checkpoint_class_value": None,
             }
 
+    def _suggest_refinement_settings(self) -> None:
+        """Search deterministic class settings on a reserved labeled subset."""
+        if not self._check_model_use_ready():
+            return
+        assert self._project is not None
+        labeled_entries = [
+            (index, entry)
+            for index, entry in enumerate(self._project.entries)
+            if entry.is_labeled
+        ]
+        if len(labeled_entries) < 2:
+            QMessageBox.information(
+                self,
+                tr("refinement_tuning_images"),
+                tr("refinement_tuning_split_required"),
+            )
+            return
+        dialog = RefinementTuningImageDialog(
+            [entry.image_path.name for _index, entry in labeled_entries],
+            self._refinement_tuning_images,
+            self,
+        )
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        selected_names = dialog.selected_names()
+        if len(selected_names) >= len(labeled_entries):
+            QMessageBox.information(
+                self,
+                tr("refinement_tuning_images"),
+                tr("refinement_tuning_split_required"),
+            )
+            return
+        selected = set(selected_names)
+        tuning_entries = [item for item in labeled_entries if item[1].image_path.name in selected]
+        progress = QProgressDialog(
+            tr("refinement_tuning_progress"),
+            tr("cancel"),
+            0,
+            len(tuning_entries),
+            self,
+        )
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        try:
+            samples = []
+            calibration = self._verified_spatial_calibration()
+            for position, (index, entry) in enumerate(tuning_entries, start=1):
+                if progress.wasCanceled():
+                    return
+                QApplication.processEvents()
+                samples.append(
+                    RefinementTuningSample(
+                        inference=self._prediction_result_for_entry(index, entry),
+                        target=self._project.load_mask(entry),
+                        calibration=calibration,
+                    )
+                )
+                progress.setValue(position)
+            progress.setLabelText(tr("refinement_parameter_search"))
+            progress.setRange(0, 0)
+            QApplication.processEvents()
+            suggestion = propose_probability_refinement_settings(samples, self._project_refinement_settings)
+        except Exception as exc:
+            self._logger.error("Probability refinement suggestion failed", exc)
+            QMessageBox.critical(self, tr("refinement_tuning_error"), str(exc))
+            return
+        finally:
+            progress.close()
+
+        self._refinement_tuning_images = selected_names
+        self._reset_model_use_results(clear_prediction_cache=False)
+        names = {item.value: item.name for item in self._project.classes}
+        lines = [tr("refinement_suggestion_intro", count=suggestion.tuning_image_count)]
+        for item in suggestion.suggestions:
+            lines.append(
+                tr(
+                    "refinement_suggestion_class",
+                    name=names.get(item.class_value, str(item.class_value)),
+                    raw=f"{item.raw_iou * 100:.2f}",
+                    refined=f"{item.refined_iou * 100:.2f}",
+                    precision=f"{item.refined_precision * 100:.2f}",
+                    components=item.false_positive_components,
+                    action=tr("refinement_suggestion_enable") if item.setting.enabled else tr("refinement_suggestion_disable"),
+                )
+            )
+        answer = QMessageBox.question(
+            self,
+            tr("refinement_suggestion_title"),
+            "\n".join(lines) + "\n\n" + tr("refinement_suggestion_apply_question"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self._logger.info(
+                f"Reserved {len(selected_names)} refinement tuning images; suggested settings were not applied"
+            )
+            return
+        self._project_refinement_settings = suggestion.settings
+        self._invalidate_refinement_cache()
+        self._reset_analysis_result()
+        self._update_refinement_summary()
+        self._logger.info(
+            f"Accepted refinement suggestions from {suggestion.tuning_image_count} tuning images"
+        )
+        QMessageBox.information(
+            self,
+            tr("refinement_suggestion_title"),
+            tr("refinement_suggestion_applied"),
+        )
+
     def _run_model_evaluation(self) -> None:
         """Compare model predictions with every manually labeled image."""
         if not self._check_model_use_ready():
             return
         assert self._project is not None
-        labeled_entries = [(index, entry) for index, entry in enumerate(self._project.entries) if entry.is_labeled]
-        if not labeled_entries:
+        all_labeled = [(index, entry) for index, entry in enumerate(self._project.entries) if entry.is_labeled]
+        if not all_labeled:
             QMessageBox.information(self, tr("model_evaluation"), tr("evaluation_requires_labels"))
+            return
+        tuning_names = set(self._refinement_tuning_images)
+        labeled_entries = [item for item in all_labeled if item[1].image_path.name not in tuning_names]
+        if not labeled_entries:
+            QMessageBox.information(self, tr("model_evaluation"), tr("evaluation_only_tuning_images"))
             return
         try:
             from rootstats.ml.run.segmentation_analysis import evaluate_segmentation_pairs
@@ -2523,8 +2811,13 @@ class MainWindow(QMainWindow):
             class_values = [item.value for item in self._project.classes]
             ignored_values = [item.value for item in self._project.classes if item.ignore]
 
-            def prediction_pairs():
+            def prediction_pairs(*, refined: bool):
                 """Yield manual and predicted masks for each labeled image.
+
+                Parameters
+                ----------
+                refined:
+                    Whether project probability-field refinement is applied.
 
                 Yields
                 ------
@@ -2533,49 +2826,77 @@ class MainWindow(QMainWindow):
                 """
                 for index, entry in labeled_entries:
                     manual = self._project.load_mask(entry)
-                    predicted = self._prediction_for_entry(index, entry)
+                    predicted = self._workflow_prediction_for_entry(index, entry, refined=refined)
                     yield manual, predicted
 
             result = evaluate_segmentation_pairs(
-                prediction_pairs(),
+                prediction_pairs(refined=False),
                 class_values,
                 ignored_values=ignored_values,
             )
+            refined_result = (
+                evaluate_segmentation_pairs(
+                    prediction_pairs(refined=True),
+                    class_values,
+                    ignored_values=ignored_values,
+                )
+                if self._project_refinement_settings.enabled_classes
+                else result
+            )
             self._evaluation_result = result
-            self._populate_evaluation_result(result)
+            self._evaluation_refined_result = refined_result
+            self._populate_evaluation_result(result, refined_result, len(all_labeled) - len(labeled_entries))
             self._evaluation_export_button.setEnabled(True)
             self._evaluation_prediction_export_button.setEnabled(True)
             self._evaluation_probability_button.setEnabled(True)
             self._evaluation_prediction_indices = tuple(index for index, _entry in labeled_entries)
             self._last_model_prediction_indices = self._evaluation_prediction_indices
-            self._logger.info(f"Evaluated model on {result.image_count} manually labeled images")
+            self._logger.info(
+                f"Evaluated raw and refined model results on {result.image_count} manually labeled images; "
+                f"excluded_tuning_images={len(all_labeled) - len(labeled_entries)}"
+            )
             self.statusBar().showMessage(tr("evaluation_complete", count=result.image_count), 5000)
         except Exception as exc:
             self._logger.error("Model evaluation failed", exc)
             QMessageBox.critical(self, tr("evaluation_error"), str(exc))
 
-    def _populate_evaluation_result(self, result: Any) -> None:
+    def _populate_evaluation_result(self, result: Any, refined_result: Any, excluded_tuning: int = 0) -> None:
         """Render segmentation evaluation metrics in the result tables.
 
         Parameters
         ----------
         result:
-            Evaluation result produced by ``evaluate_segmentation_pairs``.
+            Raw evaluation result produced by ``evaluate_segmentation_pairs``.
+        refined_result:
+            Evaluation result for the derived refinement mask.
+        excluded_tuning:
+            Number of tuning images excluded from final evaluation.
         """
         assert self._project is not None
         classes = {item.value: item for item in self._project.classes}
-        self._evaluation_summary.setText(
-            tr(
-                "evaluation_summary",
+        summary_text = tr(
+                "evaluation_comparison_summary",
                 images=result.image_count,
                 pixels=result.evaluated_pixels,
-                accuracy=f"{result.accuracy * 100:.2f}",
-                miou=f"{result.mean_iou * 100:.2f}",
-                f1=f"{result.mean_f1_score * 100:.2f}",
+                raw_accuracy=f"{result.accuracy * 100:.2f}",
+                raw_miou=f"{result.mean_iou * 100:.2f}",
+                raw_f1=f"{result.mean_f1_score * 100:.2f}",
+                refined_accuracy=f"{refined_result.accuracy * 100:.2f}",
+                refined_miou=f"{refined_result.mean_iou * 100:.2f}",
+                refined_f1=f"{refined_result.mean_f1_score * 100:.2f}",
+                excluded=excluded_tuning,
             )
+        enabled_count = len(self._project_refinement_settings.enabled_classes)
+        summary_text += "\n" + (
+            tr("refinement_summary_enabled", count=enabled_count)
+            if enabled_count
+            else tr("refinement_summary_disabled")
         )
+        self._evaluation_summary.setText(summary_text)
+        refined_by_class = {metric.class_value: metric for metric in refined_result.classes}
         self._evaluation_table.setRowCount(len(result.classes))
         for row, metric in enumerate(result.classes):
+            refined_metric = refined_by_class[metric.class_value]
             class_name = classes[metric.class_value].name if metric.class_value in classes else str(metric.class_value)
             values = (
                 class_name,
@@ -2585,26 +2906,45 @@ class MainWindow(QMainWindow):
                 f"{metric.recall * 100:.2f}",
                 f"{metric.f1_score * 100:.2f}",
                 f"{metric.iou * 100:.2f}",
+                f"{refined_metric.precision * 100:.2f}",
+                f"{refined_metric.recall * 100:.2f}",
+                f"{refined_metric.f1_score * 100:.2f}",
+                f"{refined_metric.iou * 100:.2f}",
             )
             for column, value in enumerate(values):
                 self._evaluation_table.setItem(row, column, QTableWidgetItem(value))
 
+        self._populate_confusion_table(self._evaluation_confusion_table, result.confusion_matrix)
+        self._populate_confusion_table(self._evaluation_refined_confusion_table, refined_result.confusion_matrix)
+
+    def _populate_confusion_table(self, table: QTableWidget, matrix: np.ndarray) -> None:
+        """Populate one raw or refined confusion matrix table.
+
+        Parameters
+        ----------
+        table:
+            Destination Qt table.
+        matrix:
+            Class-by-class confusion matrix.
+        """
+        assert self._project is not None
         class_names = [item.name for item in self._project.classes]
-        self._evaluation_confusion_table.setRowCount(len(class_names))
-        self._evaluation_confusion_table.setColumnCount(len(class_names))
-        self._evaluation_confusion_table.setHorizontalHeaderLabels(class_names)
-        self._evaluation_confusion_table.setVerticalHeaderLabels(class_names)
+        table.setRowCount(len(class_names))
+        table.setColumnCount(len(class_names))
+        table.setHorizontalHeaderLabels(class_names)
+        table.setVerticalHeaderLabels(class_names)
         for row in range(len(class_names)):
             for column in range(len(class_names)):
-                self._evaluation_confusion_table.setItem(
-                    row,
-                    column,
-                    QTableWidgetItem(str(int(result.confusion_matrix[row, column]))),
-                )
+                table.setItem(row, column, QTableWidgetItem(str(int(matrix[row, column]))))
 
     def _export_model_evaluation(self) -> None:
         """Export class metrics and the confusion matrix as CSV files."""
-        if self._evaluation_result is None or self._project is None or self._inference_assistant is None:
+        if (
+            self._evaluation_result is None
+            or self._evaluation_refined_result is None
+            or self._project is None
+            or self._inference_assistant is None
+        ):
             return
         path, _ = QFileDialog.getSaveFileName(
             self,
@@ -2619,37 +2959,44 @@ class MainWindow(QMainWindow):
 
             classes = {item.value: item.name for item in self._project.classes}
             result = self._evaluation_result
-            metric_records = [
-                {
-                    "model": self._inference_assistant.info.path.name,
-                    "class_id": metric.class_value,
-                    "class_name": classes.get(metric.class_value, str(metric.class_value)),
-                    "manual_pixels": metric.support,
-                    "predicted_pixels": metric.predicted_pixels,
-                    "precision": metric.precision,
-                    "recall": metric.recall,
-                    "f1_score": metric.f1_score,
-                    "iou": metric.iou,
-                    "overall_accuracy": result.accuracy,
-                    "mean_iou": result.mean_iou,
-                    "mean_f1_score": result.mean_f1_score,
-                }
-                for metric in result.classes
-            ]
+            metric_records = []
+            for variant, variant_result in (("raw", result), ("refined", self._evaluation_refined_result)):
+                metric_records.extend(
+                    {
+                        "model": self._inference_assistant.info.path.name,
+                        "variant": variant,
+                        "class_id": metric.class_value,
+                        "class_name": classes.get(metric.class_value, str(metric.class_value)),
+                        "manual_pixels": metric.support,
+                        "predicted_pixels": metric.predicted_pixels,
+                        "precision": metric.precision,
+                        "recall": metric.recall,
+                        "f1_score": metric.f1_score,
+                        "iou": metric.iou,
+                        "overall_accuracy": variant_result.accuracy,
+                        "mean_iou": variant_result.mean_iou,
+                        "mean_f1_score": variant_result.mean_f1_score,
+                    }
+                    for metric in variant_result.classes
+                )
             output_path = Path(path)
             write_csv_records(output_path, metric_records)
             class_items = list(self._project.classes)
-            confusion_records = []
-            for row, manual_class in enumerate(class_items):
-                record: dict[str, object] = {
-                    "manual_class_id": manual_class.value,
-                    "manual_class_name": manual_class.name,
-                }
-                for column, predicted_class in enumerate(class_items):
-                    record[f"predicted_{predicted_class.value}_{predicted_class.name}"] = int(result.confusion_matrix[row, column])
-                confusion_records.append(record)
-            confusion_path = output_path.with_name(f"{output_path.stem}_confusion{output_path.suffix}")
-            write_csv_records(confusion_path, confusion_records)
+            for variant, variant_result in (("raw", result), ("refined", self._evaluation_refined_result)):
+                confusion_records = []
+                for row, manual_class in enumerate(class_items):
+                    record: dict[str, object] = {
+                        "manual_class_id": manual_class.value,
+                        "manual_class_name": manual_class.name,
+                    }
+                    for column, predicted_class in enumerate(class_items):
+                        key = f"predicted_{predicted_class.value}_{predicted_class.name}"
+                        record[key] = int(variant_result.confusion_matrix[row, column])
+                    confusion_records.append(record)
+                confusion_path = output_path.with_name(
+                    f"{output_path.stem}_{variant}_confusion{output_path.suffix}"
+                )
+                write_csv_records(confusion_path, confusion_records)
             self._logger.info(f"Exported model evaluation CSV: {output_path}")
             self.statusBar().showMessage(tr("csv_exported", path=output_path), 5000)
         except Exception as exc:
@@ -2679,7 +3026,7 @@ class MainWindow(QMainWindow):
                     Source filename and model-predicted class-value mask.
                 """
                 for index, entry in entries:
-                    predicted = self._prediction_for_entry(index, entry)
+                    predicted = self._workflow_prediction_for_entry(index, entry, refined=True)
                     yield entry.image_path.name, predicted
 
             result = summarize_segmentation_masks(
@@ -2801,6 +3148,78 @@ class MainWindow(QMainWindow):
         self._model_prediction_cache.cache_data(prediction, cache_key)
         return prediction
 
+    def _verified_spatial_calibration(self) -> SpatialCalibration | None:
+        """Return project calibration only when its source was verified.
+
+        Returns
+        -------
+        SpatialCalibration | None
+            Physical pixel dimensions, or ``None`` for px fallback.
+        """
+        settings = self._project_analysis_settings
+        if settings.calibration_source == "unset":
+            return None
+        return SpatialCalibration(settings.pixel_size_x_mm, settings.pixel_size_y_mm)
+
+    def _refinement_for_entry(
+        self,
+        index: int,
+        entry: Any,
+        inference: SegmentationInferenceResult | None = None,
+    ) -> SegmentationRefinementResult:
+        """Return a cached derived refinement without repeating inference.
+
+        Parameters
+        ----------
+        index:
+            Project entry index used in the session cache key.
+        entry:
+            Project entry whose raw inference is required.
+        inference:
+            Optional already-loaded raw result.
+
+        Returns
+        -------
+        SegmentationRefinementResult
+            Source-aligned refined mask, overlays, and diagnostics.
+        """
+        calibration = self._verified_spatial_calibration()
+        raw = inference if inference is not None else self._prediction_result_for_entry(index, entry)
+        digest = probability_refinement_digest(
+            self._project_refinement_settings,
+            calibration,
+            raw.source_shape,
+            tuple(int(value) for value in raw.probabilities.shape[1:]),
+        )
+        cache_key = f"refinement_{index}_{digest}"
+        if self._model_prediction_cache.is_cached(cache_key):
+            cached = self._model_prediction_cache.load_cached_data(cache_key)
+            if isinstance(cached, SegmentationRefinementResult):
+                return cached
+        refined = refine_segmentation_probabilities(raw, self._project_refinement_settings, calibration)
+        self._model_prediction_cache.cache_data(refined, cache_key)
+        return refined
+
+    def _workflow_prediction_for_entry(self, index: int, entry: Any, *, refined: bool) -> np.ndarray:
+        """Return raw or project-refined prediction for one workflow.
+
+        Parameters
+        ----------
+        index, entry:
+            Project entry identity and object.
+        refined:
+            Whether to use the optional project-derived result.
+
+        Returns
+        -------
+        numpy.ndarray
+            Source-aligned class-value mask.
+        """
+        raw = self._prediction_result_for_entry(index, entry)
+        if refined and self._project_refinement_settings.enabled_classes:
+            return self._refinement_for_entry(index, entry, raw).prediction
+        return raw.prediction
+
     def _refresh_probability_selectors(self) -> None:
         """Synchronize probability image and class selectors with app state."""
         selected_image = self._probability_image_combo.currentData()
@@ -2844,6 +3263,7 @@ class MainWindow(QMainWindow):
         if selected is None or int(selected) == self._current_probability_index:
             return
         self._current_probability_result = None
+        self._current_probability_refinement = None
         self._current_probability_index = -1
         self._probability_viewer.clear()
         self._probability_summary.clear()
@@ -2888,17 +3308,69 @@ class MainWindow(QMainWindow):
             return
         probability = result.probability_map(int(class_value))
         image = self._project.load_image(self._project.entries[index])
-        self._probability_viewer.set_content(image, probability, result.prediction)
+        refinement = self._refinement_for_entry(index, self._project.entries[index], result)
+        mode = str(self._probability_display_combo.currentData())
+        raw_class = result.prediction == int(class_value)
+        refined_class = refinement.prediction == int(class_value)
+        region_overlay: np.ndarray | None = None
+        region_color = (0, 255, 255)
+        display_prediction = result.prediction
+        if mode == "raw":
+            region_overlay = raw_class
+            region_color = (255, 255, 0)
+        elif mode == "refined":
+            region_overlay = refined_class
+            region_color = (0, 255, 0)
+            display_prediction = refinement.prediction
+        elif mode == "added":
+            region_overlay = refined_class & ~raw_class
+            region_color = (0, 255, 0)
+            display_prediction = refinement.prediction
+        elif mode == "removed":
+            region_overlay = raw_class & ~refined_class
+            region_color = (0, 0, 255)
+            display_prediction = refinement.prediction
+        elif mode == "seeds":
+            region_overlay = (
+                refinement.seed_mask(int(class_value))
+                if int(class_value) in refinement.class_values
+                else np.zeros(result.source_shape, dtype=bool)
+            )
+            region_color = (0, 255, 255)
+            display_prediction = refinement.prediction
+        self._probability_viewer.set_content(
+            image,
+            probability,
+            display_prediction,
+            region_overlay=region_overlay,
+            region_color_bgr=region_color,
+        )
         self._current_probability_result = result
+        self._current_probability_refinement = refinement
         self._current_probability_index = index
-        self._probability_summary.setText(
-            tr(
+        summary = tr(
                 "probability_summary",
                 minimum=f"{float(probability.min()) * 100:.2f}",
                 mean=f"{float(probability.mean()) * 100:.2f}",
                 maximum=f"{float(probability.max()) * 100:.2f}",
             )
+        diagnostic = next(
+            (item for item in refinement.diagnostics if item.class_value == int(class_value)),
+            None,
         )
+        if diagnostic is not None:
+            summary += "\n" + tr(
+                "refinement_diagnostics_summary",
+                seeds=diagnostic.seed_pixels,
+                grown=diagnostic.grown_pixels,
+                added=diagnostic.added_pixels,
+                removed=diagnostic.removed_pixels,
+                components=diagnostic.removed_components,
+                version=refinement.algorithm_version,
+            )
+        else:
+            summary += "\n" + tr("refinement_not_enabled_for_class")
+        self._probability_summary.setText(summary)
         self.statusBar().showMessage(tr("probability_ready", name=self._project.entries[index].image_path.name), 5000)
 
     def _update_probability_cursor(self, x: int, y: int, probability: float, predicted_value: int) -> None:
@@ -3084,7 +3556,12 @@ class MainWindow(QMainWindow):
                     Source filename and two-dimensional class-value mask.
                 """
                 for index, entry in entries:
-                    yield entry.image_path.name, self._prediction_for_entry(index, entry)
+                    use_refined = self._prediction_result_mode_combo.currentData() == "refined"
+                    yield entry.image_path.name, self._workflow_prediction_for_entry(
+                        index,
+                        entry,
+                        refined=use_refined,
+                    )
 
             result = export_segmentation_predictions(
                 predictions(),
@@ -3138,9 +3615,17 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr("model_error"), str(exc))
             return False
 
-    def _reset_model_use_results(self) -> None:
-        """Clear evaluation and model-statistics results after state changes."""
+    def _reset_model_use_results(self, *, clear_prediction_cache: bool = True) -> None:
+        """Clear evaluation and model-statistics results after state changes.
+
+        Parameters
+        ----------
+        clear_prediction_cache:
+            Whether raw mask-and-probability inference results must also be
+            discarded. Refinement-only setting changes keep raw results.
+        """
         self._evaluation_result = None
+        self._evaluation_refined_result = None
         self._inference_statistics_result = None
         self._evaluation_export_button.setEnabled(False)
         self._model_statistics_export_button.setEnabled(False)
@@ -3153,8 +3638,10 @@ class MainWindow(QMainWindow):
         self._statistics_prediction_indices = ()
         self._last_model_prediction_indices = ()
         self._current_probability_result = None
+        self._current_probability_refinement = None
         self._current_probability_index = -1
-        self._model_prediction_cache.clear_cache()
+        if clear_prediction_cache:
+            self._model_prediction_cache.clear_cache()
         self._prediction_export_scope_combo.setCurrentIndex(max(0, self._prediction_export_scope_combo.findData("all")))
         self._prediction_export_summary.clear()
         self._probability_export_scope_combo.setCurrentIndex(
@@ -3169,6 +3656,8 @@ class MainWindow(QMainWindow):
         self._evaluation_table.setRowCount(0)
         self._evaluation_confusion_table.setRowCount(0)
         self._evaluation_confusion_table.setColumnCount(0)
+        self._evaluation_refined_confusion_table.setRowCount(0)
+        self._evaluation_refined_confusion_table.setColumnCount(0)
         self._model_statistics_table.setRowCount(0)
 
     def _run_inference_preview(self) -> None:
@@ -3193,7 +3682,12 @@ class MainWindow(QMainWindow):
             self._inference_previews.clear()
             self._annotation_probability_button.setEnabled(False)
             for index, entry in entries:
-                self._inference_previews[index] = self._prediction_for_entry(index, entry)
+                use_refined = self._annotation_result_mode_combo.currentData() == "refined"
+                self._inference_previews[index] = self._workflow_prediction_for_entry(
+                    index,
+                    entry,
+                    refined=use_refined,
+                )
             self._annotation_probability_button.setEnabled(bool(self._inference_previews))
             if self._current_index in self._inference_previews:
                 self._canvas.replace_mask(self._inference_previews[self._current_index])
@@ -3227,7 +3721,7 @@ class MainWindow(QMainWindow):
             self._dirty = False
         count = len(self._inference_previews)
         self._inference_previews.clear()
-        self._reset_model_use_results()
+        self._reset_model_use_results(clear_prediction_cache=False)
         self._reset_analysis_result()
         self._update_progress_label()
         self._refresh_project_overview()
@@ -3663,7 +4157,10 @@ class MainWindow(QMainWindow):
         if self._inference_assistant is None:
             raise ValueError(tr("model_not_loaded"))
         self._validate_model_classes(self._inference_assistant)
-        return [(index, entry, self._prediction_for_entry(index, entry)) for index, entry in indexed_entries]
+        return [
+            (index, entry, self._workflow_prediction_for_entry(index, entry, refined=True))
+            for index, entry in indexed_entries
+        ]
 
     def _registered_analysis_masks(
         self,

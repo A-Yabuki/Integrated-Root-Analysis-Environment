@@ -7,6 +7,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from annotator.classes import ClassDefinition
+from rootstats.ml.run.probability_refinement import (
+    ProbabilityFieldRefinementSettings,
+    default_probability_refinement_settings,
+    reconcile_probability_refinement_settings,
+)
+
+
+def _class_roles(classes: tuple[ClassDefinition, ...]) -> tuple[int, tuple[int, ...]]:
+    """Infer the background and Ignore values used by refinement.
+
+    Parameters
+    ----------
+    classes:
+        Project class definitions in display order.
+
+    Returns
+    -------
+    tuple[int, tuple[int, ...]]
+        Background value followed by protected Ignore values.
+    """
+    background = next((item.value for item in classes if item.value == 0), classes[0].value)
+    ignored = tuple(item.value for item in classes if item.ignore)
+    return background, ignored
 
 
 @dataclass(frozen=True)
@@ -22,6 +45,9 @@ class ProjectAnalysisSettings:
         Class values combined as root foreground.
     pixel_size_x_mm, pixel_size_y_mm:
         Horizontal and vertical physical pixel dimensions.
+    calibration_source:
+        ``"metadata"`` or ``"manual"`` for verified physical calibration,
+        otherwise ``"unset"``. Legacy 1.0 mm defaults remain uncalibrated.
     minimum_component_area_mm2:
         Smaller root components are treated as noise.
     timestamp_pattern, timestamp_format:
@@ -50,6 +76,7 @@ class ProjectAnalysisSettings:
     root_class_values: tuple[int, ...] = ()
     pixel_size_x_mm: float = 1.0
     pixel_size_y_mm: float = 1.0
+    calibration_source: str = "unset"
     minimum_component_area_mm2: float = 0.0
     timestamp_pattern: str = ""
     timestamp_format: str = "%Y%m%d"
@@ -70,6 +97,8 @@ class ProjectAnalysisSettings:
             raise ValueError(f"Unsupported analysis profile: {self.profile}")
         if self.pixel_size_x_mm <= 0 or self.pixel_size_y_mm <= 0:
             raise ValueError("Pixel sizes must be positive.")
+        if self.calibration_source not in {"unset", "metadata", "manual"}:
+            raise ValueError(f"Unsupported calibration source: {self.calibration_source}")
         if self.minimum_component_area_mm2 < 0:
             raise ValueError("Minimum component area cannot be negative.")
         if self.trend_method not in {"none", "moving_average"}:
@@ -98,6 +127,7 @@ class ProjectAnalysisSettings:
             "root_class_values": list(self.root_class_values),
             "pixel_size_x_mm": self.pixel_size_x_mm,
             "pixel_size_y_mm": self.pixel_size_y_mm,
+            "calibration_source": self.calibration_source,
             "minimum_component_area_mm2": self.minimum_component_area_mm2,
             "timestamp_pattern": self.timestamp_pattern,
             "timestamp_format": self.timestamp_format,
@@ -135,6 +165,7 @@ class ProjectAnalysisSettings:
             root_class_values=tuple(int(value) for value in payload.get("root_class_values", ())),
             pixel_size_x_mm=float(payload.get("pixel_size_x_mm", 1.0)),
             pixel_size_y_mm=float(payload.get("pixel_size_y_mm", 1.0)),
+            calibration_source=str(payload.get("calibration_source", "unset")),
             minimum_component_area_mm2=float(payload.get("minimum_component_area_mm2", 0.0)),
             timestamp_pattern=str(payload.get("timestamp_pattern", "")),
             timestamp_format=str(payload.get("timestamp_format", "%Y%m%d")),
@@ -166,6 +197,11 @@ class ProjectProfile:
         Semantic classes embedded in the profile.
     analysis:
         Analysis workflow defaults and physical calibration.
+    refinement:
+        Class-specific probability-field refinement settings.
+    refinement_tuning_images:
+        Image filenames reserved for parameter tuning and excluded from final
+        model evaluation.
     """
 
     name: str
@@ -173,6 +209,24 @@ class ProjectProfile:
     label_dir: Path
     classes: tuple[ClassDefinition, ...]
     analysis: ProjectAnalysisSettings = field(default_factory=ProjectAnalysisSettings)
+    refinement: ProbabilityFieldRefinementSettings | None = None
+    refinement_tuning_images: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Fill and reconcile class-dependent refinement defaults."""
+        background, ignored = _class_roles(self.classes)
+        values = tuple(item.value for item in self.classes)
+        settings = self.refinement
+        if settings is None:
+            settings = default_probability_refinement_settings(values, background, ignored)
+        else:
+            settings = reconcile_probability_refinement_settings(settings, values, background, ignored)
+        object.__setattr__(self, "refinement", settings)
+        object.__setattr__(
+            self,
+            "refinement_tuning_images",
+            tuple(dict.fromkeys(str(name) for name in self.refinement_tuning_images if str(name))),
+        )
 
     def to_dict(self) -> dict:
         """Serialize the profile for persistent storage.
@@ -188,6 +242,8 @@ class ProjectProfile:
             "label_dir": str(self.label_dir),
             "classes": [item.to_dict() for item in self.classes],
             "analysis": self.analysis.to_dict(),
+            "refinement": self.refinement.to_dict(),
+            "refinement_tuning_images": list(self.refinement_tuning_images),
         }
 
     @classmethod
@@ -212,12 +268,19 @@ class ProjectProfile:
         classes = tuple(ClassDefinition.from_dict(item) for item in payload["classes"])
         if not classes:
             raise ValueError("A project must define at least one class.")
+        refinement_payload = payload.get("refinement")
         return cls(
             name=str(payload["name"]),
             image_dir=Path(payload["image_dir"]),
             label_dir=Path(payload["label_dir"]),
             classes=classes,
             analysis=ProjectAnalysisSettings.from_dict(payload.get("analysis")),
+            refinement=(
+                ProbabilityFieldRefinementSettings.from_dict(refinement_payload)
+                if refinement_payload is not None
+                else None
+            ),
+            refinement_tuning_images=tuple(str(name) for name in payload.get("refinement_tuning_images", ())),
         )
 
 
@@ -275,6 +338,8 @@ class ProjectRegistry:
                 label_dir=profile.label_dir,
                 classes=profile.classes,
                 analysis=profile.analysis,
+                refinement=profile.refinement,
+                refinement_tuning_images=profile.refinement_tuning_images,
             )
         )
         self._path.parent.mkdir(parents=True, exist_ok=True)

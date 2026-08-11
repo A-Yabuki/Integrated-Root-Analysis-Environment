@@ -56,6 +56,7 @@ class AnalysisSettingsDialog(QDialog):
         self._classes = list(classes)
         self._settings = settings
         self._sample_image_path = sample_image_path
+        self._applying_metadata_calibration = False
         self.setModal(True)
         self.setWindowTitle(tr("analysis_settings"))
         layout = QVBoxLayout(self)
@@ -84,10 +85,21 @@ class AnalysisSettingsDialog(QDialog):
 
         self._pixel_x = self._measurement_spin(settings.pixel_size_x_mm)
         self._pixel_y = self._measurement_spin(settings.pixel_size_y_mm)
+        self._calibration_source = QComboBox()
+        self._calibration_source.addItem(tr("calibration_unset"), "unset")
+        self._calibration_source.addItem(tr("calibration_manual"), "manual")
+        self._calibration_source.addItem(tr("calibration_metadata"), "metadata")
+        self._calibration_source.setCurrentIndex(
+            max(0, self._calibration_source.findData(settings.calibration_source))
+        )
+        self._pixel_x.valueChanged.connect(self._mark_calibration_manual)
+        self._pixel_y.valueChanged.connect(self._mark_calibration_manual)
         self._minimum_area = self._measurement_spin(settings.minimum_component_area_mm2, allow_zero=True)
+        self._calibration_source_label = QLabel(tr("calibration_status"))
         self._pixel_x_label = QLabel(tr("pixel_size_x_mm"))
         self._pixel_y_label = QLabel(tr("pixel_size_y_mm"))
         self._minimum_area_label = QLabel(tr("minimum_component_area_mm2"))
+        form.addRow(self._calibration_source_label, self._calibration_source)
         form.addRow(self._pixel_x_label, self._pixel_x)
         form.addRow(self._pixel_y_label, self._pixel_y)
         self._read_dpi_button = QPushButton(tr("calculate_pixel_size_from_dpi"))
@@ -122,6 +134,8 @@ class AnalysisSettingsDialog(QDialog):
         self._fine_root_widgets = (
             self._root_classes_label,
             self._root_classes,
+            self._calibration_source_label,
+            self._calibration_source,
             self._pixel_x_label,
             self._pixel_x,
             self._pixel_y_label,
@@ -167,6 +181,7 @@ class AnalysisSettingsDialog(QDialog):
     def _apply_tooltips(self) -> None:
         """Attach localized explanations to specialist settings."""
         self._root_classes.setToolTip(tr("tooltip_root_classes"))
+        self._calibration_source.setToolTip(tr("tooltip_calibration_status"))
         self._pixel_x.setToolTip(tr("tooltip_pixel_size"))
         self._pixel_y.setToolTip(tr("tooltip_pixel_size"))
         self._read_dpi_button.setToolTip(
@@ -206,8 +221,13 @@ class AnalysisSettingsDialog(QDialog):
                 tr("dpi_not_available", name=self._sample_image_path.name),
             )
             return
-        self._pixel_x.setValue(detected.calibration.pixel_size_x_mm)
-        self._pixel_y.setValue(detected.calibration.pixel_size_y_mm)
+        self._applying_metadata_calibration = True
+        try:
+            self._pixel_x.setValue(detected.calibration.pixel_size_x_mm)
+            self._pixel_y.setValue(detected.calibration.pixel_size_y_mm)
+            self._calibration_source.setCurrentIndex(self._calibration_source.findData("metadata"))
+        finally:
+            self._applying_metadata_calibration = False
         QMessageBox.information(
             self,
             tr("analysis_settings"),
@@ -220,6 +240,11 @@ class AnalysisSettingsDialog(QDialog):
                 pixel_y=f"{detected.calibration.pixel_size_y_mm:.8f}",
             ),
         )
+
+    def _mark_calibration_manual(self) -> None:
+        """Mark edited pixel dimensions as a verified manual calibration."""
+        if not self._applying_metadata_calibration and self._calibration_source.currentData() != "manual":
+            self._calibration_source.setCurrentIndex(self._calibration_source.findData("manual"))
 
     def _accept_if_valid(self) -> None:
         """Require at least one root class for the fine-root profile."""
@@ -264,6 +289,7 @@ class AnalysisSettingsDialog(QDialog):
             root_class_values=self._selected_root_values(),
             pixel_size_x_mm=self._pixel_x.value(),
             pixel_size_y_mm=self._pixel_y.value(),
+            calibration_source=str(self._calibration_source.currentData()),
             minimum_component_area_mm2=self._minimum_area.value(),
             timestamp_pattern=self._timestamp_pattern.text().strip(),
             timestamp_format=self._timestamp_format.text().strip() or "%Y%m%d",

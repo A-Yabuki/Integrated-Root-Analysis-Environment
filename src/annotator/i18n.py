@@ -8,7 +8,7 @@ _language: Language = "ja"
 
 _MESSAGES: dict[Language, dict[str, str]] = {
     "ja": {
-        "window_title": "半自動アノテーションツール",
+        "window_title": "細根画像分析統合環境",
         "language": "言語",
         "language_japanese": "日本語",
         "language_english": "English",
@@ -41,6 +41,13 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "root_classes": "根として扱うクラス",
         "pixel_size_x_mm": "横方向の画素寸法 (mm/pixel)",
         "pixel_size_y_mm": "縦方向の画素寸法 (mm/pixel)",
+        "calibration_status": "画素寸法の校正状態",
+        "calibration_unset": "未校正（pxを使用）",
+        "calibration_manual": "手動校正済み",
+        "calibration_metadata": "画像メタデータから校正済み",
+        "tooltip_calibration_status": (
+            "校正済みの場合だけ半径と面積にmm・mm²を使用します。未校正では入力値が1.0でもpx単位へフォールバックします。"
+        ),
         "minimum_component_area_mm2": "最小連結領域面積 (mm²)",
         "timestamp_pattern": "日時抽出用の正規表現",
         "timestamp_format": "日時形式",
@@ -71,6 +78,51 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "tooltip_trend_method": "生の計測値から表示用トレンドを抽出する方法です。CSVには生値も常に出力されます。",
         "tooltip_trend_window": "移動平均に使用する観測数です。偶数の場合は次の奇数として計算します。",
         "root_class_required": "細根解析では、根として扱うクラスを少なくとも1つ選択してください。",
+        "probability_refinement_settings": "確率場補正設定…",
+        "probability_refinement": "確率場補正",
+        "refinement_summary_disabled": "無効（生のargmaxを使用）",
+        "refinement_summary_enabled": "{count}クラスで有効",
+        "prediction_result_mode": "使用する推論マスク",
+        "raw_prediction": "生のargmax",
+        "refined_prediction": "確率場補正（有効クラスのみ）",
+        "probability_display": "表示内容",
+        "probability_display_probability": "softmax確率ヒートマップ",
+        "probability_display_raw": "生argmaxの選択クラス領域",
+        "probability_display_refined": "補正後の選択クラス領域",
+        "probability_display_added": "補正で追加された領域",
+        "probability_display_removed": "補正で除外された領域",
+        "probability_display_seeds": "強い種",
+        "refinement_diagnostics_summary": (
+            "補正 v{version}: 種 {seeds}px / 成長 {grown}px / 追加 {added}px / 除外 {removed}px / 除外成分 {components}"
+        ),
+        "refinement_not_enabled_for_class": "このクラスの確率場補正は無効です。",
+        "probability_refinement_description": (
+            "高確率の種から局所的に目立つ弱確率領域だけを成長させます。生のsoftmax確率とargmaxマスクは変更されません。"
+        ),
+        "refinement_class": "対象クラス",
+        "refinement_protected_class": "（補正対象外）",
+        "refinement_enabled": "このクラスの補正を有効にする",
+        "refinement_high_threshold": "強い種の閾値",
+        "refinement_grow_threshold": "成長閾値の上限",
+        "refinement_absolute_floor": "絶対下限",
+        "refinement_local_k": "局所標準偏差係数 k",
+        "refinement_competition_tolerance": "クラス競合許容差",
+        "refinement_local_radius_px": "局所半径 (px)",
+        "refinement_local_radius_mm": "局所半径 (mm、0でpxを使用)",
+        "refinement_minimum_pixels": "最小連結面積 (px)",
+        "refinement_minimum_area_mm2": "最小連結面積 (mm²、0でpxを使用)",
+        "refinement_physical_enabled": "校正済みの画素寸法があるため、設定したmm・mm²値を優先します。",
+        "refinement_physical_disabled": "画素寸法が未校正のため、半径と面積にはpx値を使用します。",
+        "tooltip_refinement_enabled": "クラスごとに明示的に有効化した場合だけ派生補正マスクへ適用します。",
+        "tooltip_refinement_high_threshold": "この確率以上で、かつ他クラス以上の画素を成長開始点にします。",
+        "tooltip_refinement_grow_threshold": "局所適応閾値の上限です。下げるほど弱い延長部を取り込みやすくなります。",
+        "tooltip_refinement_absolute_floor": "局所的に目立っていても、この確率未満の画素は取り込みません。",
+        "tooltip_refinement_local_k": "局所平均に加える標準偏差の倍率です。上げるほど局所的に明瞭な領域だけを残します。",
+        "tooltip_refinement_competition_tolerance": "他クラスに僅かに負ける境界を候補として許容する差です。上げすぎると漏れが増えます。",
+        "tooltip_refinement_local_radius_px": "未校正時、またはmm値が0の場合に局所平均・標準偏差へ使う元画像上の半径です。",
+        "tooltip_refinement_local_radius_mm": "校正済み画像で使う物理半径です。0ならpx指定へフォールバックします。",
+        "tooltip_refinement_minimum_pixels": "この元画像換算面積未満の連結成分を除外します。0で無効です。",
+        "tooltip_refinement_minimum_area_mm2": "校正済み画像で使う最小物理面積です。0ならpx指定へフォールバックします。",
         "analysis_source": "解析対象",
         "analysis_source_manual": "マニュアルラベル",
         "analysis_source_prediction": "モデル推論結果",
@@ -222,6 +274,34 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "evaluation_complete": "{count} 枚の画像でモデル評価が完了しました",
         "evaluation_error": "モデル評価エラー",
         "evaluation_summary": "対象: {images} 枚 / {pixels} 画素　Accuracy: {accuracy}%　mIoU: {miou}%　平均F1: {f1}%",
+        "evaluation_comparison_summary": (
+            "対象: {images}枚 / {pixels}画素（調整用から除外: {excluded}枚）\n"
+            "生結果 — Accuracy {raw_accuracy}% / mIoU {raw_miou}% / Macro F1 {raw_f1}%\n"
+            "補正結果 — Accuracy {refined_accuracy}% / mIoU {refined_miou}% / Macro F1 {refined_f1}%"
+        ),
+        "evaluation_only_tuning_images": "ラベル済み画像がすべて補正パラメータの調整用に指定されています。最終評価用画像を分けてください。",
+        "suggest_refinement_settings": "調整用画像から補正設定を提案…",
+        "refinement_tuning_images": "補正パラメータの調整用画像",
+        "refinement_tuning_description": (
+            "補正値の探索だけに使うラベル済み画像を選択します。選択した画像は最終モデル評価から除外されます。"
+        ),
+        "refinement_tuning_required": "少なくとも1枚を選択してください。",
+        "refinement_tuning_split_required": (
+            "調整用と最終評価用を分離するため、ラベル済み画像が2枚以上あり、"
+            "少なくとも1枚を評価用に残す必要があります。"
+        ),
+        "refinement_tuning_progress": "調整用画像の確率とラベルを準備しています…",
+        "refinement_parameter_search": "クラス別補正パラメータを決定的に探索しています…",
+        "refinement_tuning_error": "補正設定の提案エラー",
+        "refinement_suggestion_title": "確率場補正の提案",
+        "refinement_suggestion_intro": "調整用画像 {count}枚での結果:",
+        "refinement_suggestion_class": (
+            "{name}: 生IoU {raw}% → 補正IoU {refined}% / Precision {precision}% / 偽陽性成分 {components} / {action}"
+        ),
+        "refinement_suggestion_enable": "補正を提案",
+        "refinement_suggestion_disable": "改善なしのため補正なしを提案",
+        "refinement_suggestion_apply_question": "この提案をプロジェクト設定へ反映しますか？保存するにはプロジェクトの「保存」を押してください。",
+        "refinement_suggestion_applied": "提案を現在のプロジェクトフォームへ反映しました。最終評価では調整用画像を除外します。",
         "manual_pixels": "教師画素数",
         "predicted_pixels": "推論画素数",
         "precision": "適合率 (%)",
@@ -229,6 +309,10 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "f1_score": "F1 (%)",
         "mean_iou_class": "IoU (%)",
         "confusion_matrix": "混同行列（行: 教師クラス、列: 推論クラス）",
+        "raw_metric": "生: {metric}",
+        "refined_metric": "補正: {metric}",
+        "raw_confusion_matrix": "生結果の混同行列（行: 教師クラス、列: 推論クラス）",
+        "refined_confusion_matrix": "補正結果の混同行列（行: 教師クラス、列: 推論クラス）",
         "model_statistics_description": (
             "推論マスクから画像別・クラス別の画素数と面積比を計算します。ラベルは作成・変更されません。研究・統計解析用の明細はCSVへ出力できます。"
         ),
@@ -583,7 +667,7 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "applied_grabcut": "GrabCut を適用しました",
     },
     "en": {
-        "window_title": "Semi-Automatic Annotation Tool",
+        "window_title": "IRAE",
         "language": "Language",
         "language_japanese": "日本語",
         "language_english": "English",
@@ -616,6 +700,13 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "root_classes": "Classes treated as roots",
         "pixel_size_x_mm": "Horizontal pixel size (mm/pixel)",
         "pixel_size_y_mm": "Vertical pixel size (mm/pixel)",
+        "calibration_status": "Pixel-dimension calibration",
+        "calibration_unset": "Uncalibrated (use px)",
+        "calibration_manual": "Manually calibrated",
+        "calibration_metadata": "Calibrated from image metadata",
+        "tooltip_calibration_status": (
+            "Millimetres and mm² are used only for verified calibration. Uncalibrated projects fall back to px even when the stored default is 1.0."
+        ),
         "minimum_component_area_mm2": "Minimum component area (mm²)",
         "timestamp_pattern": "Timestamp regular expression",
         "timestamp_format": "Timestamp format",
@@ -649,6 +740,52 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "tooltip_trend_method": "Method used to extract a display trend. Raw measurements are always retained in CSV output.",
         "tooltip_trend_window": "Number of observations in the moving average. Even values are increased to the next odd value.",
         "root_class_required": "Select at least one class to treat as a root for fine-root analysis.",
+        "probability_refinement_settings": "Probability-field refinement…",
+        "probability_refinement": "Probability-field refinement",
+        "refinement_summary_disabled": "Disabled (use raw argmax)",
+        "refinement_summary_enabled": "Enabled for {count} class(es)",
+        "prediction_result_mode": "Prediction mask",
+        "raw_prediction": "Raw argmax",
+        "refined_prediction": "Probability-field refinement (enabled classes)",
+        "probability_display": "Display",
+        "probability_display_probability": "Softmax probability heatmap",
+        "probability_display_raw": "Selected class in raw argmax",
+        "probability_display_refined": "Selected class after refinement",
+        "probability_display_added": "Regions added by refinement",
+        "probability_display_removed": "Regions removed by refinement",
+        "probability_display_seeds": "Strong seeds",
+        "refinement_diagnostics_summary": (
+            "Refinement v{version}: seeds {seeds}px / grown {grown}px / added {added}px / removed {removed}px / components removed {components}"
+        ),
+        "refinement_not_enabled_for_class": "Probability-field refinement is disabled for this class.",
+        "probability_refinement_description": (
+            "Grow only locally prominent weak-probability regions connected to strong seeds. "
+            "Raw softmax probabilities and the argmax mask remain unchanged."
+        ),
+        "refinement_class": "Target class",
+        "refinement_protected_class": "(protected)",
+        "refinement_enabled": "Enable refinement for this class",
+        "refinement_high_threshold": "Strong-seed threshold",
+        "refinement_grow_threshold": "Growth-threshold ceiling",
+        "refinement_absolute_floor": "Absolute probability floor",
+        "refinement_local_k": "Local standard-deviation factor k",
+        "refinement_competition_tolerance": "Class-competition tolerance",
+        "refinement_local_radius_px": "Local radius (px)",
+        "refinement_local_radius_mm": "Local radius (mm; zero uses px)",
+        "refinement_minimum_pixels": "Minimum connected area (px)",
+        "refinement_minimum_area_mm2": "Minimum connected area (mm²; zero uses px)",
+        "refinement_physical_enabled": "Verified pixel dimensions are available, so configured mm and mm² values take precedence.",
+        "refinement_physical_disabled": "Pixel dimensions are uncalibrated; radius and area use pixel values.",
+        "tooltip_refinement_enabled": "Apply refinement to the derived mask only when explicitly enabled for this class.",
+        "tooltip_refinement_high_threshold": "Pixels at or above this probability that also beat all other classes become growth seeds.",
+        "tooltip_refinement_grow_threshold": "Upper limit of the local adaptive threshold. Lower values recover weaker extensions more readily.",
+        "tooltip_refinement_absolute_floor": "Pixels below this probability are never included, even when locally prominent.",
+        "tooltip_refinement_local_k": "Standard-deviation multiplier added to the local mean. Higher values retain only stronger local contrast.",
+        "tooltip_refinement_competition_tolerance": "Permitted deficit to another class at growth boundaries. Excessive values can cause leakage.",
+        "tooltip_refinement_local_radius_px": "Source-image radius used for local statistics when uncalibrated or when the mm value is zero.",
+        "tooltip_refinement_local_radius_mm": "Physical radius used for calibrated images. Zero falls back to the pixel setting.",
+        "tooltip_refinement_minimum_pixels": "Connected components below this source-aligned pixel area are removed. Zero disables filtering.",
+        "tooltip_refinement_minimum_area_mm2": "Physical minimum area for calibrated images. Zero falls back to the pixel setting.",
         "analysis_source": "Analysis source",
         "analysis_source_manual": "Manual labels",
         "analysis_source_prediction": "Model predictions",
@@ -819,6 +956,34 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "evaluation_complete": "Evaluated the model on {count} images",
         "evaluation_error": "Model evaluation error",
         "evaluation_summary": "Scope: {images} images / {pixels} pixels　Accuracy: {accuracy}%　mIoU: {miou}%　Mean F1: {f1}%",
+        "evaluation_comparison_summary": (
+            "Scope: {images} images / {pixels} pixels ({excluded} tuning image(s) excluded)\n"
+            "Raw — Accuracy {raw_accuracy}% / mIoU {raw_miou}% / Macro F1 {raw_f1}%\n"
+            "Refined — Accuracy {refined_accuracy}% / mIoU {refined_miou}% / Macro F1 {refined_f1}%"
+        ),
+        "evaluation_only_tuning_images": "All labeled images are reserved for refinement tuning. Keep separate images for final evaluation.",
+        "suggest_refinement_settings": "Suggest refinement from tuning images…",
+        "refinement_tuning_images": "Refinement tuning images",
+        "refinement_tuning_description": (
+            "Select labeled images used only for parameter search. Selected images are excluded from final model evaluation."
+        ),
+        "refinement_tuning_required": "Select at least one image.",
+        "refinement_tuning_split_required": "At least two labeled images are required, and at least one must remain separate for final evaluation.",
+        "refinement_tuning_progress": "Preparing cached probabilities and labels for tuning…",
+        "refinement_parameter_search": "Running the deterministic class-parameter search…",
+        "refinement_tuning_error": "Refinement suggestion error",
+        "refinement_suggestion_title": "Probability-field refinement suggestion",
+        "refinement_suggestion_intro": "Results on {count} tuning image(s):",
+        "refinement_suggestion_class": (
+            "{name}: raw IoU {raw}% → refined IoU {refined}% / Precision {precision}% / false-positive components {components} / {action}"
+        ),
+        "refinement_suggestion_enable": "suggest refinement",
+        "refinement_suggestion_disable": "suggest no refinement because IoU did not improve",
+        "refinement_suggestion_apply_question": "Apply this suggestion to the project settings? Use Save on the Project tab to persist it.",
+        "refinement_suggestion_applied": (
+            "The suggestion was applied to the current project form. "
+            "Tuning images will be excluded from final evaluation."
+        ),
         "manual_pixels": "Manual pixels",
         "predicted_pixels": "Predicted pixels",
         "precision": "Precision (%)",
@@ -826,6 +991,10 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "f1_score": "F1 (%)",
         "mean_iou_class": "IoU (%)",
         "confusion_matrix": "Confusion matrix (rows: manual, columns: predicted)",
+        "raw_metric": "Raw: {metric}",
+        "refined_metric": "Refined: {metric}",
+        "raw_confusion_matrix": "Raw confusion matrix (rows: manual, columns: predicted)",
+        "refined_confusion_matrix": "Refined confusion matrix (rows: manual, columns: predicted)",
         "model_statistics_description": (
             "Calculate per-image and per-class pixel counts and area ratios from prediction masks. "
             "Labels are never created or modified. Detailed research data can be exported to CSV."

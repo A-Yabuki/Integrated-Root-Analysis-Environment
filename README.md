@@ -15,6 +15,7 @@ IRAE is a desktop application for semantic-segmentation annotation, model traini
 - Reconstruct models and inference preprocessing from checkpoint metadata
 - Evaluate models with confusion matrices and per-class Precision, Recall, F1, and IoU
 - Inspect per-class softmax probability heatmaps and export aligned float32 NPZ or 16-bit PNG data
+- Derive optional class-specific masks by seeded, locally adaptive probability-field refinement while retaining raw results
 - Calculate prediction statistics and export prediction images independently of labels
 - Train DeepLabV3+, standard U-Net, and ViT models with advanced hyperparameter settings
 - Apply deterministic preprocessing, including CLAHE, and choose CPU or multiple GPUs
@@ -42,6 +43,7 @@ IRAE is a desktop application for semantic-segmentation annotation, model traini
 2. Run `IRAE.exe`.
 
 Python, uv, and PyTorch do not need to be installed separately. The first launch may take longer because PyInstaller extracts the bundled runtime to a temporary directory.
+An animated splash remains responsive while the GUI modules load in a startup worker. The main window is shown only after all tabs are initialized, so opening a tab does not defer startup work. The source image is center-cropped from `resources/kidney-bean-plant-timelapse.gif`, so it can be replaced without changing the startup code.
 
 ### Source distribution ZIP
 
@@ -72,7 +74,7 @@ uv run python -m annotator
 4. Load a checkpoint in **Model use** and evaluate it against manual labels first.
 5. After confirming accuracy, export predictions, calculate prediction statistics, or perform research analysis in **Analysis**.
 
-See the [English GUI User Manual](docs/user-manual.md) or [Japanese GUI User Manual](docs/user-manual.ja.md) for detailed operation. For automation, see the [English CLI Manual](docs/cli-manual.en.md) or [Japanese CLI Manual](docs/cli-manual.ja.md). The user-script interface is documented in [Annotation Script Plugins](docs/annotation-script-plugins.md).
+See the [English GUI User Manual](docs/user-manual.md) or [Japanese GUI User Manual](docs/user-manual.ja.md) for detailed operation. The algorithm and its limitations are documented in [Probability-field refinement](docs/probability-field-refinement.md), with a complete [Japanese version](docs/probability-field-refinement.ja.md). For automation, see the [English CLI Manual](docs/cli-manual.en.md) or [Japanese CLI Manual](docs/cli-manual.ja.md). The user-script interface is documented in [Annotation Script Plugins](docs/annotation-script-plugins.md).
 
 ## Data and outputs
 

@@ -29,6 +29,7 @@ REQUIRED_MODULES = (
     "tqdm",
     "typeguard",
     "annotator.inference",
+    "annotator.startup",
     "annotator.ui.crop_tool",
     "annotator.ui.probability_viewer",
     "annotator.ui.registration_tool",
@@ -38,6 +39,7 @@ REQUIRED_MODULES = (
     "rootstats.ml.modules.vit",
     "rootstats.ml.run.inference",
     "rootstats.ml.run.prediction_export",
+    "rootstats.ui.widgets.splash",
 )
 
 

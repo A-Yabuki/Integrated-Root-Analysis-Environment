@@ -22,6 +22,7 @@ PACKAGE_ITEMS = (
     Path("docs"),
     Path("examples"),
     Path("packaging"),
+    Path("resources"),
     Path("tools"),
     Path(".python-version"),
     Path("README.md"),

@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from annotator.app import application_base_dir
+from annotator.app import application_base_dir, application_resource_path
 from annotator.runtime_check import collect_runtime_check
 
 
@@ -30,6 +30,7 @@ def test_source_distribution_contains_runtime_and_manual(tmp_path: Path) -> None
     assert (package_dir / "src" / "annotator" / "__main__.py").is_file()
     assert (package_dir / "src" / "irae_cli" / "__main__.py").is_file()
     assert (package_dir / "src" / "rootstats" / "ml" / "input.py").is_file()
+    assert (package_dir / "resources" / "kidney-bean-plant-timelapse.gif").is_file()
     assert (package_dir / "README.md").is_file()
     assert (package_dir / "README.ja.md").is_file()
     assert (package_dir / "docs" / "user-manual.md").is_file()
@@ -69,6 +70,12 @@ def test_application_base_dir_uses_executable_folder_when_frozen(monkeypatch, tm
     assert application_base_dir() == tmp_path.resolve()
 
 
+def test_application_resource_path_uses_bundle_folder(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+
+    assert application_resource_path("resources/splash.gif") == tmp_path.resolve() / "resources" / "splash.gif"
+
+
 def test_pyinstaller_spec_builds_one_file_executable() -> None:
     spec_path = Path(__file__).parents[1] / "packaging" / "irae.spec"
     source = spec_path.read_text(encoding="utf-8")
@@ -76,6 +83,7 @@ def test_pyinstaller_spec_builds_one_file_executable() -> None:
     assert 'name="IRAE"' in source
     assert "analysis.binaries" in source
     assert "analysis.datas" in source
+    assert 'PROJECT_ROOT / "resources"' in source
     assert "COLLECT(" not in source
 
 
@@ -104,5 +112,6 @@ def test_runtime_self_check_imports_required_modules() -> None:
 
     assert result["status"] == "ok"
     assert "torch" in result["modules"]
+    assert "annotator.startup" in result["modules"]
     assert "rootstats.ml.run.inference" in result["modules"]
     assert "rootstats.ml.modules.unet" in result["modules"]

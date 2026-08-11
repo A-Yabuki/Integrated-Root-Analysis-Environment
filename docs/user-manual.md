@@ -117,7 +117,17 @@ Fine-root settings specify root classes, physical pixel size, minimum connected-
 
 When an image contains DPI metadata, or `XResolution`, `YResolution`, and `ResolutionUnit`, **Calculate pixel size from image metadata** converts those values to mm/pixel. Enter a measured value when metadata is unavailable or unreliable.
 
-### 4.5 Saved projects
+The calibration state is saved separately as uncalibrated, metadata-derived, or manual. An uncalibrated project uses px-based probability-refinement radius and area even when an older/default pixel size reads `1.0 mm/pixel`.
+
+### 4.5 Probability-field refinement
+
+Open **Probability-field refinement** on the Project tab to configure each semantic class independently. Background and Ignore classes are protected. A class remains unchanged until **Enable refinement for this class** is selected.
+
+The initial values are strong threshold `0.70`, growth ceiling `0.35`, absolute floor `0.10`, local factor `1.0`, competition tolerance `0.10`, local radius `8 px`, and minimum area `4 px`. Physical radius and area take precedence only when project calibration is verified.
+
+These settings derive a second mask from cached softmax fields; they never replace raw probabilities or raw argmax. See [Probability-field refinement](probability-field-refinement.md) for the equations, parameter effects, failure modes, and references.
+
+### 4.6 Saved projects
 
 - **Open** loads the selected project configuration.
 - **Save** creates or updates the project from the current form.
@@ -169,7 +179,7 @@ When preprocessing metadata is absent, IRAE does not guess training settings. It
 
 1. Prepare manual reference labels.
 2. Run **Model evaluation**.
-3. Inspect the summary table and confusion matrix.
+3. Inspect raw and refined summaries, per-class metrics, and both confusion matrices.
 4. Save the evaluation CSV if required.
 5. Open **Class probability** to inspect per-class probability maps without repeating inference.
 6. Open prediction export and save the predictions already calculated during evaluation.
@@ -178,6 +188,8 @@ When preprocessing metadata is absent, IRAE does not guess training settings. It
 ### 6.3 Model evaluation
 
 Evaluation compares model predictions with every image that has a manual label.
+
+Use **Suggest refinement from tuning images** only when you can reserve separate labeled images. Selected tuning images are stored in the project and excluded from final evaluation. IRAE ranks deterministic candidates by class IoU, Precision, and false-positive component count, and applies nothing until you approve the proposal. Raw and refined results remain separate because refinement is project-specific post-processing rather than model output.
 
 Main metrics:
 
@@ -191,11 +203,13 @@ For imbalanced classes, inspect per-class IoU, Recall, and the confusion matrix 
 
 ### 6.4 Prediction statistics
 
-For the current image or all images, IRAE calculates predicted pixels, area ratio, and the number of images containing each class. Results can be exported as CSV.
+For the current image or all images, IRAE calculates predicted pixels, area ratio, and the number of images containing each class. Results can be exported as CSV. When one or more classes enable probability-field refinement, statistics use the refined mask by default.
 
 ### 6.5 Class probability
 
 Select an image and output class, then choose **Show class probability**. IRAE displays a Viridis heatmap on a fixed 0–100% scale. You can overlay it on the source image, adjust heatmap opacity, zoom, and inspect the probability and predicted class at the pointer position.
+
+The **Display** selector switches among the softmax heatmap, selected-class raw mask, refined mask, regions added by refinement, regions removed by refinement, and strong seeds. Class changes and display changes use cached probabilities and derived results without another model forward pass. The summary reports seed, grown, added, removed, and removed-component counts with the algorithm version.
 
 Buttons on Model evaluation, Prediction statistics, and Annotation assistance open this page using the already cached model result. Changing classes also reuses the cached probabilities and does not run inference again.
 
@@ -226,6 +240,12 @@ Output formats:
 - Both
 
 When an image was already inferred during evaluation or analysis, IRAE reuses the prediction cache instead of running the model again.
+
+Choose **Probability-field refinement** or **Raw argmax** as the exported mask. Refinement is the default when enabled. Probability exports always contain the unchanged softmax fields.
+
+### 6.7 Annotation assistance
+
+Choose **Raw argmax** or **Probability-field refinement** before generating previews. Previewing either result reuses the same cached model output. Applying a preview writes it to the label folder only after confirmation; use Prediction image export when the result must remain separate from manual labels.
 
 ## 7. Model training
 

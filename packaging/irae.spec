@@ -10,6 +10,7 @@ PROJECT_ROOT = Path(SPECPATH).resolve().parent
 SOURCE_ROOT = PROJECT_ROOT / "src"
 
 datas = []
+datas.append((str(PROJECT_ROOT / "resources"), "resources"))
 for package_name in ("cvxpy", "matplotlib", "tensorboard", "onnxscript"):
     datas += collect_data_files(package_name)
 for distribution_name in ("matplotlib", "numpy", "torch", "torchvision", "typeguard"):
@@ -37,6 +38,7 @@ hiddenimports = [
     "rootstats.ml.modules.unet",
     "rootstats.ml.modules.vit",
     "rootstats.ml.modules.xception",
+    "rootstats.ui.widgets.splash",
     "skimage",
     "tensorboard",
     "torch",

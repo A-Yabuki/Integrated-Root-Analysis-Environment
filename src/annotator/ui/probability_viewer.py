@@ -60,10 +60,20 @@ class ProbabilityMapViewer(QGraphicsView):
         self._source: np.ndarray | None = None
         self._probability: np.ndarray | None = None
         self._prediction: np.ndarray | None = None
+        self._region_overlay: np.ndarray | None = None
+        self._region_color_bgr = (0, 255, 255)
         self._overlay_enabled = True
         self._heatmap_alpha = 0.55
 
-    def set_content(self, source_bgr: np.ndarray, probability: np.ndarray, prediction: np.ndarray) -> None:
+    def set_content(
+        self,
+        source_bgr: np.ndarray,
+        probability: np.ndarray,
+        prediction: np.ndarray,
+        *,
+        region_overlay: np.ndarray | None = None,
+        region_color_bgr: tuple[int, int, int] = (0, 255, 255),
+    ) -> None:
         """Display source-aligned probability and prediction arrays.
 
         Parameters
@@ -74,6 +84,10 @@ class ProbabilityMapViewer(QGraphicsView):
             Two-dimensional float probability map in ``[0, 1]``.
         prediction:
             Two-dimensional predicted class-value mask.
+        region_overlay:
+            Optional boolean region shown instead of the Viridis heatmap.
+        region_color_bgr:
+            Display color for ``region_overlay``.
 
         Raises
         ------
@@ -87,9 +101,14 @@ class ProbabilityMapViewer(QGraphicsView):
             raise ValueError("Probability source images must have three BGR channels.")
         if probability_array.shape != source.shape[:2] or prediction_array.shape != source.shape[:2]:
             raise ValueError("Probability and prediction arrays must match the source image dimensions.")
+        region = None if region_overlay is None else np.asarray(region_overlay, dtype=bool)
+        if region is not None and region.shape != source.shape[:2]:
+            raise ValueError("A probability region overlay must match the source image dimensions.")
         self._source = np.ascontiguousarray(source.astype(np.uint8, copy=False))
         self._probability = np.clip(probability_array, 0.0, 1.0)
         self._prediction = prediction_array
+        self._region_overlay = region
+        self._region_color_bgr = tuple(int(np.clip(value, 0, 255)) for value in region_color_bgr)
         self._refresh_pixmap()
         self.fitInView(self._pixmap_item, Qt.AspectRatioMode.KeepAspectRatio)
 
@@ -98,6 +117,7 @@ class ProbabilityMapViewer(QGraphicsView):
         self._source = None
         self._probability = None
         self._prediction = None
+        self._region_overlay = None
         self._pixmap_item.setPixmap(QPixmap())
         self._scene.setSceneRect(QRectF())
         self.cursor_left.emit()
@@ -128,12 +148,31 @@ class ProbabilityMapViewer(QGraphicsView):
         """Rebuild the displayed pixmap from the current state."""
         if self._source is None or self._probability is None:
             return
-        probability_u8 = np.rint(self._probability * 255.0).astype(np.uint8)
-        heatmap = cv2.applyColorMap(probability_u8, cv2.COLORMAP_VIRIDIS)
-        if self._overlay_enabled:
-            display = cv2.addWeighted(self._source, 1.0 - self._heatmap_alpha, heatmap, self._heatmap_alpha, 0.0)
+        if self._region_overlay is not None:
+            display = self._source.copy() if self._overlay_enabled else np.zeros_like(self._source)
+            color = np.asarray(self._region_color_bgr, dtype=np.float32)
+            selected = self._region_overlay
+            if self._overlay_enabled:
+                blended = (
+                    display[selected].astype(np.float32) * (1.0 - self._heatmap_alpha)
+                    + color * self._heatmap_alpha
+                )
+                display[selected] = np.rint(blended).astype(np.uint8)
+            else:
+                display[selected] = color.astype(np.uint8)
         else:
-            display = heatmap
+            probability_u8 = np.rint(self._probability * 255.0).astype(np.uint8)
+            heatmap = cv2.applyColorMap(probability_u8, cv2.COLORMAP_VIRIDIS)
+            if self._overlay_enabled:
+                display = cv2.addWeighted(
+                    self._source,
+                    1.0 - self._heatmap_alpha,
+                    heatmap,
+                    self._heatmap_alpha,
+                    0.0,
+                )
+            else:
+                display = heatmap
         display = np.ascontiguousarray(display)
         height, width = display.shape[:2]
         image = QImage(display.data, width, height, int(display.strides[0]), QImage.Format.Format_BGR888).copy()

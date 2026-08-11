@@ -125,3 +125,23 @@ class DiskCacheManager:
         """Clear all cached data."""
         for cache_file in self.cache_dir.glob("*.pkl"):
             cache_file.unlink()
+
+    def clear_prefix(self, prefix: str) -> int:
+        """Remove cache entries whose explicit keys start with a prefix.
+
+        Parameters
+        ----------
+        prefix:
+            Cache-key prefix. Only files created with a matching explicit key
+            are removed.
+
+        Returns
+        -------
+        int
+            Number of cache files removed.
+        """
+        removed = 0
+        for cache_file in self.cache_dir.glob(f"{prefix}*.pkl"):
+            cache_file.unlink()
+            removed += 1
+        return removed
