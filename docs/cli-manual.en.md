@@ -215,6 +215,18 @@ Either or both ONNX and TensorBoard event output may be selected. Structure expo
 
 The principal command-line flags are `--project`, `--project-name`, `--output-dir`, `--epochs`, `--resume-checkpoint`, `--model-name`, `--device`, `--gpu-ids`, `--batch-size`, `--num-workers`, `--optimizer-method`, `--scheduler-method`, and `--progress-csv`. Use a JSON request for advanced settings.
 
+### 5.4 Resource estimation before training
+
+```bat
+IRAE-CLI.bat train --project C:/work/project.json --model-name unet --batch-size 4 --device cpu --estimate-only
+```
+
+`--estimate-only` (`"estimate_only": true` in JSON) returns additional RAM/VRAM demand and current free capacity in `result.resource_estimate` without starting training. `--epochs` and `--output-dir` are optional in this mode. Output folders and progress CSV files are not created or modified. Resumed runs read only checkpoint metadata during estimation.
+
+Normal `train` also estimates before loading data, model tensors, or source checkpoint weights, and emits a `training_resource_estimate` event. Status is `available` (within estimated capacity), `tight` (over 80% of free capacity), `insufficient` (exceeds free capacity), or `unknown` (a capacity reading is unavailable). Any status other than `available` stops with `training_resource_limit` (exit code 5). After reviewing the report, explicitly proceed with `--allow-resource-risk` (`"allow_resource_risk": true` in JSON). Estimation failures use `resource_estimate_failed` and cannot be bypassed with that flag.
+
+All sizes are bytes. Demand includes weights, gradients, optimizer state, intermediates, data loading and checkpoint staging, plus a 25% margin and fixed runtime overhead. GPUs are checked individually, including optimizer and gathered-output memory on the primary GPU. Estimates use FP32 without assuming mixed-precision savings. Caching still requires RAM during initial loading. These are estimates, not guarantees; duration and disk space are excluded. Reducing epochs does not reduce per-batch memory demand.
+
 ## 6. Inference: `infer`
 
 This command loads a checkpoint once, predicts the selected images, and writes PNG files to a directory independent of the annotation label directory.

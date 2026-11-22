@@ -299,6 +299,14 @@ Enable **Target-object oversampling** to draw training images containing selecte
 
 New users should retain recommended defaults and initially change only batch size and compute device. Reduce batch size when GPU memory is insufficient. The original-style U-Net default uses no normalization; group normalization is generally more stable than batch normalization when using very small batches.
 
+#### Estimate resources before training
+
+Click **Estimate compute resources** to compare estimated additional RAM and GPU memory with current free and total capacity. The estimate reflects image count and dimensions, batch size, model architecture, active class count, and optimizer. Multiple GPUs are checked individually. Estimation reads image headers and checkpoint metadata without loading pixels or weights, and creates no training output.
+
+Starting training repeats the estimate using the latest settings and available memory. A confirmation appears when demand exceeds available capacity, exceeds 80% of available capacity, or a capacity reading is unavailable. **No** is selected by default. Reduce batch size, crop to smaller images, or reduce model channels/depth, then estimate again.
+
+Demand includes weights, gradients, optimizer state, backward intermediates, data loading, checkpoint staging, a 25% margin, and fixed runtime overhead. This conservative FP32 estimate does not assume CUDA mixed-precision savings. Disk caching still requires RAM during initial loading. Estimates do not guarantee actual peak usage or successful training; duration and disk space are outside their scope.
+
 ### 7.6 Training outputs
 
 The **Loss** graph shows training and validation loss. **Validation metrics** shows Pixel Accuracy, Mean IoU, and Macro F1, or Precision, Recall, F1, and IoU for a selected class. Metric graphs use percent values; `training_progress.csv` and checkpoint metadata retain ratios in the range 0–1.

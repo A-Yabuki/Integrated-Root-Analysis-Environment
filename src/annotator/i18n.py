@@ -409,6 +409,30 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "model_details": "モデル構造",
         "open_model_details": "高度な設定…",
         "training_details": "高度な訓練設定",
+        "training_resource_estimate": "計算資源を試算",
+        "resource_available": "試算上は容量内",
+        "resource_tight": "空き容量の余裕が少ない",
+        "resource_insufficient": "空き容量不足の見込み",
+        "resource_unknown": "取得できません",
+        "training_resource_summary": (
+            "{model} / ラベル済み画像 {count} 枚 / 入力 {width} × {height} / バッチ {batch}\n"
+            "パラメータ数: {parameters}\n判定: {status}"
+        ),
+        "training_resource_memory": "{name}: 必要量 約 {required} / 現在の空き {available} / 総容量 {total}\n{status}",
+        "training_resource_breakdown": (
+            "内訳（余裕分を加算する前）: 重み {weights} / 最適化状態 {optimizer} / "
+            "GPU 1台分または CPU の保存活性値 {activations} / 展開後の全画像・ラベル {dataset}"
+        ),
+        "training_resource_note": (
+            "必要量は追加で使用する RAM・GPU メモリの概算です。FP32 を基準に逆伝播・一時領域・25% の余裕・実行時の固定領域を含めています。"
+            "GPU の混合精度による削減は見込んでいません。実際の使用量は前処理や他のアプリなどで変わり、実行成功を保証しません。"
+            "所要時間・ディスク容量は対象外です。開始時に再試算します。"
+        ),
+        "training_resource_advice": (
+            "不足時はバッチサイズを下げる、小さな画像にクロップする、モデルのチャネル数・深さを減らす、"
+            "他のアプリを終了することを検討してください。"
+        ),
+        "training_resource_continue": "資源不足の可能性、または空き容量を確認できない項目があります。この設定で訓練を開始しますか？",
         "oversampling_settings": "注目物体のオーバーサンプリング",
         "oversampling_enabled": "有効にする",
         "oversampling_strategy": "抽出方式",
@@ -1187,6 +1211,29 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "model_details": "Model architecture",
         "open_model_details": "Advanced settings…",
         "training_details": "Advanced training settings",
+        "training_resource_estimate": "Estimate compute resources",
+        "resource_available": "Within estimated capacity",
+        "resource_tight": "Limited headroom",
+        "resource_insufficient": "Likely insufficient memory",
+        "resource_unknown": "Unavailable",
+        "training_resource_summary": (
+            "{model} / {count} labeled images / Input {width} × {height} / Batch {batch}\n"
+            "Parameters: {parameters}\nStatus: {status}"
+        ),
+        "training_resource_memory": "{name}: estimated additional {required} / currently available {available} / total {total}\n{status}",
+        "training_resource_breakdown": (
+            "Before margins: weights {weights} / optimizer state {optimizer} / saved activations per GPU or CPU {activations} / "
+            "all decoded images and labels {dataset}"
+        ),
+        "training_resource_note": (
+            "Additional RAM/VRAM estimates use FP32, backward and temporary storage, 25% headroom and fixed runtime overhead. "
+            "CUDA mixed-precision savings are not assumed. Actual usage varies with preprocessing and other applications; "
+            "success is not guaranteed. Duration and disk space are not estimated. Estimates are refreshed when starting training."
+        ),
+        "training_resource_advice": (
+            "If capacity is insufficient, reduce batch size, crop to smaller images, reduce model channels/depth, or close other applications."
+        ),
+        "training_resource_continue": "Memory may be insufficient, or some capacity readings are unavailable. Start training with these settings?",
         "oversampling_settings": "Target-object oversampling",
         "oversampling_enabled": "Enable",
         "oversampling_strategy": "Sampling strategy",

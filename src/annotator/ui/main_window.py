@@ -436,6 +436,8 @@ class MainWindow(QMainWindow):
         form.addRow(self._training_output_caption, output_row)
         self._training_details_button = QPushButton()
         self._training_details_button.clicked.connect(self._edit_training_model_settings)
+        self._training_estimate_button = QPushButton()
+        self._training_estimate_button.clicked.connect(self._show_training_resource_estimate)
         self._training_start_button = QPushButton()
         self._training_start_button.clicked.connect(self._start_training)
         self._training_stop_button = QPushButton()
@@ -501,6 +503,7 @@ class MainWindow(QMainWindow):
         progress_layout.addWidget(self._training_progress_tabs)
         layout.addWidget(self._training_box)
         layout.addWidget(self._training_details_button)
+        layout.addWidget(self._training_estimate_button)
         layout.addWidget(self._training_start_button)
         layout.addWidget(self._training_stop_button)
         layout.addWidget(self._training_status_caption)
@@ -1276,6 +1279,7 @@ class MainWindow(QMainWindow):
         self._training_output_caption.setText(tr("training_output_directory"))
         self._refresh_training_preprocessing_summary()
         self._training_details_button.setText(tr("open_model_details"))
+        self._training_estimate_button.setText(tr("training_resource_estimate"))
         self._training_stop_button.setText(tr("stop_training"))
         self._training_status_caption.setText(tr("training_status"))
         self._training_structure_view_button.setText(tr("view_model_structure"))
@@ -2639,6 +2643,7 @@ class MainWindow(QMainWindow):
         self._training_start_button.setEnabled(
             self._training_runner is None and (not checkpoint_required or reason is None)
         )
+        self._training_estimate_button.setEnabled(self._training_start_button.isEnabled())
 
         if self._training_last_resume_checkpoint is not None:
             epoch = "-"
@@ -3020,6 +3025,76 @@ class MainWindow(QMainWindow):
             self._logger.error("Model structure export failed", exc)
             QMessageBox.critical(self, tr("model_export_error"), str(exc))
 
+    def _estimate_training_resources(self):
+        """Inspect current settings and source headers before allocating training data."""
+        from rootstats.ml.run.resources import estimate_training_resources
+
+        if self._project is None:
+            raise ValueError(tr("no_project"))
+        entries = [entry for entry in self._project.entries if entry.is_labeled]
+        if len(entries) < 2:
+            raise ValueError(tr("training_requires_labels"))
+        checkpoint_input = None
+        if self._training_start_mode is not TrainingStartMode.new:
+            entered = self._training_checkpoint_edit.text().strip()
+            if entered and self._training_checkpoint_path != Path(entered):
+                self._load_training_checkpoint(Path(entered))
+            if not entered or self._training_checkpoint_reason() is not None:
+                raise ValueError(tr("training_checkpoint_not_selected"))
+            checkpoint_input = self._training_checkpoint_inspection.meta.input
+        options = checkpoint_input.options if checkpoint_input is not None else None
+        return estimate_training_resources(
+            [(entry.image_path, entry.label_path) for entry in entries],
+            model_name=str(self._training_model_combo.currentData()),
+            architecture=dict(self._training_settings["architecture"]),
+            num_classes=sum(not item.ignore for item in self._project.classes),
+            batch_size=self._training_settings["batch_size"],
+            optimizer_method=self._training_settings["optimizer_method"],
+            optimizer_options=dict(self._training_settings["optimizer_options"]),
+            device=self._training_settings["device"],
+            gpu_ids=self._training_settings["gpu_ids"],
+            num_workers=options.num_loader_workers if options is not None else 0,
+            use_cache=options.use_cache if options is not None else False,
+            checkpoint_source=checkpoint_input is not None,
+        )
+
+    @staticmethod
+    def _training_resource_report(estimate) -> str:
+        """Format the estimate in the current UI language."""
+        def memory(value):
+            return tr("resource_unknown") if value is None else f"{value / 1024**3:.2f} GiB"
+
+        lines = [tr(
+            "training_resource_summary", model=estimate.model_name, count=estimate.image_count,
+            width=estimate.input_size[0], height=estimate.input_size[1], batch=estimate.batch_size,
+            parameters=f"{estimate.parameter_count:,}", status=tr(f"resource_{estimate.status}"),
+        )]
+        for item in (estimate.host, *estimate.gpus):
+            lines.append(tr(
+                "training_resource_memory", name=item.name, required=memory(item.required_bytes),
+                available=memory(item.available_bytes), total=memory(item.total_bytes),
+                status=tr(f"resource_{item.status}"),
+            ))
+        lines.extend([
+            tr("training_resource_breakdown", weights=memory(estimate.parameter_bytes),
+               optimizer=memory(estimate.optimizer_bytes), activations=memory(estimate.activation_bytes),
+               dataset=memory(estimate.dataset_bytes)),
+            tr("training_resource_note"),
+            tr("training_resource_advice"),
+        ])
+        return "\n\n".join(lines)
+
+    def _show_training_resource_estimate(self) -> None:
+        """Show a read-only estimate without creating a training run."""
+        try:
+            estimate = self._estimate_training_resources()
+            report = self._training_resource_report(estimate)
+            self._training_log.appendPlainText(report)
+            QMessageBox.information(self, tr("training_resource_estimate"), report)
+        except Exception as exc:
+            self._logger.error("Training resource estimation failed", exc)
+            QMessageBox.critical(self, tr("training_resource_estimate"), str(exc))
+
     def _start_training(self) -> None:
         """Validate project data, construct a runner, and start training."""
         if self._project is None:
@@ -3066,6 +3141,18 @@ class MainWindow(QMainWindow):
             if self._training_settings["device"] == "cuda" and not self._training_settings["gpu_ids"]:
                 QMessageBox.information(self, tr("workspace_training"), tr("select_gpu"))
                 return
+
+            estimate = self._estimate_training_resources()
+            report = self._training_resource_report(estimate)
+            self._training_log.appendPlainText(report)
+            if estimate.status != "available":
+                answer = QMessageBox.warning(
+                    self, tr("training_resource_estimate"), report + "\n\n" + tr("training_resource_continue"),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
 
             data_manager = InputDataManager()
             split_groups = [

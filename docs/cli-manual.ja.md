@@ -213,6 +213,18 @@ ONNXとTensorBoard eventの片方または両方を指定できます。通常�
 
 主なコマンドライン引数は`--project`、`--project-name`、`--output-dir`、`--epochs`、`--resume-checkpoint`、`--model-name`、`--device`、`--gpu-ids`、`--batch-size`、`--num-workers`、`--optimizer-method`、`--scheduler-method`、`--progress-csv`です。高度な設定にはJSONリクエストを使用してください。
 
+### 5.4 訓練前の資源試算
+
+```bat
+IRAE-CLI.bat train --project C:/work/project.json --model-name unet --batch-size 4 --device cpu --estimate-only
+```
+
+`--estimate-only`（JSON では `"estimate_only": true`）は訓練を開始せず、`result.resource_estimate` に追加で必要な RAM・GPU メモリと現在の空き容量を返します。このモードでは `--epochs` と `--output-dir` は省略できます。出力フォルダや進捗 CSV は作成・変更しません。継続元を指定した場合もメタデータだけを読み、重みをロードしません。
+
+通常の `train` もデータ・モデル・継続元の重みをロードする前に試算し、`training_resource_estimate` イベントを出力します。判定は `available`（試算上は容量内）、`tight`（空き容量の 80% 超）、`insufficient`（空き容量超）、`unknown`（取得できない容量あり）です。`available` 以外では `training_resource_limit`（終了コード 5）で停止します。結果を確認し、明示的に続行する場合は `--allow-resource-risk`（JSON では `"allow_resource_risk": true`）を指定します。試算自体が失敗した場合は `resource_estimate_failed` となり、このオプションでも続行しません。
+
+内訳はバイト単位です。重み・勾配・Optimizer 状態・中間データ・読込・Checkpoint 作成用 RAM に、25% の余裕と固定実行領域を加算します。GPU は合算せず個別に確認し、主 GPU の Optimizer・出力集約分も含めます。FP32 に基づく概算で、混合精度の節約は見込みません。キャッシュ使用時も初期読込の RAM が必要です。実行成功の保証ではなく、所要時間・ディスク容量は対象外です。エポック数を減らしても 1 バッチのメモリ使用量は減りません。
+
 ## 6. 推論: `infer`
 
 Checkpointを一度読み込み、選択画像を推論し、ラベルフォルダとは独立した出力先へPNGを保存します。

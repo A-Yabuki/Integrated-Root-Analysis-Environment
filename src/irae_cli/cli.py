@@ -56,6 +56,14 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--gpu-ids", nargs="+", type=int)
     train.add_argument("--batch-size", type=int)
     train.add_argument("--num-workers", type=int)
+    train.add_argument(
+        "--estimate-only", action="store_true", default=None,
+        help="Estimate RAM/VRAM without starting training or writing output",
+    )
+    train.add_argument(
+        "--allow-resource-risk", action="store_true", default=None,
+        help="Proceed despite insufficient, tight, or unknown memory capacity",
+    )
     train.add_argument("--optimizer-method", choices=("AdamW", "SGD"))
     train.add_argument("--scheduler-method", choices=("CosineAnnealingLR", "StepLR"))
     train.add_argument("--progress-csv")

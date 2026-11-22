@@ -125,6 +125,7 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
         recommended_semantic_segmentation_training_settings,
     )
     from rootstats.ml.run.progress import CsvTrainingProgressWriter
+    from rootstats.ml.run.resources import estimate_training_resources
 
     loaded = _loaded_project(parameters)
     project = loaded.annotation_project()
@@ -132,20 +133,18 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
     if len(entries) < 2:
         raise CliError(ExitCode.INPUT, "training_data_insufficient", "Training requires at least two selected images with labels.")
 
-    epochs = int(require(parameters, "epochs"))
+    estimate_only = bool(parameters.get("estimate_only", False))
+    epochs = int(parameters.get("epochs", 1) if estimate_only else require(parameters, "epochs"))
     if epochs < 1:
         raise CliError(ExitCode.USAGE, "invalid_epochs", "epochs must be at least one.")
-    output_dir = Path(require(parameters, "output_dir")).resolve()
+    output_dir = Path(parameters.get("output_dir", ".") if estimate_only else require(parameters, "output_dir")).resolve()
     overwrite = bool(parameters.get("overwrite", False))
-    if output_dir.exists() and any(output_dir.iterdir()) and not overwrite:
+    if not estimate_only and output_dir.exists() and (output_dir.is_file() or (any(output_dir.iterdir()) and not overwrite)):
         raise CliError(ExitCode.INPUT, "output_not_empty", f"Training output directory is not empty: {output_dir}")
-    output_dir.mkdir(parents=True, exist_ok=True)
 
     progress_csv = Path(parameters.get("progress_csv", output_dir / "training_progress.csv")).resolve()
-    if progress_csv.exists() and not overwrite:
+    if not estimate_only and progress_csv.exists() and not overwrite:
         raise CliError(ExitCode.INPUT, "output_exists", f"Training progress CSV already exists: {progress_csv}")
-    if progress_csv.exists() and overwrite:
-        progress_csv.unlink()
     progress_subscriber = _TrainingProgressSubscriber(events)
     subscribers = [progress_subscriber, CsvTrainingProgressWriter(progress_csv)]
 
@@ -262,13 +261,23 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
     resume_checkpoint = parameters.get("resume_checkpoint")
     try:
         if resume_checkpoint:
+            from rootstats.ml.container.checkpoint import CheckPoint
+            from rootstats.ml.run.checkpoint_admin import TrainingCheckpointAdmin
+
+            # Inspect metadata first so the resource check precedes allocating
+            # checkpoint weights as well as the training model and dataset.
+            meta = CheckPoint.inspect(Path(resume_checkpoint).resolve()).meta
+            if meta.result is None:
+                raise ValueError("A checkpoint without a training result cannot be used to resume training.")
             device_supplied = "device" in parameters or "device" in runtime_options
-            config = TrainingConfig.load(
-                output_dir,
-                Path(resume_checkpoint).resolve(),
-                report_subscribers=subscribers,
-                device=device if device_supplied else None,
-                gpu_ids=gpu_ids if gpu_ids_supplied else None,
+            meta.device = device if device_supplied else meta.device
+            resume_gpu_ids = gpu_ids if gpu_ids_supplied else (
+                [int(meta.device.split(":", 1)[1])] if meta.device.startswith("cuda:") else []
+            )
+            config = TrainingConfig(
+                meta,
+                TrainingCheckpointAdmin(output_dir, device=meta.device, training_type=meta.type, training_genre=meta.task),
+                report_subscribers=subscribers, gpu_ids=resume_gpu_ids,
             )
             _validate_resume_project(config, loaded)
             model_name_supplied = "model_name" in parameters or "name" in model_options
@@ -392,6 +401,44 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
     ]
     data_manager.add_classes(classes)
 
+    input_options = config.meta.input.options
+    try:
+        estimate = estimate_training_resources(
+            [(entry.image_path, entry.label_path) for entry in entries],
+            model_name=config.meta.model.model,
+            architecture=config.meta.model.architecture,
+            num_classes=sum(not item.ignore for item in classes),
+            batch_size=config.meta.input.batch_size,
+            optimizer_method=config.meta.parameters.optimizer.method,
+            optimizer_options=config.meta.parameters.optimizer.options,
+            device=config.meta.device,
+            gpu_ids=config.gpu_ids,
+            num_workers=input_options.num_loader_workers,
+            use_cache=input_options.use_cache,
+            checkpoint_source=bool(resume_checkpoint),
+        )
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        raise CliError(ExitCode.EXECUTION, "resource_estimate_failed", str(exc)) from exc
+    resource_report = estimate.to_dict()
+    events.emit("training_resource_estimate", command="train", **resource_report)
+    resource_warnings = () if estimate.status == "available" else (
+        f"Training resource status: {estimate.status}. Reduce batch size, image dimensions, or model size; "
+        "close other applications or select GPUs with more free memory.",
+    )
+    if estimate_only:
+        return CommandOutcome({"estimate_only": True, "resource_estimate": resource_report}, warnings=resource_warnings)
+    if resource_warnings and not parameters.get("allow_resource_risk", False):
+        raise CliError(
+            ExitCode.EXECUTION, "training_resource_limit",
+            resource_warnings[0] + " Inspect --estimate-only; use --allow-resource-risk to proceed explicitly.",
+            details={"resource_estimate": resource_report},
+        )
+    if resume_checkpoint:
+        config.checkpoint_admin.load_for_resume(CheckPoint.load_from(Path(resume_checkpoint).resolve(), device="cpu"))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if progress_csv.exists() and overwrite:
+        progress_csv.unlink()
+
     events.emit(
         "training_preparing",
         command="train",
@@ -452,7 +499,9 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
             "best_checkpoint": recommended_checkpoint,
             "training": config.meta,
             "structure_files": structure_files,
-        }
+            "resource_estimate": resource_report,
+        },
+        warnings=resource_warnings,
     )
 
 
