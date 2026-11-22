@@ -193,6 +193,17 @@ def test_small_cpu_training_and_metadata_only_resume_estimate(tmp_path, monkeypa
     assert outcome.result["best_checkpoint"].is_file()
     assert outcome.result["resource_estimate"]["model_name"] == "unet"
 
+    continued = run_train(
+        {"project": str(project), "device": "cpu", "output_dir": str(tmp_path / "continued-run"), "epochs": 1,
+         "resume_checkpoint": str(outcome.result["best_checkpoint"]), "batch_size": 1,
+         "optimizer": {"method": "SGD", "options": {"lr": 0.001, "momentum": 0}},
+         "checkpoint": {"save_policy": "every_epoch"}},
+        EventWriter(io.StringIO()),
+    )
+    assert continued.result["training"].result.end_epoch == 2
+    assert continued.result["training"].parameters.optimizer.method == "SGD"
+    assert continued.result["resource_estimate"]["optimizer_bytes"] == 0
+
     def forbid_weights(*_args, **_kwargs):
         pytest.fail("Resume estimation loaded checkpoint tensors")
 
