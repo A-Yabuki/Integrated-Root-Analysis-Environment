@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
 from annotator.classes import ClassDefinition
 from annotator.i18n import tr
 from annotator.project_registry import ProjectAnalysisSettings
+from annotator.ui.screen_geometry import fit_window_to_available_screen
 
 
 class AnalysisSettingsDialog(QDialog):
@@ -59,12 +61,20 @@ class AnalysisSettingsDialog(QDialog):
         self._applying_metadata_calibration = False
         self.setModal(True)
         self.setWindowTitle(tr("analysis_settings"))
-        layout = QVBoxLayout(self)
+        fit_window_to_available_screen(self, 700, 720, minimum_width=520, minimum_height=400)
+        outer_layout = QVBoxLayout(self)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        content = QWidget(scroll)
+        layout = QVBoxLayout(content)
         form = QFormLayout()
         # Install the form before changing child visibility. Calling show-like
         # operations while controls are not attached can briefly paint them as
         # top-level windows on some Qt platform plugins.
         layout.addLayout(form)
+        scroll.setWidget(content)
+        outer_layout.addWidget(scroll, stretch=1)
 
         self._profile = QComboBox()
         self._profile.addItem(tr("analysis_profile_fine_root"), "fine_root")
@@ -153,7 +163,7 @@ class AnalysisSettingsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self._accept_if_valid)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        outer_layout.addWidget(buttons)
         self._update_profile_visibility()
 
     @staticmethod
@@ -200,7 +210,7 @@ class AnalysisSettingsDialog(QDialog):
         for widget in self._fine_root_widgets:
             widget.setHidden(not visible)
         if self.isVisible():
-            self.adjustSize()
+            self.updateGeometry()
 
     def _apply_image_dpi(self) -> None:
         """Populate physical pixel sizes from the selected image metadata."""

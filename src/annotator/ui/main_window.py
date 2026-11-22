@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPixmap
@@ -70,7 +71,7 @@ from rootstats.img.registration import (
     register_image_paths,
 )
 from rootstats.ml.container.checkpoint import CheckPoint, CheckpointInspection
-from rootstats.ml.container.meta import TaskKind, TrainingStartMode
+from rootstats.ml.container.meta import OversamplingSetting, TaskKind, TrainingStartMode
 from rootstats.ml.run.inference import SegmentationInferenceResult
 from rootstats.ml.run.probability_refinement import (
     ProbabilityFieldRefinementSettings,
@@ -78,6 +79,7 @@ from rootstats.ml.run.probability_refinement import (
     SegmentationRefinementResult,
     default_probability_refinement_settings,
     probability_refinement_digest,
+    probability_refinement_maps,
     probability_refinement_settings_digest,
     propose_probability_refinement_settings,
     reconcile_probability_refinement_settings,
@@ -699,6 +701,10 @@ class MainWindow(QMainWindow):
         self._probability_display_combo.addItem("", "added")
         self._probability_display_combo.addItem("", "removed")
         self._probability_display_combo.addItem("", "seeds")
+        self._probability_display_combo.addItem("", "weak_seeds")
+        self._probability_display_combo.addItem("", "strength")
+        self._probability_display_combo.addItem("", "gradient")
+        self._probability_display_combo.addItem("", "threshold")
         self._probability_display_combo.currentIndexChanged.connect(self._on_probability_class_changed)
         display_form.addRow(self._probability_display_caption, self._probability_display_combo)
         self._probability_overlay_check = QCheckBox()
@@ -776,6 +782,9 @@ class MainWindow(QMainWindow):
         self._probability_legend.setMinimumWidth(160)
         self._probability_legend.setMaximumHeight(18)
         self._probability_legend_max = QLabel("100%")
+        self._probability_legend_caption = QLabel()
+        self._probability_legend_caption.setWordWrap(True)
+        legend_layout.addWidget(self._probability_legend_caption)
         legend_layout.addWidget(self._probability_legend_min)
         legend_layout.addWidget(self._probability_legend, stretch=1)
         legend_layout.addWidget(self._probability_legend_max)
@@ -1327,6 +1336,10 @@ class MainWindow(QMainWindow):
         self._probability_display_combo.setItemText(3, tr("probability_display_added"))
         self._probability_display_combo.setItemText(4, tr("probability_display_removed"))
         self._probability_display_combo.setItemText(5, tr("probability_display_seeds"))
+        self._probability_display_combo.setItemText(6, tr("probability_display_weak_seeds"))
+        self._probability_display_combo.setItemText(7, tr("probability_display_strength"))
+        self._probability_display_combo.setItemText(8, tr("probability_display_gradient"))
+        self._probability_display_combo.setItemText(9, tr("probability_display_threshold"))
         self._probability_overlay_check.setText(tr("probability_overlay_source"))
         self._probability_opacity_caption.setText(tr("probability_heatmap_opacity"))
         self._probability_show_button.setText(tr("show_probability"))
@@ -1569,11 +1582,16 @@ class MainWindow(QMainWindow):
         """Synchronize the project analysis profile with its selector."""
         profile = str(self._project_analysis_profile_combo.currentData())
         if profile:
+            changed = profile != self._project_analysis_settings.profile
             if profile == "fine_root" and not self._project_analysis_settings.root_class_values:
                 root_values = tuple(item.value for item in self._project_form_classes[1:] if not item.ignore)
                 self._project_analysis_settings = replace(self._project_analysis_settings, root_class_values=root_values)
             self._project_analysis_settings = replace(self._project_analysis_settings, profile=profile)
             self._analysis_mode_combo.setCurrentIndex(max(0, self._analysis_mode_combo.findData(profile)))
+            if changed and hasattr(self, "_probability_viewer"):
+                self._invalidate_refinement_cache()
+                self._reset_model_use_results(clear_prediction_cache=False)
+                self._reset_analysis_result()
 
     def _edit_analysis_settings(self) -> None:
         """Open project-level calibration and fine-root analysis settings."""
@@ -1643,6 +1661,7 @@ class MainWindow(QMainWindow):
             self._project_refinement_settings,
             calibrated,
             self,
+            analysis_profile=self._project_analysis_settings.profile,
         )
         if dialog.exec() != dialog.DialogCode.Accepted:
             return
@@ -2718,6 +2737,23 @@ class MainWindow(QMainWindow):
             "num_workers": int(options.num_loader_workers) if options is not None else 0,
             "validation_ratio": float(options.validation_ratio) if options is not None else 0.2,
             "split_seed": int(options.split_seed) if options is not None else 42,
+            "oversampling": (
+                {
+                    "enabled": options.oversampling.enabled,
+                    "strategy": options.oversampling.strategy,
+                    "target_class_values": list(options.oversampling.target_class_values),
+                    "saturation_ratio": options.oversampling.saturation_ratio,
+                    "maximum_multiplier": options.oversampling.maximum_multiplier,
+                    "baseline_share": options.oversampling.baseline_share,
+                    "minimum_target_pixels": options.oversampling.minimum_target_pixels,
+                }
+                if options is not None
+                else {
+                    "enabled": False, "strategy": "ratio", "target_class_values": [],
+                    "saturation_ratio": 0.05, "maximum_multiplier": 3.0,
+                    "baseline_share": 0.5, "minimum_target_pixels": 1,
+                }
+            ),
             "device": "cuda" if device_text.startswith("cuda") else "cpu",
             "gpu_ids": gpu_ids,
             "optimizer_method": optimizer.method,
@@ -2754,7 +2790,11 @@ class MainWindow(QMainWindow):
         """Open advanced settings for the selected training model."""
         model_name = str(self._training_model_combo.currentData())
         classes = (
-            [(item.value, item.name) for item in self._project.classes if not item.ignore]
+            [
+                (item.value, item.name)
+                for item in self._project.classes
+                if not item.ignore and item.value != self._project.background_value()
+            ]
             if self._project is not None
             else []
         )
@@ -3084,6 +3124,7 @@ class MainWindow(QMainWindow):
                 assert config.meta.input is not None and config.meta.input.options is not None
                 config.meta.input.options.validation_ratio = float(self._training_settings["validation_ratio"])
                 config.meta.input.options.split_seed = int(self._training_settings["split_seed"])
+                config.meta.input.options.oversampling = OversamplingSetting(**self._training_settings["oversampling"])
             elif self._training_start_mode is TrainingStartMode.exact_resume:
                 assert self._training_checkpoint_path is not None
                 config = TrainingConfig.resume_exact(
@@ -3128,6 +3169,7 @@ class MainWindow(QMainWindow):
                 config.meta.input.preprocessing = deepcopy(self._training_settings["preprocessing"])
                 config.meta.input.options.validation_ratio = float(self._training_settings["validation_ratio"])
                 config.meta.input.options.split_seed = int(self._training_settings["split_seed"])
+                config.meta.input.options.oversampling = OversamplingSetting(**self._training_settings["oversampling"])
 
             bundle = create_runner(data_manager, config)
             self._training_runner = bundle.runner
@@ -3259,6 +3301,15 @@ class MainWindow(QMainWindow):
                 "num_workers": 0,
                 "validation_ratio": 0.2,
                 "split_seed": 42,
+                "oversampling": {
+                    "enabled": False,
+                    "strategy": "class_balanced_mixture",
+                    "target_class_values": [],
+                    "saturation_ratio": 0.05,
+                    "maximum_multiplier": 3.0,
+                    "baseline_share": 0.5,
+                    "minimum_target_pixels": 1,
+                },
                 "device": "cpu",
                 "gpu_ids": [],
                 "optimizer_method": "AdamW",
@@ -3334,7 +3385,9 @@ class MainWindow(QMainWindow):
             progress.setLabelText(tr("refinement_parameter_search"))
             progress.setRange(0, 0)
             QApplication.processEvents()
-            suggestion = propose_probability_refinement_settings(samples, self._project_refinement_settings)
+            suggestion = propose_probability_refinement_settings(
+                samples, self._project_refinement_settings, analysis_profile=self._project_analysis_settings.profile
+            )
         except Exception as exc:
             self._logger.error("Probability refinement suggestion failed", exc)
             QMessageBox.critical(self, tr("refinement_tuning_error"), str(exc))
@@ -3782,13 +3835,16 @@ class MainWindow(QMainWindow):
             calibration,
             raw.source_shape,
             tuple(int(value) for value in raw.probabilities.shape[1:]),
+            analysis_profile=self._project_analysis_settings.profile,
         )
         cache_key = f"refinement_{index}_{digest}"
         if self._model_prediction_cache.is_cached(cache_key):
             cached = self._model_prediction_cache.load_cached_data(cache_key)
             if isinstance(cached, SegmentationRefinementResult):
                 return cached
-        refined = refine_segmentation_probabilities(raw, self._project_refinement_settings, calibration)
+        refined = refine_segmentation_probabilities(
+            raw, self._project_refinement_settings, calibration, analysis_profile=self._project_analysis_settings.profile
+        )
         self._model_prediction_cache.cache_data(refined, cache_key)
         return refined
 
@@ -3905,6 +3961,11 @@ class MainWindow(QMainWindow):
         raw_class = result.prediction == int(class_value)
         refined_class = refinement.prediction == int(class_value)
         region_overlay: np.ndarray | None = None
+        scalar_map = None
+        scalar_range = (0.0, 1.0)
+        self._probability_legend_min.setText("0%")
+        self._probability_legend_max.setText("100%")
+        self._probability_legend_caption.setText(tr("probability_display_probability"))
         region_color = (0, 255, 255)
         display_prediction = result.prediction
         if mode == "raw":
@@ -3930,12 +3991,32 @@ class MainWindow(QMainWindow):
             )
             region_color = (0, 255, 255)
             display_prediction = refinement.prediction
+        elif mode == "weak_seeds":
+            region_overlay = (refinement.weak_seed_mask(int(class_value)) if int(class_value) in refinement.class_values
+                              else np.zeros(result.source_shape, dtype=bool))
+            region_color = (255, 0, 255)
+            display_prediction = refinement.prediction
+        elif mode in {"strength", "gradient", "threshold"}:
+            setting = self._project_refinement_settings.setting_for(int(class_value))
+            if setting is not None:
+                maps = probability_refinement_maps(result, setting, self._verified_spatial_calibration())
+                scalar_map = cv2.resize(maps[mode], result.source_shape[::-1], interpolation=cv2.INTER_NEAREST)
+                if mode == "gradient":
+                    scalar_range = (0.0, setting.gradient_limit)
+                self._probability_legend_min.setText("0")
+                self._probability_legend_max.setText(f"{scalar_range[1]:g}")
+                self._probability_legend_caption.setText(tr(f"probability_legend_{mode}"))
+        for widget in (self._probability_legend_min, self._probability_legend_max, self._probability_legend,
+                       self._probability_legend_caption):
+            widget.setVisible(region_overlay is None)
         self._probability_viewer.set_content(
             image,
             probability,
             display_prediction,
             region_overlay=region_overlay,
             region_color_bgr=region_color,
+            scalar_map=scalar_map,
+            scalar_range=scalar_range,
         )
         self._current_probability_result = result
         self._current_probability_refinement = refinement
@@ -3960,6 +4041,11 @@ class MainWindow(QMainWindow):
                 components=diagnostic.removed_components,
                 version=refinement.algorithm_version,
             )
+            summary += "\n" + tr(
+                "refinement_adaptive_summary",
+                method=tr("refinement_method_adaptive") if diagnostic.method == "adaptive_gradient" else tr("refinement_method_legacy"),
+                weak=diagnostic.weak_seed_pixels,
+            )
         else:
             summary += "\n" + tr("refinement_not_enabled_for_class")
         self._probability_summary.setText(summary)
@@ -3982,6 +4068,11 @@ class MainWindow(QMainWindow):
                 predicted=class_name,
             )
         )
+        scalar = self._probability_viewer.scalar_value_at(x, y)
+        if scalar is not None:
+            self._probability_cursor.setText(self._probability_cursor.text() + "\n" + tr(
+                "probability_diagnostic_cursor", name=self._probability_display_combo.currentText(), value=f"{scalar:.5f}"
+            ))
 
     def _clear_probability_cursor(self) -> None:
         """Clear the probability pixel readout."""
@@ -4702,6 +4793,8 @@ class MainWindow(QMainWindow):
     def _update_analysis_mode_visibility(self) -> None:
         """Adapt analysis result controls to the selected profile."""
         selected = str(self._analysis_mode_combo.currentData())
+        if selected in {"generic", "fine_root"} and selected != self._project_analysis_settings.profile:
+            self._project_analysis_profile_combo.setCurrentIndex(self._project_analysis_profile_combo.findData(selected))
         if self._analysis_result_kind is not None and self._analysis_result_kind != selected:
             self._reset_analysis_result()
         fine_root = self._analysis_mode_combo.currentData() == "fine_root"

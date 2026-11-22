@@ -295,6 +295,8 @@ U-Net and DeepLabV3+ accept non-square images. The U-Net implementation also res
 
 Common settings include batch size, CPU or GPU, multiple GPU selection, optimizer, learning rate, weight decay, scheduler, and early stopping. Checkpoint settings select either **Save every epoch** or **Save only when the monitor improves**. The monitor can be Mean IoU, Macro F1, Pixel Accuracy, Validation Loss, or the IoU/F1 of one class. Mean IoU is the recommended default, and early stopping follows the same monitor.
 
+Enable **Target-object oversampling** to draw training images containing selected classes more often. The recommended **Class-balanced mixture** keeps 50% of draws uniform by default and distributes the remainder equally among target classes. After choosing a class, it uniformly selects an image containing at least the configured number of pixels, preserving opportunities for extremely rare classes. **Object ratio** retains the earlier behavior: the combined selected-class ratio reaches its 3x cap at 5%. Both strategies keep the epoch length equal to the training image count and leave validation unchanged. Combining this option with class loss weights can emphasize the same class twice. Exact continuation locks these settings; use warm-start training to change them.
+
 New users should retain recommended defaults and initially change only batch size and compute device. Reduce batch size when GPU memory is insufficient. The original-style U-Net default uses no normalization; group normalization is generally more stable than batch normalization when using very small batches.
 
 ### 7.6 Training outputs

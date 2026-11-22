@@ -14,6 +14,7 @@ from annotator.app_logging import ApplicationLogger
 from annotator.i18n import tr
 from annotator.project import IMAGE_EXTENSIONS
 from annotator.ui.registration_preview import RegistrationPreviewDialog
+from annotator.ui.screen_geometry import fit_window_to_available_screen
 from rootstats.img.registration import (
     RegistrationCancelled,
     TimeSeriesRegistrationResult,
@@ -46,6 +47,13 @@ class RegistrationTool(Qtw.QWidget):
     def _setup_ui(self) -> None:
         """Construct input, series, quality, preview, and export controls."""
         layout = Qtw.QVBoxLayout(self)
+        settings_scroll = Qtw.QScrollArea(self)
+        settings_scroll.setWidgetResizable(True)
+        settings_scroll.setFrameShape(Qtw.QScrollArea.Shape.NoFrame)
+        settings_scroll.setMinimumHeight(120)
+        settings_scroll.setMaximumHeight(430)
+        settings_content = Qtw.QWidget(settings_scroll)
+        settings_layout = Qtw.QVBoxLayout(settings_content)
 
         self._input_box = Qtw.QGroupBox()
         input_form = Qtw.QFormLayout(self._input_box)
@@ -148,12 +156,14 @@ class RegistrationTool(Qtw.QWidget):
         self._quality_table.setEditTriggers(Qtw.QAbstractItemView.EditTrigger.NoEditTriggers)
         self._quality_table.setAlternatingRowColors(True)
 
-        layout.addWidget(self._input_box)
-        layout.addWidget(self._settings_box)
+        settings_layout.addWidget(self._input_box)
+        settings_layout.addWidget(self._settings_box)
+        settings_scroll.setWidget(settings_content)
+        layout.addWidget(settings_scroll)
         layout.addLayout(buttons)
         layout.addWidget(self._summary)
         layout.addWidget(self._quality_table, stretch=1)
-        self.resize(1180, 720)
+        fit_window_to_available_screen(self, 1180, 720, minimum_width=560, minimum_height=400, screen_fraction=0.9)
         self._update_advanced_visibility()
 
     def retranslate_ui(self) -> None:

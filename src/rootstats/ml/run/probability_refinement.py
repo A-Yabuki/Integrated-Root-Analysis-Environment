@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, replace
+from collections import OrderedDict
+from dataclasses import asdict, dataclass, replace
 from math import ceil
 from typing import Iterable, Sequence
 
@@ -19,8 +20,9 @@ import numpy.typing as npt
 
 from rootstats.analysis.core import SpatialCalibration
 from rootstats.ml.run.inference import SegmentationInferenceResult
+from rootstats.ml.run.probability_growth import adaptive_fields, adaptive_support, local_features
 
-REFINEMENT_ALGORITHM_VERSION = "1.0"
+REFINEMENT_ALGORITHM_VERSION = "2.0"
 
 
 @dataclass(frozen=True)
@@ -64,8 +66,48 @@ class ClassProbabilityRefinementSetting:
     local_radius_mm: float | None = None
     minimum_component_pixels: int = 4
     minimum_component_area_mm2: float | None = None
+    method: str = "legacy"
+    adaptation_strength: float = 0.5
+    weak_competition_tolerance: float | None = None
+    gradient_limit: float = 0.5
+    growth_budget: float = 1.0
+    weak_seed_enabled: bool = True
+    weak_seed_threshold: float | None = None
+    weak_seed_prominence: float = 0.03
+    weak_seed_minimum_pixels: int = 4
+    weak_seed_minimum_area_mm2: float | None = None
+    shape_constraint: str = "none"
+    minimum_elongation: float = 4.0
 
     def __post_init__(self) -> None:
+        if self.weak_competition_tolerance is None:
+            object.__setattr__(self, "weak_competition_tolerance", max(self.competition_tolerance, 0.30))
+        if self.weak_seed_threshold is None:
+            object.__setattr__(self, "weak_seed_threshold", float(np.clip(0.40, self.absolute_floor, self.high_threshold)))
+        for name, value in asdict(self).items():
+            if isinstance(value, (int, float)) and not np.isfinite(value):
+                raise ValueError(f"Refinement setting {name} must be finite.")
+        if self.method not in {"legacy", "adaptive_gradient"}:
+            raise ValueError(f"Unsupported refinement method: {self.method}")
+        if self.shape_constraint not in {"none", "elongated"}:
+            raise ValueError(f"Unsupported shape constraint: {self.shape_constraint}")
+        if not 0 <= self.adaptation_strength <= 1:
+            raise ValueError("Adaptation strength must be between zero and one.")
+        if not 0 <= self.weak_competition_tolerance <= 1:
+            raise ValueError("Weak competition tolerance must be between zero and one.")
+        if not 0 <= self.weak_seed_threshold <= 1 or not 0 < self.weak_seed_prominence <= 1:
+            raise ValueError("Weak seed threshold must be in [0, 1] and prominence in (0, 1].")
+        if self.gradient_limit <= 0 or self.growth_budget <= 0 or self.minimum_elongation <= 0:
+            raise ValueError("Gradient limit, growth budget and elongation must be positive.")
+        if self.weak_seed_minimum_pixels < 0:
+            raise ValueError("Weak seed area cannot be negative.")
+        if self.weak_seed_minimum_area_mm2 is not None and self.weak_seed_minimum_area_mm2 < 0:
+            raise ValueError("Weak seed physical area cannot be negative.")
+        if self.method == "adaptive_gradient":
+            if self.weak_competition_tolerance < self.competition_tolerance:
+                raise ValueError("Weak competition tolerance must be at least the strong-field tolerance.")
+            if self.weak_seed_enabled and not self.absolute_floor <= self.weak_seed_threshold <= self.high_threshold:
+                raise ValueError("Weak seed threshold must lie between the floor and strong seed threshold.")
         if not 0.0 <= self.absolute_floor <= self.grow_threshold <= self.high_threshold <= 1.0:
             raise ValueError("Refinement thresholds must satisfy 0 <= floor <= grow <= high <= 1.")
         if self.local_k < 0:
@@ -89,19 +131,7 @@ class ClassProbabilityRefinementSetting:
         dict[str, object]
             JSON-compatible setting values.
         """
-        return {
-            "class_value": self.class_value,
-            "enabled": self.enabled,
-            "high_threshold": self.high_threshold,
-            "grow_threshold": self.grow_threshold,
-            "absolute_floor": self.absolute_floor,
-            "local_k": self.local_k,
-            "competition_tolerance": self.competition_tolerance,
-            "local_radius_px": self.local_radius_px,
-            "local_radius_mm": self.local_radius_mm,
-            "minimum_component_pixels": self.minimum_component_pixels,
-            "minimum_component_area_mm2": self.minimum_component_area_mm2,
-        }
+        return asdict(self)
 
     @classmethod
     def from_dict(cls, payload: dict[str, object]) -> ClassProbabilityRefinementSetting:
@@ -131,6 +161,20 @@ class ClassProbabilityRefinementSetting:
             local_radius_mm=None if radius_mm is None else float(radius_mm),
             minimum_component_pixels=int(payload.get("minimum_component_pixels", 4)),
             minimum_component_area_mm2=None if area_mm2 is None else float(area_mm2),
+            method=str(payload.get("method", "legacy")),
+            adaptation_strength=float(payload.get("adaptation_strength", 0.5)),
+            weak_competition_tolerance=(None if payload.get("weak_competition_tolerance") is None
+                                        else float(payload["weak_competition_tolerance"])),
+            gradient_limit=float(payload.get("gradient_limit", 0.5)),
+            growth_budget=float(payload.get("growth_budget", 1.0)),
+            weak_seed_enabled=bool(payload.get("weak_seed_enabled", True)),
+            weak_seed_threshold=None if payload.get("weak_seed_threshold") is None else float(payload["weak_seed_threshold"]),
+            weak_seed_prominence=float(payload.get("weak_seed_prominence", 0.03)),
+            weak_seed_minimum_pixels=int(payload.get("weak_seed_minimum_pixels", 4)),
+            weak_seed_minimum_area_mm2=(None if payload.get("weak_seed_minimum_area_mm2") is None
+                                      else float(payload["weak_seed_minimum_area_mm2"])),
+            shape_constraint=str(payload.get("shape_constraint", "none")),
+            minimum_elongation=float(payload.get("minimum_elongation", 4.0)),
         )
 
 
@@ -254,6 +298,9 @@ class ClassRefinementDiagnostics:
     removed_pixels: int
     retained_components: int
     removed_components: int
+    weak_seed_pixels: int = 0
+    method: str = "legacy"
+    shape_constraint_applied: bool = False
 
 
 @dataclass(frozen=True)
@@ -284,6 +331,15 @@ class SegmentationRefinementResult:
     diagnostics: tuple[ClassRefinementDiagnostics, ...]
     algorithm_version: str
     settings_digest: str
+    weak_seed_masks: np.ndarray | None = None
+    analysis_profile: str = "generic"
+
+    def weak_seed_mask(self, class_value: int) -> np.ndarray:
+        """Return retained weak seeds, distinct from the strong-seed overlay."""
+        channel = self._channel(class_value)
+        if self.weak_seed_masks is None:
+            return np.zeros(self.prediction.shape, dtype=bool)
+        return self.weak_seed_masks[channel]
 
     def seed_mask(self, class_value: int) -> np.ndarray:
         """Return the source-aligned strong-seed mask for one class.
@@ -447,6 +503,8 @@ def probability_refinement_digest(
     calibration: SpatialCalibration | None,
     source_shape: tuple[int, int],
     probability_shape: tuple[int, int],
+    *,
+    analysis_profile: str = "generic",
 ) -> str:
     """Return a stable digest for derived-result caching.
 
@@ -464,7 +522,9 @@ def probability_refinement_digest(
     str
         First 24 hexadecimal characters of a SHA-256 digest.
     """
+    _validate_analysis_profile(analysis_profile)
     payload = settings.to_dict()
+    payload["analysis_profile"] = analysis_profile
     payload["calibration"] = (
         None
         if calibration is None
@@ -505,6 +565,8 @@ def refine_segmentation_probabilities(
     inference: SegmentationInferenceResult,
     settings: ProbabilityFieldRefinementSettings,
     calibration: SpatialCalibration | None = None,
+    *,
+    analysis_profile: str = "generic",
 ) -> SegmentationRefinementResult:
     """Derive a class mask from softmax fields using seeded hysteresis growth.
 
@@ -529,10 +591,24 @@ def refine_segmentation_probabilities(
         If probability dimensions, source dimensions, or class values are
         incompatible with the settings.
     """
+    return _refine(inference, settings, calibration, analysis_profile, OrderedDict())
+
+
+def _validate_analysis_profile(profile: str) -> None:
+    if profile not in {"generic", "fine_root"}:
+        raise ValueError(f"Unsupported analysis profile: {profile}")
+
+
+def _refine(inference, settings, calibration, analysis_profile, feature_cache) -> SegmentationRefinementResult:
+    _validate_analysis_profile(analysis_profile)
     probabilities = np.asarray(inference.probabilities, dtype=np.float32)
     raw_source = np.asarray(inference.prediction)
     if probabilities.ndim != 3 or probabilities.shape[0] != len(inference.class_values):
         raise ValueError("Segmentation probabilities must have shape [classes, height, width].")
+    if min(probabilities.shape) < 1 or min(inference.source_shape) < 1:
+        raise ValueError("Probability and source dimensions must be positive.")
+    if not np.all(np.isfinite(probabilities)) or np.any((probabilities < 0) | (probabilities > 1)):
+        raise ValueError("Probabilities must be finite values in [0, 1].")
     if raw_source.shape != inference.source_shape:
         raise ValueError("The raw prediction must match the declared source shape.")
 
@@ -543,7 +619,9 @@ def refine_segmentation_probabilities(
         raise ValueError(f"Refinement classes are not emitted by the model: {missing}")
 
     native_shape = (int(probabilities.shape[1]), int(probabilities.shape[2]))
-    digest = probability_refinement_digest(settings, calibration, inference.source_shape, native_shape)
+    digest = probability_refinement_digest(
+        settings, calibration, inference.source_shape, native_shape, analysis_profile=analysis_profile
+    )
     if not enabled:
         empty = np.empty((0, *inference.source_shape), dtype=bool)
         return SegmentationRefinementResult(
@@ -554,12 +632,15 @@ def refine_segmentation_probabilities(
             diagnostics=(),
             algorithm_version=REFINEMENT_ALGORITHM_VERSION,
             settings_digest=digest,
+            weak_seed_masks=empty.copy(),
+            analysis_profile=analysis_profile,
         )
 
     raw_indices = probabilities.argmax(axis=0)
     protected_native = np.isin(raw_indices, [channel_by_value[value] for value in settings.ignore_values if value in channel_by_value])
     supports: list[np.ndarray] = []
     seeds: list[np.ndarray] = []
+    weak_seeds: list[np.ndarray] = []
     candidates: list[np.ndarray] = []
     removed_component_counts: list[int] = []
     retained_component_counts: list[int] = []
@@ -569,39 +650,37 @@ def refine_segmentation_probabilities(
         probability = probabilities[channel]
         other_channels = np.delete(probabilities, channel, axis=0)
         other_probability = np.max(other_channels, axis=0) if other_channels.size else np.zeros_like(probability)
-        sigma_x, sigma_y = _native_gaussian_sigmas(setting, inference.source_shape, native_shape, calibration)
-        mean = cv2.GaussianBlur(
-            probability,
-            (0, 0),
-            sigmaX=sigma_x,
-            sigmaY=sigma_y,
-            borderType=cv2.BORDER_REFLECT_101,
-        )
-        mean_square = cv2.GaussianBlur(
-            probability * probability,
-            (0, 0),
-            sigmaX=sigma_x,
-            sigmaY=sigma_y,
-            borderType=cv2.BORDER_REFLECT_101,
-        )
-        local_std = np.sqrt(np.maximum(mean_square - mean * mean, 0.0))
+        features = _features_for(inference, setting, calibration, feature_cache)
+        mean, local_std = features.mean, features.std
         local_threshold = np.clip(
             mean + setting.local_k * local_std,
             setting.absolute_floor,
             setting.grow_threshold,
         )
         seed = (probability >= setting.high_threshold) & (probability >= other_probability) & ~protected_native
+        tolerance = setting.competition_tolerance
+        if setting.method == "adaptive_gradient":
+            strength, local_threshold, tolerance = adaptive_fields(features, setting)
         candidate = (
             (probability >= local_threshold)
-            & (probability >= other_probability - setting.competition_tolerance)
+            & (probability >= other_probability - tolerance)
             & ~protected_native
         )
-        support = _retain_seeded_components(candidate, seed)
+        weak_seed = np.zeros_like(seed)
+        if setting.method == "adaptive_gradient":
+            support, weak_seed = adaptive_support(
+                probability, other_probability, candidate, seed, features, strength, tolerance,
+                setting, inference.source_shape, calibration, analysis_profile,
+            )
+        else:
+            support = _retain_seeded_components(candidate, seed)
         minimum_pixels = _native_minimum_component_pixels(setting, inference.source_shape, native_shape, calibration)
         support, retained_count, removed_count = _filter_components(support, minimum_pixels)
         seed &= support
+        weak_seed &= support
         supports.append(support)
         seeds.append(seed)
+        weak_seeds.append(weak_seed)
         candidates.append(candidate)
         removed_component_counts.append(removed_count)
         retained_component_counts.append(retained_count)
@@ -631,6 +710,7 @@ def refine_segmentation_probabilities(
     refined_source[protected_source] = raw_source[protected_source]
 
     source_seeds = np.stack([_resize_bool(mask, inference.source_shape) for mask in seeds])
+    source_weak_seeds = np.stack([_resize_bool(mask, inference.source_shape) for mask in weak_seeds])
     source_supports = np.stack([_resize_bool(mask, inference.source_shape) for mask in supports])
     source_candidates = [_resize_bool(mask, inference.source_shape) for mask in candidates]
     diagnostics = []
@@ -647,6 +727,10 @@ def refine_segmentation_probabilities(
                 removed_pixels=int(np.count_nonzero(raw_class & ~refined_class)),
                 retained_components=retained_component_counts[index],
                 removed_components=removed_component_counts[index],
+                weak_seed_pixels=int(np.count_nonzero(source_weak_seeds[index])),
+                method=setting.method,
+                shape_constraint_applied=(setting.method == "adaptive_gradient"
+                                          and setting.shape_constraint == "elongated" and analysis_profile == "fine_root"),
             )
         )
 
@@ -658,12 +742,49 @@ def refine_segmentation_probabilities(
         diagnostics=tuple(diagnostics),
         algorithm_version=REFINEMENT_ALGORITHM_VERSION,
         settings_digest=digest,
+        weak_seed_masks=source_weak_seeds,
+        analysis_profile=analysis_profile,
     )
+
+
+def _features_for(inference, setting, calibration, cache):
+    """Cache only local fields, with a bounded lifetime inside one tuning call."""
+    radii = _native_radii(setting, inference.source_shape, inference.probabilities.shape[1:], calibration)
+    key = (id(inference), setting.class_value, radii, setting.method == "adaptive_gradient")
+    if key not in cache:
+        channel = inference.class_values.index(setting.class_value)
+        cache[key] = local_features(inference.probabilities[channel], radii, gradient=setting.method == "adaptive_gradient")
+        while len(cache) > 8:
+            cache.popitem(last=False)
+    cache.move_to_end(key)
+    return cache[key]
+
+
+def probability_refinement_maps(
+    inference: SegmentationInferenceResult,
+    setting: ClassProbabilityRefinementSetting,
+    calibration: SpatialCalibration | None = None,
+) -> dict[str, np.ndarray]:
+    """Compute native-resolution scalar diagnostics on demand, never altering probabilities.
+
+    ``gradient`` is the maximum downhill slope over the same eight directed
+    edges used for growth, in probability change per local radius.
+    """
+    channel = inference.class_values.index(setting.class_value)
+    radii = _native_radii(setting, inference.source_shape, inference.probabilities.shape[1:], calibration)
+    features = local_features(inference.probabilities[channel], radii, gradient=True)
+    strength, threshold, tolerance = adaptive_fields(features, setting)
+    if setting.method == "legacy":
+        threshold = np.clip(features.mean + setting.local_k * features.std, setting.absolute_floor, setting.grow_threshold)
+        tolerance = np.full_like(threshold, setting.competition_tolerance)
+    return {"strength": strength, "gradient": features.gradient, "threshold": threshold, "tolerance": tolerance}
 
 
 def propose_probability_refinement_settings(
     samples: Sequence[RefinementTuningSample],
     settings: ProbabilityFieldRefinementSettings,
+    *,
+    analysis_profile: str = "generic",
 ) -> RefinementSuggestionResult:
     """Suggest class settings from a separate labeled tuning subset.
 
@@ -689,6 +810,7 @@ def propose_probability_refinement_settings(
         If no tuning samples are supplied or target shapes do not match source
         image dimensions.
     """
+    _validate_analysis_profile(analysis_profile)
     if not samples:
         raise ValueError("At least one labeled tuning image is required.")
     for sample in samples:
@@ -698,6 +820,11 @@ def propose_probability_refinement_settings(
     protected = {settings.background_value, *settings.ignore_values}
     proposed: list[ClassProbabilityRefinementSetting] = []
     suggestions: list[ClassRefinementSuggestion] = []
+    feature_cache = OrderedDict()
+
+    def score_candidate(candidate):
+        return _score_candidate(samples, settings, candidate, analysis_profile=analysis_profile, feature_cache=feature_cache)
+
     for base in settings.classes:
         if base.class_value in protected:
             proposed.append(replace(base, enabled=False))
@@ -710,9 +837,9 @@ def propose_probability_refinement_settings(
             base.class_value,
             [sample.inference.prediction for sample in samples],
         )
-        initial = replace(base, enabled=True, minimum_component_pixels=0, minimum_component_area_mm2=None)
+        initial = replace(base, enabled=True, method="legacy", minimum_component_pixels=0, minimum_component_area_mm2=None)
         best = initial
-        best_score = _score_candidate(samples, settings, best)
+        best_score = score_candidate(best)
 
         high_values = sorted({base.high_threshold, 0.55, 0.65, 0.75, 0.85})
         grow_values = sorted({base.grow_threshold, 0.20, 0.30, 0.40, 0.50})
@@ -733,7 +860,7 @@ def propose_probability_refinement_settings(
                             absolute_floor=floor,
                             competition_tolerance=tolerance,
                         )
-                        score = _score_candidate(samples, settings, candidate)
+                        score = score_candidate(candidate)
                         if score > best_score:
                             best, best_score = candidate, score
 
@@ -749,9 +876,14 @@ def propose_probability_refinement_settings(
                         local_k=local_k,
                         minimum_component_pixels=minimum,
                     )
-                    score = _score_candidate(samples, settings, candidate)
+                    score = score_candidate(candidate)
                     if score > best_score:
                         best, best_score = candidate, score
+
+        if base.method == "adaptive_gradient":
+            adaptive_best, adaptive_score = _tune_adaptive(base, best, score_candidate, analysis_profile)
+            if adaptive_score > best_score:
+                best, best_score = adaptive_best, adaptive_score
 
         improved = best_score[0] > raw_score[0] + 1e-9
         selected = best if improved else replace(base, enabled=False)
@@ -767,15 +899,91 @@ def propose_probability_refinement_settings(
             )
         )
 
-    return RefinementSuggestionResult(
-        settings=ProbabilityFieldRefinementSettings(
+    def joint_predictions():
+        joint_settings = ProbabilityFieldRefinementSettings(
             classes=tuple(proposed),
             background_value=settings.background_value,
             ignore_values=settings.ignore_values,
-        ),
-        suggestions=tuple(suggestions),
+        )
+        predictions = [_refine(sample.inference, joint_settings, sample.calibration, analysis_profile, feature_cache).prediction
+                       for sample in samples]
+        return joint_settings, predictions
+
+    # Independent class optima can conflict at the final multiclass assignment.
+    # Remove non-improving proposals together and repeat until stable (<= C rounds).
+    raw_scores = {item.class_value: item.raw_iou for item in suggestions}
+    while True:
+        joint_settings, predictions = joint_predictions()
+        rejected = {item.class_value for item in proposed if item.enabled
+                    and _score_class_predictions(samples, item.class_value, predictions)[0] <= raw_scores[item.class_value] + 1e-9}
+        if not rejected:
+            break
+        proposed = [replace(item, enabled=False) if item.class_value in rejected else item for item in proposed]
+    final_suggestions = []
+    for item in suggestions:
+        score = _score_class_predictions(samples, item.class_value, predictions)
+        final_suggestions.append(replace(
+            item, setting=joint_settings.setting_for(item.class_value), refined_iou=score[0],
+            refined_precision=score[1], false_positive_components=-score[2],
+        ))
+    return RefinementSuggestionResult(
+        settings=joint_settings,
+        suggestions=tuple(final_suggestions),
         tuning_image_count=len(samples),
     )
+
+
+def _tune_adaptive(base, legacy_best, score_candidate, analysis_profile):
+    """Two bounded coordinate passes, keeping the legacy optimum as comparator."""
+    initial = replace(base, enabled=True)
+    converted = replace(
+        legacy_best, method="adaptive_gradient",
+        weak_seed_threshold=float(np.clip(base.weak_seed_threshold, legacy_best.absolute_floor, legacy_best.high_threshold)),
+        weak_competition_tolerance=max(base.weak_competition_tolerance, legacy_best.competition_tolerance),
+    )
+    best, best_score = initial, score_candidate(initial)
+    converted_score = score_candidate(converted)
+    if converted_score > best_score:
+        best, best_score = converted, converted_score
+    options = {
+        "high_threshold": (0.55, 0.70, 0.85),
+        "grow_threshold": (0.25, 0.35, 0.50),
+        "absolute_floor": (0.05, 0.10, 0.20),
+        "adaptation_strength": (0.0, 0.25, 0.5, 0.75),
+        "gradient_limit": (0.25, 0.5, 1.0),
+        "growth_budget": (0.5, 1.0, 2.0),
+        "competition_tolerance": (0.0, 0.1, 0.2),
+        "weak_competition_tolerance": (0.1, 0.2, 0.3, 0.4),
+        "weak_seed_enabled": (False, True),
+        "weak_seed_threshold": (0.3, 0.4, 0.5),
+        "weak_seed_prominence": (0.02, 0.03, 0.06),
+        "weak_seed_minimum_pixels": (2, 4, 8),
+        "local_k": (0.5, 1.0, 1.5),
+        "local_radius_px": tuple(max(1.0, base.local_radius_px * factor) for factor in (0.5, 1.0, 2.0)),
+        "minimum_component_pixels": (0, 4, base.minimum_component_pixels),
+    }
+    if base.local_radius_mm is not None:
+        options["local_radius_mm"] = tuple(base.local_radius_mm * factor for factor in (0.5, 1.0, 2.0))
+    if base.weak_seed_minimum_area_mm2 is not None:
+        options["weak_seed_minimum_area_mm2"] = tuple(base.weak_seed_minimum_area_mm2 * factor for factor in (0.5, 1.0, 2.0))
+    if base.minimum_component_area_mm2 is not None:
+        options["minimum_component_area_mm2"] = (0.0, base.minimum_component_area_mm2, 2 * base.minimum_component_area_mm2)
+    if base.shape_constraint == "elongated" and analysis_profile == "fine_root":
+        options["minimum_elongation"] = (3.0, 4.0, 6.0)
+    for _ in range(2):
+        previous = best
+        for name, values in options.items():
+            for value in sorted(set(values) | {getattr(base, name)}):
+                try:
+                    candidate = replace(best, **{name: value})
+                except ValueError:
+                    continue
+                score = score_candidate(candidate)
+                if score > best_score:
+                    best, best_score = candidate, score
+        if best == previous:
+            break
+    return best, best_score
 
 
 def _native_gaussian_sigmas(
@@ -784,6 +992,11 @@ def _native_gaussian_sigmas(
     native_shape: tuple[int, int],
     calibration: SpatialCalibration | None,
 ) -> tuple[float, float]:
+    radius_x, radius_y = _native_radii(setting, source_shape, native_shape, calibration)
+    return max(0.5, radius_x / 3.0), max(0.5, radius_y / 3.0)
+
+
+def _native_radii(setting, source_shape, native_shape, calibration) -> tuple[float, float]:
     source_height, source_width = source_shape
     native_height, native_width = native_shape
     if calibration is not None and setting.local_radius_mm is not None:
@@ -793,7 +1006,7 @@ def _native_gaussian_sigmas(
         radius_source_x = radius_source_y = setting.local_radius_px
     radius_native_x = radius_source_x * native_width / max(1, source_width)
     radius_native_y = radius_source_y * native_height / max(1, source_height)
-    return max(0.5, radius_native_x / 3.0), max(0.5, radius_native_y / 3.0)
+    return radius_native_x, radius_native_y
 
 
 def _native_minimum_component_pixels(
@@ -842,14 +1055,19 @@ def _score_candidate(
     samples: Sequence[RefinementTuningSample],
     project_settings: ProbabilityFieldRefinementSettings,
     class_setting: ClassProbabilityRefinementSetting,
+    *,
+    analysis_profile: str = "generic",
+    feature_cache: OrderedDict | None = None,
 ) -> tuple[float, float, int, float]:
     candidate_settings = ProbabilityFieldRefinementSettings(
         classes=(class_setting,),
         background_value=project_settings.background_value,
         ignore_values=project_settings.ignore_values,
     )
+    if feature_cache is None:
+        feature_cache = OrderedDict()
     predictions = [
-        refine_segmentation_probabilities(sample.inference, candidate_settings, sample.calibration).prediction
+        _refine(sample.inference, candidate_settings, sample.calibration, analysis_profile, feature_cache).prediction
         for sample in samples
     ]
     score = _score_class_predictions(samples, class_setting.class_value, predictions)

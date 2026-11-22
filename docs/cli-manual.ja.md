@@ -130,6 +130,15 @@ uv run python -m irae_cli infer --request infer.json
       "num_workers": 0,
       "validation_ratio": 0.2,
       "split_seed": 42,
+      "oversampling": {
+        "enabled": true,
+        "strategy": "class_balanced_mixture",
+        "target_class_values": [1, 4],
+        "saturation_ratio": 0.05,
+        "maximum_multiplier": 3.0,
+        "baseline_share": 0.5,
+        "minimum_target_pixels": 1
+      },
       "group_pattern": "^(tube_[0-9]+)",
       "use_cache": false
     },

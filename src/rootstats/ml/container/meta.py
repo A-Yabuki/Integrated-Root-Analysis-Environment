@@ -170,6 +170,20 @@ class InputSetting:
 
 @validate_dataclass
 @dataclass
+class OversamplingSetting:
+    """Image-level sampling weights derived from selected label classes."""
+
+    enabled: bool = False
+    target_class_values: list[int] = field(default_factory=list)
+    saturation_ratio: float = 0.05
+    maximum_multiplier: float = 3.0
+    strategy: str = "ratio"
+    baseline_share: float = 0.5
+    minimum_target_pixels: int = 1
+
+
+@validate_dataclass
+@dataclass
 class InputOptions:
     """Data loading, caching, and deterministic split options."""
 
@@ -178,6 +192,7 @@ class InputOptions:
     cache_dir: str | None
     split_seed: int = 42
     validation_ratio: float = 0.2
+    oversampling: OversamplingSetting = field(default_factory=OversamplingSetting)
 
 
 @validate_dataclass

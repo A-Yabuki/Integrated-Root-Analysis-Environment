@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from annotator.i18n import tr
+from annotator.ui.screen_geometry import fit_window_to_available_screen
 from rootstats.img import cv2ext
 from rootstats.img.preprocessing import (
     ImagePreprocessingPipeline,
@@ -67,7 +68,7 @@ class PreprocessingSettingsDialog(QDialog):
     def _setup_ui(self) -> None:
         """Construct pipeline ordering, option editing, and preview controls."""
         self.setWindowTitle(tr("preprocessing_settings"))
-        self.resize(1000, 720)
+        fit_window_to_available_screen(self, 1000, 720, minimum_width=560, minimum_height=400)
         layout = QVBoxLayout(self)
         description = QLabel(tr("preprocessing_description"))
         description.setWordWrap(True)
@@ -150,7 +151,7 @@ class PreprocessingSettingsDialog(QDialog):
             Centered dark-background preview.
         """
         label = QLabel()
-        label.setMinimumSize(320, 220)
+        label.setMinimumSize(160, 120)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setStyleSheet("QLabel { background: #202020; color: #dddddd; }")
         return label

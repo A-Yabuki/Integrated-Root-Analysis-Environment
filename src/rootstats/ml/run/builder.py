@@ -13,6 +13,7 @@ This module replaces the monolithic ``TrainingRunnerBuilder`` with two concerns:
 
 import hashlib
 import json
+import logging
 import os
 from copy import deepcopy
 from dataclasses import dataclass
@@ -55,6 +56,7 @@ from rootstats.ml.container.meta import (
     LossSetting,
     ModelSetting,
     OptimizerSetting,
+    OversamplingSetting,
     ParameterSetting,
     SchedulerSetting,
     TaskKind,
@@ -77,6 +79,8 @@ from rootstats.ml.utils.weights import init_weight
 from rootstats.utils.cache import DiskCacheManager
 from rootstats.utils.parallel import exec_parallel
 from rootstats.utils.transfer import DataPublisher, DataSubscriber
+
+logger = logging.getLogger(__name__)
 
 
 def load_image(path: Path, use_disk_cache: bool, cache_manager: DiskCacheManager | None = None) -> ImageMLData:
@@ -276,6 +280,76 @@ class DatasetBundle:
     partition_class_counts: tuple[np.ndarray, ...]
 
 
+def _calculate_oversampling_weights(
+    sample_class_counts: Iterable[np.ndarray],
+    target_indices: Iterable[int],
+    setting: OversamplingSetting,
+) -> tuple[list[float], list[float], int]:
+    """Return per-image target ratios, sampling weights, and empty-label count."""
+    selected = list(target_indices)
+    ratios: list[float] = []
+    weights: list[float] = []
+    empty_count = 0
+    for counts in sample_class_counts:
+        valid_count = int(np.sum(counts))
+        if valid_count == 0:
+            empty_count += 1
+            ratio = 0.0
+        else:
+            ratio = float(np.sum(counts[selected])) / valid_count
+        weight = 1.0 + (setting.maximum_multiplier - 1.0) * min(
+            ratio / setting.saturation_ratio,
+            1.0,
+        )
+        ratios.append(ratio)
+        weights.append(weight)
+    return ratios, weights, empty_count
+
+
+class ClassBalancedMixtureSampler(torch.utils.data.Sampler[int]):
+    """Draw from the full dataset or a uniformly selected target-class pool."""
+
+    def __init__(
+        self,
+        num_samples: int,
+        class_candidates: Iterable[Iterable[int]],
+        baseline_share: float,
+        generator: torch.Generator,
+    ) -> None:
+        self.num_samples = int(num_samples)
+        self.class_candidates = tuple(tuple(int(index) for index in values) for values in class_candidates)
+        self.baseline_share = float(baseline_share)
+        self.generator = generator
+        if self.num_samples < 1:
+            raise ValueError("Class-balanced sampling requires at least one training sample.")
+        if not self.class_candidates or any(not values for values in self.class_candidates):
+            raise ValueError("Class-balanced sampling requires non-empty target-class candidate pools.")
+        if not 0.0 <= self.baseline_share <= 1.0:
+            raise ValueError("Oversampling baseline share must be between zero and one.")
+
+    def __iter__(self):
+        for _ in range(self.num_samples):
+            baseline = bool(torch.rand((), generator=self.generator).item() < self.baseline_share)
+            if baseline:
+                yield int(torch.randint(self.num_samples, (), generator=self.generator).item())
+                continue
+            class_index = int(torch.randint(len(self.class_candidates), (), generator=self.generator).item())
+            candidates = self.class_candidates[class_index]
+            candidate_index = int(torch.randint(len(candidates), (), generator=self.generator).item())
+            yield candidates[candidate_index]
+
+    def __len__(self) -> int:
+        return self.num_samples
+
+    def expected_probabilities(self) -> np.ndarray:
+        """Return the exact marginal probability assigned to every image."""
+        probabilities = np.full(self.num_samples, self.baseline_share / self.num_samples, dtype=np.float64)
+        class_share = (1.0 - self.baseline_share) / len(self.class_candidates)
+        for candidates in self.class_candidates:
+            probabilities[list(candidates)] += class_share / len(candidates)
+        return probabilities
+
+
 class InputDataManager:
     """
     Collects supervised image paths and builds train/validation DataLoaders.
@@ -341,6 +415,7 @@ class InputDataManager:
         for_train: bool = True,
         preprocessing: PreprocessingConfig | None = None,
         random_seed: int = 42,
+        oversampling: OversamplingSetting | None = None,
     ) -> DatasetBundle:
         """
         Build :class:`~rootstats.ml.container.meta.InputSetting` and DataLoaders.
@@ -380,6 +455,28 @@ class InputDataManager:
             raise ValueError("Semantic-segmentation training requires at least two non-ignored classes.")
 
         partitioning = tuple(float(value) for value in partitioning)
+        oversampling = oversampling or OversamplingSetting()
+        active_values = {item.value for item in self._classes}
+        targets = list(dict.fromkeys(int(value) for value in oversampling.target_class_values))
+        if oversampling.enabled:
+            if not targets:
+                raise ValueError("Oversampling requires at least one target class.")
+            unknown_targets = sorted(set(targets) - active_values)
+            if unknown_targets:
+                raise ValueError(f"Oversampling target classes are not active: {unknown_targets}")
+            background_value = next((item.value for item in self._classes if item.value == 0), self._classes[0].value)
+            if background_value in targets:
+                raise ValueError("The background class cannot be an oversampling target.")
+            if oversampling.saturation_ratio <= 0.0:
+                raise ValueError("Oversampling saturation ratio must be positive.")
+            if oversampling.maximum_multiplier < 1.0:
+                raise ValueError("Oversampling maximum multiplier must be at least one.")
+            if oversampling.strategy not in {"ratio", "class_balanced_mixture"}:
+                raise ValueError(f"Unsupported oversampling strategy: {oversampling.strategy}")
+            if not 0.0 <= oversampling.baseline_share <= 1.0:
+                raise ValueError("Oversampling baseline share must be between zero and one.")
+            if oversampling.minimum_target_pixels < 1:
+                raise ValueError("Oversampling minimum target pixels must be at least one.")
         preprocessing_pipeline = ImagePreprocessingPipeline(preprocessing)
 
         def _load_pair(
@@ -464,6 +561,19 @@ class InputDataManager:
                 for source, item in zip(self._datasrc, loaded, strict=True)
             ],
         }
+        if oversampling.enabled:
+            fixed_input["oversampling"] = {
+                "enabled": True,
+                "target_class_values": targets,
+                "saturation_ratio": float(oversampling.saturation_ratio),
+                "maximum_multiplier": float(oversampling.maximum_multiplier),
+            }
+            if oversampling.strategy == "class_balanced_mixture":
+                fixed_input["oversampling"].update(
+                    strategy=oversampling.strategy,
+                    baseline_share=float(oversampling.baseline_share),
+                    minimum_target_pixels=int(oversampling.minimum_target_pixels),
+                )
         fingerprint.update(
             json.dumps(fixed_input, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         )
@@ -498,16 +608,104 @@ class InputDataManager:
 
         datasets = []
         partition_class_counts = []
+        value_to_index = {item.value: index for index, item in enumerate(self._classes)}
+        target_indices = [value_to_index[value] for value in targets]
         for partition_index, sample_indices in enumerate(partitions):
             transform = training_transform if partition_index == 0 and for_train else validation_transform
             subset = MLDataset([loaded_data[index] for index in sample_indices], transform)
+            generator = torch.Generator().manual_seed(random_seed + partition_index)
             loader_kwargs = {
-                "shuffle": bool(for_train and partition_index == 0),
                 "batch_size": batch_size,
                 "num_workers": num_workers,
                 "pin_memory": True,
-                "generator": torch.Generator().manual_seed(random_seed + partition_index),
+                "generator": generator,
             }
+            use_oversampling = bool(for_train and partition_index == 0 and oversampling.enabled)
+            if use_oversampling:
+                sample_counts = [loaded[sample_index][4] for sample_index in sample_indices]
+                if oversampling.strategy == "class_balanced_mixture":
+                    candidate_pools = []
+                    active_targets = []
+                    below_minimum_counts = []
+                    for target_value, target_index in zip(targets, target_indices, strict=True):
+                        candidates = [
+                            index
+                            for index, counts in enumerate(sample_counts)
+                            if int(counts[target_index]) >= oversampling.minimum_target_pixels
+                        ]
+                        below_minimum = sum(
+                            0 < int(counts[target_index]) < oversampling.minimum_target_pixels
+                            for counts in sample_counts
+                        )
+                        if not candidates:
+                            logger.warning("Oversampling target class %s has no eligible training images and was skipped.", target_value)
+                            continue
+                        active_targets.append(target_value)
+                        candidate_pools.append(candidates)
+                        below_minimum_counts.append(below_minimum)
+                        logger.info(
+                            "Oversampling target class %s: eligible_images=%d below_minimum=%d",
+                            target_value,
+                            len(candidates),
+                            below_minimum,
+                        )
+                        if len(candidates) <= 2:
+                            logger.warning(
+                                "Oversampling target class %s has only %d eligible training images; repeated draws may overfit.",
+                                target_value,
+                                len(candidates),
+                            )
+                    if not candidate_pools:
+                        raise ValueError("No training images satisfy the class-balanced oversampling criteria.")
+                    planned_class_draws = (
+                        len(sample_indices) * (1.0 - oversampling.baseline_share) / len(candidate_pools)
+                    )
+                    for target_value, candidates, below_minimum in zip(
+                        active_targets, candidate_pools, below_minimum_counts, strict=True
+                    ):
+                        logger.info(
+                            "Oversampling class allocation: class=%s eligible_images=%d below_minimum=%d planned_draws=%.2f",
+                            target_value, len(candidates), below_minimum, planned_class_draws,
+                        )
+                    sampler = ClassBalancedMixtureSampler(
+                        len(sample_indices), candidate_pools, oversampling.baseline_share, generator
+                    )
+                    loader_kwargs["sampler"] = sampler
+                    expected = sampler.expected_probabilities() * len(sample_indices)
+                    logger.info(
+                        "Class-balanced oversampling: targets=%s baseline_share=%.3f samples=%d "
+                        "baseline_draws=%.2f expected_draws[min/mean/max]=%.3f/%.3f/%.3f",
+                        active_targets,
+                        oversampling.baseline_share,
+                        len(sample_indices),
+                        len(sample_indices) * oversampling.baseline_share,
+                        float(np.min(expected)),
+                        float(np.mean(expected)),
+                        float(np.max(expected)),
+                    )
+                else:
+                    ratios, weights, empty_count = _calculate_oversampling_weights(
+                        sample_counts, target_indices, oversampling
+                    )
+                    loader_kwargs["sampler"] = torch.utils.data.WeightedRandomSampler(
+                        weights,
+                        num_samples=len(sample_indices),
+                        replacement=True,
+                        generator=generator,
+                    )
+                    logger.info(
+                        "Ratio oversampling: targets=%s saturation=%.6f maximum=%.3f samples=%d "
+                        "ratio[min/mean/max]=%.6f/%.6f/%.6f weight[min/mean/max]=%.3f/%.3f/%.3f "
+                        "saturated=%d empty=%d",
+                        targets, oversampling.saturation_ratio, oversampling.maximum_multiplier,
+                        len(sample_indices), min(ratios), float(np.mean(ratios)), max(ratios),
+                        min(weights), float(np.mean(weights)), max(weights),
+                        sum(value >= oversampling.saturation_ratio for value in ratios), empty_count,
+                    )
+                    if empty_count:
+                        logger.warning("%d training labels contain no valid pixels; their oversampling weight is 1.", empty_count)
+            else:
+                loader_kwargs["shuffle"] = bool(for_train and partition_index == 0)
             if num_workers > 0:
                 loader_kwargs["persistent_workers"] = True
             loader = torch.utils.data.DataLoader(subset, **loader_kwargs)
@@ -1121,6 +1319,7 @@ def create_runner(input_: InputDataManager, config: TrainingConfig) -> TrainingR
         for_train=True,
         preprocessing=config.meta.input.preprocessing,
         random_seed=input_options.split_seed,
+        oversampling=input_options.oversampling,
     )
     bundle.setting.options = input_options
     if start_mode is TrainingStartMode.exact_resume:
@@ -1390,6 +1589,15 @@ def recommended_semantic_segmentation_training_settings(model_name: str = "deepl
         "num_workers": 0,
         "validation_ratio": 0.2,
         "split_seed": 42,
+        "oversampling": {
+            "enabled": False,
+            "strategy": "class_balanced_mixture",
+            "target_class_values": [],
+            "saturation_ratio": 0.05,
+            "maximum_multiplier": 3.0,
+            "baseline_share": 0.5,
+            "minimum_target_pixels": 1,
+        },
         "device": "cuda" if gpu_ids else "cpu",
         "gpu_ids": gpu_ids[:1],
         "optimizer_method": "AdamW",

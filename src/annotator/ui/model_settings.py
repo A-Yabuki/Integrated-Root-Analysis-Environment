@@ -18,14 +18,18 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from annotator.i18n import tr
+from annotator.ui.screen_geometry import fit_window_to_available_screen
 
 
 class ModelSettingsDialog(QDialog):
@@ -63,7 +67,15 @@ class ModelSettingsDialog(QDialog):
         self._edit_policy = edit_policy
         self.setModal(True)
         self.setWindowTitle(tr("training_details"))
-        layout = QVBoxLayout(self)
+        fit_window_to_available_screen(self, 760, 820, minimum_width=560, minimum_height=400)
+        outer_layout = QVBoxLayout(self)
+        scroll_area = QScrollArea(self)
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll_content = QWidget(scroll_area)
+        layout = QVBoxLayout(scroll_content)
+        scroll_area.setWidget(scroll_content)
+        outer_layout.addWidget(scroll_area, stretch=1)
 
         architecture_box = QGroupBox(tr("model_details"))
         architecture_form = QFormLayout(architecture_box)
@@ -164,6 +176,58 @@ class ModelSettingsDialog(QDialog):
         runtime_form.addRow(tr("selected_gpus"), self._gpu_list)
         layout.addWidget(runtime_box)
 
+        oversampling_box = QGroupBox(tr("oversampling_settings"))
+        oversampling_form = QFormLayout(oversampling_box)
+        oversampling = settings.get("oversampling", {})
+        self._oversampling_enabled = QCheckBox()
+        self._oversampling_enabled.setChecked(bool(oversampling.get("enabled", False)))
+        self._oversampling_strategy = QComboBox()
+        self._oversampling_strategy.addItem(tr("oversampling_strategy_balanced"), "class_balanced_mixture")
+        self._oversampling_strategy.addItem(tr("oversampling_strategy_ratio"), "ratio")
+        self._oversampling_strategy.setCurrentIndex(
+            max(0, self._oversampling_strategy.findData(oversampling.get("strategy", "ratio")))
+        )
+        self._oversampling_classes = QListWidget()
+        self._oversampling_classes.setMaximumHeight(112)
+        selected_targets = {int(value) for value in oversampling.get("target_class_values", [])}
+        for class_value, class_name in classes:
+            item = QListWidgetItem(class_name)
+            item.setData(Qt.ItemDataRole.UserRole, int(class_value))
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(
+                Qt.CheckState.Checked if int(class_value) in selected_targets else Qt.CheckState.Unchecked
+            )
+            self._oversampling_classes.addItem(item)
+        self._oversampling_ratio = QDoubleSpinBox()
+        self._oversampling_ratio.setRange(0.01, 100.0)
+        self._oversampling_ratio.setDecimals(2)
+        self._oversampling_ratio.setSuffix(" %")
+        self._oversampling_ratio.setValue(float(oversampling.get("saturation_ratio", 0.05)) * 100.0)
+        self._oversampling_multiplier = QDoubleSpinBox()
+        self._oversampling_multiplier.setRange(1.0, 100.0)
+        self._oversampling_multiplier.setDecimals(2)
+        self._oversampling_multiplier.setValue(float(oversampling.get("maximum_multiplier", 3.0)))
+        self._oversampling_baseline_share = QDoubleSpinBox()
+        self._oversampling_baseline_share.setRange(0.0, 100.0)
+        self._oversampling_baseline_share.setDecimals(1)
+        self._oversampling_baseline_share.setSuffix(" %")
+        self._oversampling_baseline_share.setValue(float(oversampling.get("baseline_share", 0.5)) * 100.0)
+        self._oversampling_minimum_pixels = QSpinBox()
+        self._oversampling_minimum_pixels.setRange(1, 2_147_483_647)
+        self._oversampling_minimum_pixels.setValue(int(oversampling.get("minimum_target_pixels", 1)))
+        oversampling_form.addRow(tr("oversampling_enabled"), self._oversampling_enabled)
+        oversampling_form.addRow(tr("oversampling_strategy"), self._oversampling_strategy)
+        oversampling_form.addRow(tr("oversampling_target_classes"), self._oversampling_classes)
+        oversampling_form.addRow(tr("oversampling_saturation_ratio"), self._oversampling_ratio)
+        oversampling_form.addRow(tr("oversampling_maximum_multiplier"), self._oversampling_multiplier)
+        oversampling_form.addRow(tr("oversampling_baseline_share"), self._oversampling_baseline_share)
+        oversampling_form.addRow(tr("oversampling_minimum_pixels"), self._oversampling_minimum_pixels)
+        self._oversampling_enabled.toggled.connect(self._update_oversampling_fields)
+        self._oversampling_strategy.currentIndexChanged.connect(self._update_oversampling_fields)
+        self._update_oversampling_fields()
+        oversampling_box.setEnabled(edit_policy != "runtime")
+        layout.addWidget(oversampling_box)
+
         optimization_box = QGroupBox(tr("optimization_settings"))
         optimization_form = QFormLayout(optimization_box)
         optimizer_options = settings.get("optimizer_options", {})
@@ -259,7 +323,7 @@ class ModelSettingsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        outer_layout.addWidget(buttons)
 
     @staticmethod
     def _decimal_spin(minimum: float, maximum: float, value: float) -> QDoubleSpinBox:
@@ -350,6 +414,18 @@ class ModelSettingsDialog(QDialog):
     def _update_gpu_enabled(self) -> None:
         """Enable GPU selection only for CUDA execution."""
         self._gpu_list.setEnabled(self._device_mode.currentData() == "cuda")
+
+    def _update_oversampling_fields(self) -> None:
+        """Enable detailed sampling controls only when the feature is active."""
+        enabled = self._oversampling_enabled.isChecked()
+        self._oversampling_classes.setEnabled(enabled)
+        self._oversampling_strategy.setEnabled(enabled)
+        ratio = enabled and self._oversampling_strategy.currentData() == "ratio"
+        balanced = enabled and self._oversampling_strategy.currentData() == "class_balanced_mixture"
+        self._oversampling_ratio.setEnabled(ratio)
+        self._oversampling_multiplier.setEnabled(ratio)
+        self._oversampling_baseline_share.setEnabled(balanced)
+        self._oversampling_minimum_pixels.setEnabled(balanced)
 
     def _update_optimizer_fields(self) -> None:
         """Show optimizer-specific controls for the selected optimizer."""
@@ -453,6 +529,19 @@ class ModelSettingsDialog(QDialog):
             "batch_size": self._batch_size.value(),
             "device": str(self._device_mode.currentData()),
             "gpu_ids": gpu_ids,
+            "oversampling": {
+                "enabled": self._oversampling_enabled.isChecked(),
+                "strategy": str(self._oversampling_strategy.currentData()),
+                "target_class_values": [
+                    int(self._oversampling_classes.item(row).data(Qt.ItemDataRole.UserRole))
+                    for row in range(self._oversampling_classes.count())
+                    if self._oversampling_classes.item(row).checkState() == Qt.CheckState.Checked
+                ],
+                "saturation_ratio": self._oversampling_ratio.value() / 100.0,
+                "maximum_multiplier": self._oversampling_multiplier.value(),
+                "baseline_share": self._oversampling_baseline_share.value() / 100.0,
+                "minimum_target_pixels": self._oversampling_minimum_pixels.value(),
+            },
             "optimizer_method": optimizer,
             "optimizer_options": optimizer_options,
             "scheduler_method": scheduler,
@@ -469,6 +558,17 @@ class ModelSettingsDialog(QDialog):
                 else None
             ),
         }
+
+    def accept(self) -> None:
+        """Reject an enabled oversampling configuration without a target class."""
+        has_target = any(
+            self._oversampling_classes.item(row).checkState() == Qt.CheckState.Checked
+            for row in range(self._oversampling_classes.count())
+        )
+        if self._oversampling_enabled.isChecked() and not has_target:
+            QMessageBox.warning(self, tr("oversampling_settings"), tr("oversampling_target_required"))
+            return
+        super().accept()
 
 
 class ModelStructureDialog(QDialog):
@@ -502,7 +602,7 @@ class ModelStructureDialog(QDialog):
         super().__init__(parent)
         self.setModal(True)
         self.setWindowTitle(tr("model_structure_view"))
-        self.resize(900, 650)
+        fit_window_to_available_screen(self, 900, 650, minimum_width=520, minimum_height=360)
         layout = QVBoxLayout(self)
         height, width = input_size
         overview = QLabel(

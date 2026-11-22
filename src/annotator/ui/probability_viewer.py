@@ -59,6 +59,8 @@ class ProbabilityMapViewer(QGraphicsView):
         self._scene.addItem(self._pixmap_item)
         self._source: np.ndarray | None = None
         self._probability: np.ndarray | None = None
+        self._scalar_map: np.ndarray | None = None
+        self._scalar_range = (0.0, 1.0)
         self._prediction: np.ndarray | None = None
         self._region_overlay: np.ndarray | None = None
         self._region_color_bgr = (0, 255, 255)
@@ -73,6 +75,8 @@ class ProbabilityMapViewer(QGraphicsView):
         *,
         region_overlay: np.ndarray | None = None,
         region_color_bgr: tuple[int, int, int] = (0, 255, 255),
+        scalar_map: np.ndarray | None = None,
+        scalar_range: tuple[float, float] = (0.0, 1.0),
     ) -> None:
         """Display source-aligned probability and prediction arrays.
 
@@ -88,6 +92,9 @@ class ProbabilityMapViewer(QGraphicsView):
             Optional boolean region shown instead of the Viridis heatmap.
         region_color_bgr:
             Display color for ``region_overlay``.
+        scalar_map, scalar_range:
+            Optional diagnostic heatmap and display limits. Cursor probability
+            continues to use the original ``probability`` argument.
 
         Raises
         ------
@@ -104,18 +111,32 @@ class ProbabilityMapViewer(QGraphicsView):
         region = None if region_overlay is None else np.asarray(region_overlay, dtype=bool)
         if region is not None and region.shape != source.shape[:2]:
             raise ValueError("A probability region overlay must match the source image dimensions.")
+        scalar = None if scalar_map is None else np.asarray(scalar_map, dtype=np.float32)
+        if scalar is not None and (scalar.shape != probability_array.shape or not np.isfinite(scalar).all()):
+            raise ValueError("A scalar map must be finite and source aligned.")
+        if not np.isfinite(scalar_range).all() or scalar_range[0] >= scalar_range[1]:
+            raise ValueError("Scalar display limits must be finite and increasing.")
         self._source = np.ascontiguousarray(source.astype(np.uint8, copy=False))
         self._probability = np.clip(probability_array, 0.0, 1.0)
+        self._scalar_map = scalar
+        self._scalar_range = scalar_range
         self._prediction = prediction_array
         self._region_overlay = region
         self._region_color_bgr = tuple(int(np.clip(value, 0, 255)) for value in region_color_bgr)
         self._refresh_pixmap()
         self.fitInView(self._pixmap_item, Qt.AspectRatioMode.KeepAspectRatio)
 
+    def scalar_value_at(self, x: int, y: int) -> float | None:
+        """Return an unclipped diagnostic value while keeping probability separate."""
+        if self._scalar_map is None or not (0 <= y < self._scalar_map.shape[0] and 0 <= x < self._scalar_map.shape[1]):
+            return None
+        return float(self._scalar_map[y, x])
+
     def clear(self) -> None:
         """Remove the current image and probability state."""
         self._source = None
         self._probability = None
+        self._scalar_map = None
         self._prediction = None
         self._region_overlay = None
         self._pixmap_item.setPixmap(QPixmap())
@@ -161,7 +182,11 @@ class ProbabilityMapViewer(QGraphicsView):
             else:
                 display[selected] = color.astype(np.uint8)
         else:
-            probability_u8 = np.rint(self._probability * 255.0).astype(np.uint8)
+            values = self._probability
+            if self._scalar_map is not None:
+                low, high = self._scalar_range
+                values = np.clip((self._scalar_map - low) / (high - low), 0, 1)
+            probability_u8 = np.rint(values * 255.0).astype(np.uint8)
             heatmap = cv2.applyColorMap(probability_u8, cv2.COLORMAP_VIRIDIS)
             if self._overlay_enabled:
                 display = cv2.addWeighted(

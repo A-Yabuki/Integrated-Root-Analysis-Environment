@@ -115,7 +115,7 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
     from rootstats.analysis import parse_group
     from rootstats.img.preprocessing import ImagePreprocessingPipeline
     from rootstats.ml.container.data import ImageClassificationClass
-    from rootstats.ml.container.meta import TaskKind, TrainingType
+    from rootstats.ml.container.meta import OversamplingSetting, TaskKind, TrainingType
     from rootstats.ml.run.builder import (
         InputDataManager,
         TrainingConfig,
@@ -172,11 +172,41 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
     use_cache = bool(data_options.get("use_cache", False))
     cache_dir = Path(data_options.get("cache_dir", output_dir / "cache")).resolve()
     group_pattern = str(data_options.get("group_pattern", loaded.profile.analysis.group_pattern))
+    oversampling_options = data_options.get("oversampling", defaults["oversampling"])
+    if not isinstance(oversampling_options, dict):
+        raise CliError(ExitCode.USAGE, "invalid_oversampling", "data.oversampling must be an object.")
+    oversampling = OversamplingSetting(
+        enabled=bool(oversampling_options.get("enabled", False)),
+        target_class_values=list(dict.fromkeys(int(value) for value in oversampling_options.get("target_class_values", []))),
+        saturation_ratio=float(oversampling_options.get("saturation_ratio", 0.05)),
+        maximum_multiplier=float(oversampling_options.get("maximum_multiplier", 3.0)),
+        strategy=str(oversampling_options.get("strategy", "ratio")),
+        baseline_share=float(oversampling_options.get("baseline_share", 0.5)),
+        minimum_target_pixels=int(oversampling_options.get("minimum_target_pixels", 1)),
+    )
     if batch_size < 1 or num_workers < 0 or not 0.0 < validation_ratio < 1.0:
         raise CliError(
             ExitCode.USAGE,
             "invalid_data_settings",
             "batch_size must be positive, num_workers non-negative, and validation_ratio between zero and one.",
+        )
+    active_values = {item.value for item in loaded.profile.classes if not item.ignore}
+    background_value = loaded.annotation_project().background_value()
+    invalid_targets = sorted(set(oversampling.target_class_values) - (active_values - {background_value}))
+    if oversampling.enabled and (
+        not oversampling.target_class_values
+        or invalid_targets
+        or oversampling.saturation_ratio <= 0.0
+        or oversampling.maximum_multiplier < 1.0
+        or oversampling.strategy not in {"ratio", "class_balanced_mixture"}
+        or not 0.0 <= oversampling.baseline_share <= 1.0
+        or oversampling.minimum_target_pixels < 1
+    ):
+        raise CliError(
+            ExitCode.USAGE,
+            "invalid_oversampling",
+            "Oversampling requires non-background active target classes, a positive saturation_ratio, "
+            "a supported strategy, valid numeric limits, and maximum_multiplier of at least one."
         )
 
     available_gpus = [index for index, _name in available_gpu_devices()]
@@ -303,6 +333,12 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
                 config.meta.input.options.validation_ratio = validation_ratio
             if "split_seed" in data_options:
                 config.meta.input.options.split_seed = split_seed
+            if "oversampling" in data_options and config.meta.input.options.oversampling != oversampling:
+                raise CliError(
+                    ExitCode.COMPATIBILITY,
+                    "resume_oversampling_mismatch",
+                    "Oversampling settings cannot be changed during exact checkpoint continuation.",
+                )
             device = config.meta.device
             gpu_ids = list(config.gpu_ids)
         else:
@@ -335,6 +371,7 @@ def run_train(parameters: dict[str, Any], events: EventWriter) -> CommandOutcome
             )
             config.meta.input.options.validation_ratio = validation_ratio
             config.meta.input.options.split_seed = split_seed
+            config.meta.input.options.oversampling = oversampling
     except FileNotFoundError as exc:
         raise CliError(ExitCode.INPUT, "resume_checkpoint_not_found", f"Resume checkpoint does not exist: {resume_checkpoint}") from exc
     except CliError:

@@ -12,6 +12,7 @@ from PySide6 import QtWidgets as Qtw
 from PySide6.QtCore import Qt
 
 from annotator.i18n import tr
+from annotator.ui.screen_geometry import fit_window_to_available_screen
 from rootstats.img import cv2ext, transforms
 
 
@@ -109,7 +110,7 @@ class CropTool(Qtw.QWidget):
         self._src_dir_label = Qtw.QLabel()
         self._src_dir_label.setFixedWidth(110)
         self._src_dir_lineedit = Qtw.QLineEdit()
-        self._src_dir_lineedit.setMinimumWidth(300)
+        self._src_dir_lineedit.setMinimumWidth(160)
         self._src_dir_button = Qtw.QPushButton("…")
         self._src_dir_button.setFixedWidth(40)
         self._src_dir_button.clicked.connect(partial(self.set_text_to_lineedit, self._src_dir_lineedit))
@@ -121,7 +122,7 @@ class CropTool(Qtw.QWidget):
         self._dst_dir_label = Qtw.QLabel()
         self._dst_dir_label.setFixedWidth(110)
         self._dst_dir_lineedit = Qtw.QLineEdit()
-        self._dst_dir_lineedit.setMinimumWidth(300)
+        self._dst_dir_lineedit.setMinimumWidth(160)
         self._dst_dir_button = Qtw.QPushButton("…")
         self._dst_dir_button.setFixedWidth(40)
         self._dst_dir_button.clicked.connect(partial(self.set_text_to_lineedit, self._dst_dir_lineedit))
@@ -150,7 +151,7 @@ class CropTool(Qtw.QWidget):
         layout.addLayout(source_layout)
         layout.addLayout(destination_layout)
         layout.addLayout(crop_size_layout)
-        self.setMinimumSize(self.minimumSizeHint())
+        fit_window_to_available_screen(self, 680, 180, minimum_width=420, minimum_height=160, screen_fraction=0.9)
 
         self.setTabOrder(self._src_dir_lineedit, self._src_dir_button)
         self.setTabOrder(self._src_dir_button, self._dst_dir_lineedit)

@@ -12,6 +12,7 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QVBoxLayout
 
 from annotator.i18n import tr
+from annotator.ui.screen_geometry import fit_window_to_available_screen
 from rootstats.img import cv2ext
 from rootstats.img.registration import TimeSeriesRegistrationResult
 
@@ -36,7 +37,7 @@ class RegistrationPreviewDialog(QDialog):
         super().__init__(parent)
         self._series = dict(series)
         self.setWindowTitle(tr("registration_preview"))
-        self.resize(1280, 520)
+        fit_window_to_available_screen(self, 1280, 520, minimum_width=560, minimum_height=360, screen_fraction=0.9)
 
         self._group_combo = QComboBox()
         self._group_combo.addItems(self._series)
@@ -79,7 +80,7 @@ class RegistrationPreviewDialog(QDialog):
         """
         label = QLabel()
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setMinimumSize(300, 300)
+        label.setMinimumSize(160, 180)
         label.setStyleSheet("QLabel { background: #202020; color: #dddddd; }")
         return label
 

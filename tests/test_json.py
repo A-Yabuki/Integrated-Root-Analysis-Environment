@@ -170,3 +170,8 @@ def test_input_options_apply_defaults_for_new_split_metadata():
 
     assert decoded.split_seed == 42
     assert decoded.validation_ratio == 0.2
+    assert decoded.oversampling.enabled is False
+    assert decoded.oversampling.target_class_values == []
+    assert decoded.oversampling.strategy == "ratio"
+    assert decoded.oversampling.baseline_share == 0.5
+    assert decoded.oversampling.minimum_target_pixels == 1

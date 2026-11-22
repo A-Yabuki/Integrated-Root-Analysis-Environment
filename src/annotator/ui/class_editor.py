@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from annotator.classes import ClassDefinition
 from annotator.i18n import tr
+from annotator.ui.screen_geometry import fit_window_to_available_screen
 
 
 class ClassEditorDialog(QDialog):
@@ -36,7 +37,7 @@ class ClassEditorDialog(QDialog):
     def __init__(self, classes: Iterable[ClassDefinition], parent=None) -> None:
         super().__init__(parent)
         self.setModal(True)
-        self.resize(760, 420)
+        fit_window_to_available_screen(self, 760, 420, minimum_width=480, minimum_height=300)
         self._table = QTableWidget(0, 6)
         self._table.setHorizontalHeaderLabels(
             [tr("class_id"), tr("class_name"), tr("class_value"), tr("class_weight"), tr("ignore_class"), tr("class_color")]
