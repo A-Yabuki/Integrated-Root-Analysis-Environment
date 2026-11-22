@@ -652,7 +652,7 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "tooltip_checkpoint_target_class": "クラス別IoUまたはF1を監視する場合の対象クラスです。",
         "model_structure_output": "モデル構造の出力",
         "view_model_structure": "モデル構造を表示",
-        "export_advanced_model_structure": "高度な形式で出力…",
+        "export_advanced_model_structure": "高度な形式でモデル構造を出力…",
         "model_structure_view": "モデル構造",
         "model_structure_summary": (
             "モデル: {model}（{implementation}）\n入力画像: {width} × {height} px　出力クラス数: {classes}\n"
@@ -680,6 +680,7 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "batch_size": "バッチサイズ",
         "start_training": "訓練を開始",
         "stop_training": "訓練を停止",
+        "training_execution": "訓練の実行",
         "training_status": "訓練状態",
         "training_idle": "待機中",
         "training_running": "訓練実行中",
@@ -1493,6 +1494,7 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "batch_size": "Batch size",
         "start_training": "Start training",
         "stop_training": "Stop training",
+        "training_execution": "Training execution",
         "training_status": "Training status",
         "training_idle": "Idle",
         "training_running": "Training is running",
