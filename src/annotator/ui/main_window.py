@@ -61,6 +61,7 @@ from annotator.ui.preprocessing_settings import PreprocessingSettingsDialog
 from annotator.ui.probability_viewer import ProbabilityMapViewer, viridis_legend_pixmap
 from annotator.ui.refinement_settings import ProbabilityRefinementSettingsDialog, RefinementTuningImageDialog
 from annotator.ui.registration_preview import RegistrationPreviewDialog
+from annotator.ui.training_resources import TrainingResourceEstimateDialog
 from rootstats.analysis.core import SpatialCalibration
 from rootstats.img.registration import (
     RegistrationCancelled,
@@ -3097,7 +3098,7 @@ class MainWindow(QMainWindow):
             estimate = self._estimate_training_resources()
             report = self._training_resource_report(estimate)
             self._training_log.appendPlainText(report)
-            QMessageBox.information(self, tr("training_resource_estimate"), report)
+            TrainingResourceEstimateDialog(estimate, self).exec()
         except Exception as exc:
             self._logger.error("Training resource estimation failed", exc)
             QMessageBox.critical(self, tr("training_resource_estimate"), str(exc))
@@ -3153,12 +3154,8 @@ class MainWindow(QMainWindow):
             report = self._training_resource_report(estimate)
             self._training_log.appendPlainText(report)
             if estimate.status != "available":
-                answer = QMessageBox.warning(
-                    self, tr("training_resource_estimate"), report + "\n\n" + tr("training_resource_continue"),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if answer != QMessageBox.StandardButton.Yes:
+                dialog = TrainingResourceEstimateDialog(estimate, self, confirm_start=True)
+                if dialog.exec() != dialog.DialogCode.Accepted:
                     return
 
             data_manager = InputDataManager()

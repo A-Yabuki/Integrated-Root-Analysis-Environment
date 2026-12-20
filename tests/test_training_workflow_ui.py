@@ -3,6 +3,7 @@
 from datetime import datetime
 from types import SimpleNamespace
 
+import pytest
 import torch
 from PySide6.QtWidgets import QApplication
 
@@ -120,9 +121,11 @@ def test_model_checkpoint_is_redirected_from_exact_resume_to_warm_start(tmp_path
     app.processEvents()
 
 
-def test_training_resource_warning_cancels_before_output_or_runner(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("accepted", [False, True])
+def test_training_resource_warning_requires_acceptance_before_setup(tmp_path, monkeypatch, accepted) -> None:
     from PySide6.QtWidgets import QMessageBox
 
+    from annotator.ui.training_resources import TrainingResourceEstimateDialog
     from rootstats.ml.run.resources import MemoryEstimate, TrainingResourceEstimate
 
     app = QApplication.instance() or QApplication([])
@@ -136,18 +139,28 @@ def test_training_resource_warning_cancels_before_output_or_runner(tmp_path, mon
         MemoryEstimate("RAM", 10 * 1024**3, 1024**3, 16 * 1024**3), (),
     )
     calls = []
+    setup_calls = []
     monkeypatch.setattr(window, "_estimate_training_resources", lambda: result)
 
-    def warning(*args):
-        calls.append(args)
-        return QMessageBox.StandardButton.No
+    def warning(dialog):
+        calls.append(dialog)
+        return dialog.DialogCode.Accepted if accepted else dialog.DialogCode.Rejected
 
-    monkeypatch.setattr(QMessageBox, "warning", warning)
-    monkeypatch.setattr(QMessageBox, "critical", lambda *_args: (_ for _ in ()).throw(AssertionError("Unexpected error")))
+    def begin_setup():
+        setup_calls.append(True)
+        raise RuntimeError("Stopped at setup boundary")
+
+    errors = []
+    monkeypatch.setattr("rootstats.ml.run.builder.InputDataManager", begin_setup)
+
+    monkeypatch.setattr(TrainingResourceEstimateDialog, "exec", warning)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *_args: errors.append(_args[-1]))
     window._start_training()
     assert len(calls) == 1
-    assert calls[0][-1] == QMessageBox.StandardButton.No
-    assert "10.00 GiB" in calls[0][2]
+    assert calls[0].back_button.isDefault()
+    assert calls[0].cards[0].balance.text() == "9.00 GiB"
+    assert setup_calls == ([True] if accepted else [])
+    assert errors == (["Stopped at setup boundary"] if accepted else [])
     assert not output.exists()
     assert window._training_runner is None
     window.close()

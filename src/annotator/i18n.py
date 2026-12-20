@@ -410,6 +410,96 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "open_model_details": "高度な設定…",
         "training_details": "高度な訓練設定",
         "training_resource_estimate": "計算資源を試算",
+        "resource_ui_available": (
+            "試算上は容量内"
+        ),
+        "resource_ui_tight": (
+            "余裕が少ない"
+        ),
+        "resource_ui_insufficient": (
+            "容量不足の見込み"
+        ),
+        "resource_ui_unknown": (
+            "空き容量を確認できない"
+        ),
+        "resource_ui_ram": (
+            "RAM（メインメモリ）"
+        ),
+        "resource_ui_gpu": (
+            "GPU メモリ（{device}）"
+        ),
+        "resource_ui_required": (
+            "推定必要量（追加分）"
+        ),
+        "resource_ui_free": (
+            "現在の空き容量"
+        ),
+        "resource_ui_shortfall": (
+            "不足量"
+        ),
+        "resource_ui_remaining": (
+            "試算後の余裕"
+        ),
+        "resource_ui_ratio": (
+            "現在の空き容量に対する推定必要量：{percent}%"
+        ),
+        "resource_ui_no_reading": (
+            "空き容量を取得できないため、割合は表示できません。"
+        ),
+        "resource_ui_zero_free": (
+            "空き容量がゼロのため、割合は計算できません。"
+        ),
+        "resource_ui_settings": (
+            "{model} ／ 画像 {count} 枚 ／ 入力 {width} × {height} ／ バッチ {batch}"
+        ),
+        "resource_ui_disclaimer": (
+            "概算です。実際の使用量は変動するため、訓練の成功を保証しません。"
+        ),
+        "resource_ui_advice": (
+            "設定の見直し"
+        ),
+        "resource_ui_ram_advice": (
+            "RAM：画像枚数や画像サイズを減らす、他のアプリを終了することを検討してください。"
+        ),
+        "resource_ui_gpu_advice": (
+            "GPU：バッチサイズを下げる、画像を小さくクロップする、モデルのチャネル数や深さを減らすことを検討してください。"
+        ),
+        "resource_ui_unknown_advice": (
+            "容量を取得できない資源があります。使用状況を確認してから再試算してください。"
+        ),
+        "resource_ui_details": (
+            "詳細・試算の前提"
+        ),
+        "resource_ui_parameters": (
+            "パラメータ数"
+        ),
+        "resource_ui_weights": (
+            "モデルの重み"
+        ),
+        "resource_ui_optimizer": (
+            "最適化のための保存データ"
+        ),
+        "resource_ui_activations": (
+            "中間データ（GPU 1台分または CPU）"
+        ),
+        "resource_ui_dataset": (
+            "展開後の全画像・ラベル"
+        ),
+        "resource_ui_total": (
+            "{name} の総容量"
+        ),
+        "resource_ui_not_sum": (
+            "この内訳は必要量と単純合計できません。必要量には勾配、一時領域、余裕分なども含まれます。"
+        ),
+        "resource_ui_back": (
+            "設定に戻る"
+        ),
+        "resource_ui_start": (
+            "この設定で開始"
+        ),
+        "resource_ui_close": (
+            "閉じる"
+        ),
         "resource_available": "試算上は容量内",
         "resource_tight": "空き容量の余裕が少ない",
         "resource_insufficient": "空き容量不足の見込み",
@@ -1213,6 +1303,96 @@ _MESSAGES: dict[Language, dict[str, str]] = {
         "open_model_details": "Advanced settings…",
         "training_details": "Advanced training settings",
         "training_resource_estimate": "Estimate compute resources",
+        "resource_ui_available": (
+            "Within estimated capacity"
+        ),
+        "resource_ui_tight": (
+            "Limited headroom"
+        ),
+        "resource_ui_insufficient": (
+            "Likely insufficient capacity"
+        ),
+        "resource_ui_unknown": (
+            "Available capacity could not be checked"
+        ),
+        "resource_ui_ram": (
+            "RAM (system memory)"
+        ),
+        "resource_ui_gpu": (
+            "GPU memory ({device})"
+        ),
+        "resource_ui_required": (
+            "Estimated additional demand"
+        ),
+        "resource_ui_free": (
+            "Currently available"
+        ),
+        "resource_ui_shortfall": (
+            "Shortfall"
+        ),
+        "resource_ui_remaining": (
+            "Estimated remaining capacity"
+        ),
+        "resource_ui_ratio": (
+            "Estimated demand / currently available capacity: {percent}%"
+        ),
+        "resource_ui_no_reading": (
+            "Available capacity could not be read; no percentage is shown."
+        ),
+        "resource_ui_zero_free": (
+            "Available capacity is zero; a percentage cannot be calculated."
+        ),
+        "resource_ui_settings": (
+            "{model} / {count} images / Input {width} × {height} / Batch {batch}"
+        ),
+        "resource_ui_disclaimer": (
+            "This is an estimate. Actual usage varies; successful training is not guaranteed."
+        ),
+        "resource_ui_advice": (
+            "Settings to review"
+        ),
+        "resource_ui_ram_advice": (
+            "RAM: consider fewer or smaller images, or close other applications."
+        ),
+        "resource_ui_gpu_advice": (
+            "GPU: reduce batch size, crop to smaller images, or reduce model channels or depth."
+        ),
+        "resource_ui_unknown_advice": (
+            "Some capacity readings are unavailable. Check resource usage and estimate again."
+        ),
+        "resource_ui_details": (
+            "Details and assumptions"
+        ),
+        "resource_ui_parameters": (
+            "Parameter count"
+        ),
+        "resource_ui_weights": (
+            "Model weights"
+        ),
+        "resource_ui_optimizer": (
+            "Optimizer state"
+        ),
+        "resource_ui_activations": (
+            "Intermediate data (per GPU or CPU)"
+        ),
+        "resource_ui_dataset": (
+            "All decoded images and labels"
+        ),
+        "resource_ui_total": (
+            "{name} total capacity"
+        ),
+        "resource_ui_not_sum": (
+            "These components do not sum directly to estimated demand, which also includes gradients, temporary storage and headroom."
+        ),
+        "resource_ui_back": (
+            "Back to settings"
+        ),
+        "resource_ui_start": (
+            "Start with these settings"
+        ),
+        "resource_ui_close": (
+            "Close"
+        ),
         "resource_available": "Within estimated capacity",
         "resource_tight": "Limited headroom",
         "resource_insufficient": "Likely insufficient memory",

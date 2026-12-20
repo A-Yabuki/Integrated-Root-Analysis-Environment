@@ -16,6 +16,7 @@ class I18nCompletenessTests(unittest.TestCase):
             ui_dir / "preprocessing_settings.py",
             ui_dir / "registration_tool.py",
             ui_dir / "registration_preview.py",
+            ui_dir / "training_resources.py",
         ):
             tree = ast.parse(source_path.read_text(encoding="utf-8"))
             keys.update(
