@@ -1,6 +1,6 @@
 [project]
 name = "irae"
-version = "0.1.0"
+version = "0.1.1a0"
 description = "Integrated Root Analysis Environment for semantic-segmentation annotation, training, inference, and analysis"
 readme = "README.md"
 requires-python = ">=3.14"
