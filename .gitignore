@@ -1,3 +1,7 @@
+# Workspace 
+.idea
+training_outputs/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -31,6 +35,8 @@ MANIFEST
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!packaging/irae.spec
+!packaging/irae-cli.spec
 
 # Installer logs
 pip-log.txt
